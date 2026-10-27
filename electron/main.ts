@@ -119,7 +119,7 @@ app.whenReady().then(async () => {
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
     if (!window.isDestroyed()) window.webContents.send('run:event', event);
     if (event.kind === 'done') void store.event('run.done', `${event.verdict}; exit=${event.exitCode}; ${event.durationMs}ms`).catch(() => {});
-  });
+  },undefined,app.isPackaged?path.join(process.resourcesPath,'console-runner.exe'):path.resolve(__dirname,'../../native/bin/console-runner.exe'));
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -138,6 +138,7 @@ app.whenReady().then(async () => {
   handle('app:quit', async () => { if (dirty) throw new Error('文件尚未保存。'); closing = true; await runner.stop(); window.close(); });
   setupIPC(); menu();
   if (devURL) await window.loadURL(devURL); else await window.loadFile(pagePath);
+  window.setTitle(`CodeMentor Studio ${app.getVersion()}`);
   window.show();
 });
 app.on('window-all-closed', () => app.quit());

@@ -9,9 +9,10 @@ export interface Settings {
   recentWorkspaces: string[]; lastWorkspace?: string;
 }
 export interface Diagnostic { file: string; line: number; column: number; severity: 'error' | 'warning' | 'note'; message: string }
-export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test'; stdin: string; expected?: string }
+export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test'; stdin: string; expected?: string; execution?: 'console' | 'capture' }
 export interface RunEvent {
-  kind: 'output' | 'phase' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
+  kind: 'output' | 'phase' | 'console' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
+  consolePid?: number; consoleTitle?: string;
   phase?: 'compiling' | 'starting' | 'running'; diagnostics?: Diagnostic[]; exitCode?: number | null;
   durationMs?: number; verdict?: 'built' | 'passed' | 'wrong-answer' | 'finished' | 'compile-error' | 'runtime-error' | 'timeout' | 'stopped' | 'output-limit';
 }

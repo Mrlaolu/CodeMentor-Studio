@@ -16,7 +16,7 @@ export class RunnerHost {
   private started = 0;
   private diagnostics: Diagnostic[] = [];
   private inputReady = false;
-  constructor(private readonly buildRoot: string, private readonly emit: (event: RunEvent) => void, private readonly worker = path.join(__dirname,'runner-worker.js')) {}
+  constructor(private readonly buildRoot: string, private readonly emit: (event: RunEvent) => void, private readonly worker = path.join(__dirname,'runner-worker.js'), private readonly consoleRunner?: string) {}
   get busy() { return this.active; }
   async start(workspace: Workspace, request: RunRequest, settings: Settings) {
     if (this.active) throw new Error('已有编译或运行任务，请先停止。');
@@ -47,8 +47,9 @@ export class RunnerHost {
           const event=message.event;
           if(event.diagnostics)this.diagnostics=event.diagnostics;
           if(event.kind==='phase'){
-            this.inputReady=event.phase==='running';
-            arm(event.phase==='running'?settings.timeoutMs+500:event.phase==='starting'?45000:30000);
+            this.inputReady=event.phase==='running'&&request.execution!=='console';
+            if(event.phase==='running'&&request.execution==='console')clearTimeout(this.watchdog);
+            else arm(event.phase==='running'?settings.timeoutMs+500:event.phase==='starting'?45000:30000);
           }
           if(event.kind==='done')finish(event);else this.emit(event);
         }
@@ -59,7 +60,7 @@ export class RunnerHost {
         if(!completed&&!this.stopping)finish({kind:'done',verdict:'runtime-error',diagnostics:this.diagnostics,exitCode:null,durationMs:Date.now()-this.started});
         void fs.rm(runRoot,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});
       });
-      child.send({type:'start',root:workspace.root,buildRoot:runRoot,request,settings});
+      child.send({type:'start',root:workspace.root,buildRoot:runRoot,request,settings,consoleRunner:this.consoleRunner});
     });
   }
   input(text: string,end=false) {

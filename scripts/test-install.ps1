@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $repositoryPath = Split-Path -Parent $PSScriptRoot
-$installerPath = Join-Path $repositoryPath 'release/CodeMentor-Studio-0.1.0-Setup.exe'
+$packageInfo = Get-Content -LiteralPath (Join-Path $repositoryPath 'package.json') -Raw | ConvertFrom-Json
+$installerPath = Join-Path (Join-Path $repositoryPath $packageInfo.build.directories.output) ('CodeMentor-Studio-' + $packageInfo.version + '-Setup.exe')
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $installRoot = [IO.Path]::GetFullPath((Join-Path $tempBase ('codementor-install-' + [guid]::NewGuid().ToString('N'))))
 if (-not $installRoot.StartsWith($tempBase, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe installation test directory' }

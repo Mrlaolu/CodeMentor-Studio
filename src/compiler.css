@@ -1,0 +1,18 @@
+.compiler-panel{height:220px;background:var(--panel)}
+.compile-summary{display:flex;align-items:center;gap:16px;min-height:30px;padding:5px 16px;border-bottom:1px solid var(--line);font-size:10px;color:var(--muted)}
+.compile-summary>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.diagnostic-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;text-align:left}
+.diagnostic-table thead{position:sticky;top:0;background:var(--panel-alt);z-index:1}
+.diagnostic-table th{height:29px;padding:5px 10px;font-weight:500;color:var(--muted);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.diagnostic-table .diagnostic{display:table-row;width:auto;border:0;padding:0;font-size:11px;cursor:pointer}
+.diagnostic-table .diagnostic td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.65;overflow-wrap:anywhere}
+.diagnostic-table .diagnostic td:first-child{color:#a6bad0}
+.diagnostic-table .diagnostic.error td:last-child{color:var(--error)}
+.diagnostic-table .diagnostic.warning td:last-child{color:var(--warning)}
+.diagnostic-table .diagnostic:hover,.diagnostic-table .diagnostic:focus{background:var(--hover);outline:0}
+.severity-badge{font-size:10px;border-radius:3px;padding:2px 5px;white-space:nowrap;background:var(--hover)}
+.severity-badge.error{color:var(--error);background:#472d36}.severity-badge.warning{color:var(--warning);background:#3e3625}
+.compile-log{margin:0;flex:1;overflow:auto;min-height:0;padding:12px 16px;font:11px/1.8 Consolas,"Microsoft YaHei",monospace;color:var(--text);background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.compiler-panel .empty-diagnostics{padding:16px;font-size:11px}
+[data-theme=light] .severity-badge.error{background:#f7e3e6}[data-theme=light] .severity-badge.warning{background:#f5ebd7}
+[data-theme=light] .diagnostic-table .diagnostic td:first-child{color:#4b6757}

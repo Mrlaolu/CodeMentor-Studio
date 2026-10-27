@@ -43,7 +43,7 @@ test('desktop opens real files, edits with Monaco, saves, runs a public sample a
   await edit(examples[0].files['main.cpp'].replace('a + b','a + b + 1'));
   await page.getByRole('button',{name:/^保存/}).click();
   await expect.poll(()=>fs.readFile(path.join(project,'main.cpp'),'utf8')).toContain('a + b + 1');
-  await page.getByRole('button',{name:'输入与样例',exact:true}).click(); await page.getByRole('textbox',{name:'标准输入',exact:true}).fill('12 30\n'); await page.getByRole('textbox',{name:'预期输出',exact:true}).fill('43\n');
+  await page.getByRole('button',{name:'样例测试',exact:true}).click(); await page.getByRole('textbox',{name:'标准输入',exact:true}).fill('12 30\n'); await page.getByRole('textbox',{name:'预期输出',exact:true}).fill('43\n');
   await page.getByRole('button',{name:'测试样例',exact:true}).click(); await expect(page.locator('.execution-state')).toContainText('样例通过',{timeout:90000});
   await page.getByRole('button',{name:'版本历史',exact:true}).click(); await expect(page.locator('.history-item')).toHaveCount(2); await page.locator('.history-item').last().click(); await expect(page.locator('.monaco-diff-editor')).toBeVisible();
   await expect(page.locator('.line-insert').first()).toBeVisible();
@@ -54,15 +54,19 @@ test('desktop opens real files, edits with Monaco, saves, runs a public sample a
   await page.screenshot({path:'artifacts/desktop-workspace.png'});
 });
 test('compile errors jump to the real source line and external changes cannot be overwritten', async () => {
-  await openProject(); await edit('int main() {\n  missing_symbol;\n}\n'); await page.getByRole('button',{name:/^编译运行/}).click();
+  await fs.writeFile(path.join(project,'main.cpp'),'int main() {\n  missing_symbol;\n}\n');
+  await openProject(); await page.getByRole('button',{name:/^编译运行/}).click();
   await expect(page.locator('.execution-state')).toContainText('编译失败',{timeout:90000}); await page.locator('.diagnostic').first().click(); await expect(page.locator('.status-bar')).toContainText('行 2');
+  for(const name of ['文件','行','列','类型','信息'])await expect(page.getByRole('columnheader',{name,exact:true})).toBeVisible();
+  await expect(page.getByTestId('compile-summary')).toContainText('1 个错误');
+  await page.screenshot({path:'artifacts/compiler-errors-v0.1.1.png'});
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox').uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
   await edit('int main(){return 0;}'); await fs.writeFile(path.join(project,'main.cpp'),'// external change'); await page.getByRole('button',{name:/^保存/}).click();
   await expect(page.locator('.conflict-banner')).toBeVisible(); expect(await fs.readFile(path.join(project,'main.cpp'),'utf8')).toBe('// external change');
 });
 test('templates create a real multi-file BFS project, compile all sources and pass its sample', async () => {
   await selectDirectory(temp); await page.getByRole('button',{name:/BFS 最短路/}).click(); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible();
-  await expect(page.getByRole('combobox',{name:'编译范围'})).toHaveValue('project'); await page.getByRole('button',{name:'输入与样例',exact:true}).click(); await page.getByRole('button',{name:'测试样例',exact:true}).click();
+  await expect(page.getByRole('combobox',{name:'编译范围'})).toHaveValue('project'); await page.getByRole('button',{name:'样例测试',exact:true}).click(); await page.getByRole('button',{name:'测试样例',exact:true}).click();
   await expect(page.locator('.execution-state')).toContainText('样例通过',{timeout:90000});
   const roots=(await fs.readdir(temp)).filter(n=>n.startsWith('CodeMentor-bfs-'));expect(roots).toHaveLength(1);expect(await fs.readFile(path.join(temp,roots[0],'graph.h'),'utf8')).toContain('shortest_paths');
   await page.screenshot({path:'artifacts/desktop-bfs.png'});
@@ -113,20 +117,20 @@ test('auto-save, replace, save-as and snapshot restore preserve actual file cont
   await page.locator('.history-item').last().click(); await page.getByRole('button',{name:'还原到编辑器'}).click(); await page.getByRole('button',{name:'确认还原'}).click();
   await expect.poll(async()=>(await fs.readFile(path.join(project,'main.cpp'),'utf8')).replace(/\r\n/g,'\n')).toBe(examples[0].files['main.cpp']);
 });
-test('terminal accepts real interactive input and stop keeps the desktop usable', async () => {
-  await openProject(); await page.getByRole('button',{name:/^编译运行/}).click();
+test('normal run opens an external console, removes the embedded terminal and remains stoppable', async () => {
+  await openProject(); await expect(page.locator('.terminal-host')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'终端',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:/^编译运行/}).click();
   await expect(page.locator('.execution-state')).toContainText('正在运行',{timeout:45000});
-  await page.locator('.terminal-host .xterm-helper-textarea').focus(); await page.keyboard.insertText('20 22'); await page.keyboard.press('Enter');
-  await expect(page.locator('.execution-state')).toContainText('运行完成',{timeout:15000}); await expect(page.locator('.terminal-area')).toContainText('42');
-  await edit('int main(){while(true){}}'); await page.getByRole('button',{name:/^编译运行/}).click();
-  await expect(page.getByRole('button',{name:'停止运行',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'停止运行',exact:true}).click(); await expect(page.locator('.execution-state')).toContainText('已停止',{timeout:10000});
+  await expect(page.getByTestId('compile-summary')).toContainText('独立控制台');
+  await page.getByRole('button',{name:'停止运行',exact:true}).click();
+  await expect(page.locator('.execution-state')).toContainText('已停止',{timeout:10000});
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await expect(page.getByRole('dialog')).toBeVisible();
 });
 test('untrusted project run cancellation and window-close cancellation are respected', async () => {
   await openProject();
   await app.evaluate(({dialog})=>{dialog.showMessageBox=(async()=>({response:0,checkboxChecked:false})) as typeof dialog.showMessageBox;});
-  await page.getByRole('button',{name:/^编译运行/}).click(); await expect(page.locator('.toast')).toContainText('已取消运行'); await expect(page.getByText('等待运行',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:/^编译运行/}).click(); await expect(page.locator('.toast')).toContainText('已取消运行'); await expect(page.getByText('等待编译',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox').uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
   await edit('// unsaved'); await expect(page.locator('.save-status')).toContainText('未保存');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close()); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible();
@@ -141,4 +145,15 @@ test('C++ snippet completion and undo/redo work through the real editor', async 
   await expect.poll(()=>fs.readFile(path.join(project,'scratch.cpp'),'utf8')).toContain('std::cout');
   await page.keyboard.press('Control+z'); await expect.poll(()=>fs.readFile(path.join(project,'scratch.cpp'),'utf8')).not.toContain('std::cout');
   await page.keyboard.press('Control+y'); await expect.poll(()=>fs.readFile(path.join(project,'scratch.cpp'),'utf8')).toContain('std::cout');
+});
+test('linker failures and warnings remain visible in the compiler results and plain log',async()=>{
+  await openProject();await edit('extern void missing_function();\nint main(){missing_function();}');
+  await page.getByRole('button',{name:'编译',exact:true}).click();
+  await expect(page.locator('.execution-state')).toContainText('编译失败',{timeout:45000});
+  await expect(page.locator('.diagnostic-table')).toContainText('undefined reference');
+  await expect(page.locator('.terminal-host')).toHaveCount(0);
+  await page.getByRole('button',{name:'编译日志',exact:true}).click();await expect(page.getByTestId('compile-log')).toContainText('missing_function');
+  await edit('int main(){int unused;return 0;}');await page.getByRole('button',{name:'编译',exact:true}).click();
+  await expect(page.locator('.execution-state')).toContainText('编译成功',{timeout:45000});
+  await expect(page.getByTestId('compile-summary')).toContainText('1 个警告');
 });

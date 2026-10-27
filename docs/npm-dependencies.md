@@ -42,8 +42,6 @@
 | @types/trusted-types | 2.0.7 | MIT | 运行时 | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @vitejs/plugin-react | 6.1.2 | MIT | 开发/构建 | https://github.com/vitejs/vite-plugin-react |
 | @xmldom/xmldom | 0.8.15 | MIT | 开发/构建 | https://github.com/xmldom/xmldom |
-| @xterm/addon-fit | 0.11.0 | MIT | 运行时 | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit |
-| @xterm/xterm | 6.0.0 | MIT | 运行时 | https://github.com/xtermjs/xterm.js |
 | abbrev | 4.0.0 | ISC | 开发/构建 | https://github.com/npm/abbrev-js |
 | agent-base | 7.1.4 | MIT | 开发/构建 | https://github.com/TooTallNate/proxy-agents |
 | ajv | 8.20.0 | MIT | 开发/构建 | ajv-validator/ajv |

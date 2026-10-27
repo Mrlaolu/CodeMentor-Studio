@@ -7,14 +7,14 @@
 ```text
 React IDE（sandbox renderer，无 Node）
   ├─ Monaco：编辑/基础补全/查找替换/Diff
-  ├─ xterm：真实进程输出与逐行输入
+  ├─ 编译结果表：文件/行/列/类型/信息 + 只读编译日志
   └─ window.desktop（受限 preload，contextIsolation）
             │ IPC：校验发送窗口和主 frame
 Electron Main
   ├─ 原生目录选择/信任确认/回收站/菜单
   ├─ Workspace：限定根目录、UTF-8、冲突检测、原子替换、快照
   ├─ Store：偏好、信任、最近工程、本地学习元数据
-  └─ RunnerHost → 独立进程 Runner：spawn GCC/G++ → 临时二进制 → 用户信任的本地程序
+  └─ RunnerHost → 独立进程 Runner：spawn GCC/G++ → 临时二进制 → Windows 原生运行器 → 用户信任的本地程序
 ```
 
 `electron/core` 不依赖 Electron GUI，可直接用真实文件系统和编译器测试。`shared` 定义 DTO 与三个示例。`src` 负责视图状态，不直接调用 Node 或 shell。构建输出为 `dist` 和 `dist-electron`，由 electron-builder 打包为 Windows NSIS 安装程序。
@@ -29,7 +29,9 @@ Electron Main
 
 编译器从 PATH 或用户选择的绝对路径探测，使用 `spawn(..., { shell: false })` 和独立参数，避免把文件名拼入 shell。临时产物在 userData/builds 中，任务结束清理。运行时 PATH 添加编译器目录以寻找 MinGW 运行库。
 
-默认编译限时 30 秒，程序就绪后的运行时限为 10 秒（设置 1—60 秒），启动等待另设 45 秒上限。输出总量最多 1 MiB，同一窗口一次一个任务。独立执行进程使 Windows CreateProcess 的启动等待不会阻塞桌面主进程，父进程另设看门狗，可在启动阶段停止整个进程树。Windows 用 taskkill /PID /T /F 终止活动进程树。终端是 line-oriented pipes，不是系统 shell，不支持 TTY 应用。诊断优先 UTF-8 解码，对中文 Windows 旧版 MinGW 的非 UTF-8 诊断回退 GB18030。
+默认编译限时 30 秒，启动等待 45 秒。普通 F5 运行通过自研的 native/console-runner.c 打开独立 Windows 控制台（AllocConsole、CONIN$/CONOUT$、CreateProcessW），不限制等待输入时间。结束后先向 IDE 报告真实退出码，再保留窗口等待按键关闭；帮助进程与执行 Worker 的生命周期分离。关闭控制台用 Job Object 清理程序后代，IDE 主动停止也会终止执行进程树。
+
+样例自测继续使用受控管道，默认 10 秒（设置 1—60 秒），输出总量最多 1 MiB。它与 F5 人工输入分开，F5 不会注入练习的预置样例。普通程序的输出显示在其独立控制台；IDE 下方只有编译信息表和只读日志。诊断优先 UTF-8，对中文 Windows 旧 MinGW 输出回退 GB18030；没有行号的驱动/链接器错误也作为诊断显示。
 
 本地执行需要明确工程信任。其权限与用户相同，没有 CPU 配额、内存/磁盘/网络沙箱保证。未来在线判题需接入独立 Judge0 服务，对不可信代码执行资源隔离；本阶段没有将本地 Runner 冒充隔离判题器。
 
@@ -41,4 +43,4 @@ Electron Main
 
 将本地事件模型扩展为带 `request_id/source_code_hash/problem_id/policy_version` 的服务 DTO。在线提交走认证业务 API，由后端调度 Judge0；Agent 只依据当前有效提交证据产生建议，修改代码仍需用户确认。教师端、数据库迁移和模型服务独立开发。本阶段没有数据库，所以没有虚构迁移或表结构落地情况。
 
-参考实现约束核验：Electron 官方 Security 文档（https://www.electronjs.org/docs/latest/tutorial/security）、Monaco 包内 API 定义、xterm 官方 API（https://xtermjs.org/docs/api/terminal/classes/terminal/）、electron-builder NSIS（https://www.electron.build/nsis/）。
+参考实现约束核验：Electron 官方 Security 文档（https://www.electronjs.org/docs/latest/tutorial/security）、Monaco 包内 API 定义、Windows AllocConsole / CreateProcessW 官方文档（https://learn.microsoft.com/en-us/windows/console/allocconsole）、electron-builder NSIS（https://www.electron.build/nsis/）。

@@ -1,33 +1,91 @@
 {
-  "name": "codementor-studio", "version": "0.1.0", "private": true,
-  "description": "面向 C/C++ 编程学习的桌面 IDE", "author": "CodeMentor Studio contributors",
-  "license": "UNLICENSED", "main": "dist-electron/electron/main.js",
+  "name": "codementor-studio",
+  "version": "0.1.1",
+  "private": true,
+  "description": "面向 C/C++ 编程学习的桌面 IDE",
+  "author": "CodeMentor Studio contributors",
+  "license": "UNLICENSED",
+  "main": "dist-electron/electron/main.js",
   "scripts": {
-    "dev": "node scripts/dev.mjs", "build": "tsc -p tsconfig.electron.json && vite build",
-    "start": "electron .", "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.electron.json && tsx --test tests/core.test.ts tests/runner.test.ts",
-    "test:e2e": "playwright test", "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/clean-build.mjs && node scripts/build-native.mjs && tsc -p tsconfig.electron.json && vite build",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build-native.mjs --tests && tsc -p tsconfig.electron.json && tsx --test tests/core.test.ts tests/runner.test.ts",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
     "package": "npm run build && electron-builder --win nsis --x64",
-    "licenses": "node scripts/licenses.mjs", "icon": "node scripts/create-icon.mjs",
-    "test:package": "node scripts/smoke-package.mjs", "backup": "node scripts/backup.mjs"
+    "licenses": "node scripts/licenses.mjs",
+    "icon": "node scripts/create-icon.mjs",
+    "test:package": "node scripts/smoke-package.mjs",
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
-    "@xterm/addon-fit": "0.11.0", "@xterm/xterm": "6.0.0", "lucide-react": "1.62.0",
-    "monaco-editor": "0.57.0", "react": "19.3.1", "react-dom": "19.3.1"
+    "lucide-react": "1.62.0",
+    "monaco-editor": "0.57.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
-  "overrides": { "dompurify": "3.4.17" },
+  "overrides": {
+    "dompurify": "3.4.17"
+  },
   "devDependencies": {
-    "@playwright/test": "1.64.1", "@types/node": "24.10.1", "@types/react": "19.3.0", "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.2", "electron": "45.0.0", "electron-builder": "26.18.0",
-    "tsx": "4.23.15", "typescript": "5.9.3", "vite": "8.3.5"
+    "@playwright/test": "1.64.1",
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "45.0.0",
+    "electron-builder": "26.18.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.3.5"
   },
   "build": {
-    "appId": "cn.codementor.studio", "productName": "CodeMentor Studio",
-    "directories": { "output": "release" },
-    "files": ["dist/**/*", "dist-electron/**/*", "assets/icon.png", "package.json"],
-    "extraResources": [{ "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" }, {"from":"docs/licenses", "to":"licenses"}],
+    "appId": "cn.codementor.studio",
+    "productName": "CodeMentor Studio",
+    "directories": {
+      "output": "release/v0.1.1"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "docs/licenses",
+        "to": "licenses"
+      },
+      {
+        "from": "native/bin/console-runner.exe",
+        "to": "console-runner.exe"
+      }
+    ],
     "asar": true,
-    "win": { "target": ["nsis"], "icon": "assets/icon.ico", "signExecutable": false, "artifactName": "CodeMentor-Studio-${version}-Setup.${ext}" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false, "createDesktopShortcut": true, "createStartMenuShortcut": true, "runAfterFinish": false, "deleteAppDataOnUninstall": false, "installerIcon": "assets/icon.ico", "uninstallerIcon": "assets/icon.ico" }
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico",
+      "signExecutable": false,
+      "artifactName": "CodeMentor-Studio-${version}-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": false,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
   }
 }

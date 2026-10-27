@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const exec=promisify(execFile);
 const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const target=path.resolve(process.argv[2]??path.join(repository,'../毕业设计备份/IDE-v0.1.0-2026-10-27'));
+const pkg=JSON.parse(await fs.readFile(path.join(repository,'package.json'),'utf8'));
+const installerName=`CodeMentor-Studio-${pkg.version}-Setup.exe`;
+const target=path.resolve(process.argv[2]??path.join(repository,`../毕业设计备份/IDE-v${pkg.version}-2026-10-27`));
 const relative=path.relative(repository,target);
 if(!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative))throw new Error('备份必须位于源码仓库目录之外。');
 const git=async(args,cwd=repository)=>(await exec('git',args,{cwd,windowsHide:true,maxBuffer:4*1024*1024})).stdout.trim();
@@ -19,14 +21,14 @@ const bundle=path.join(target,'codementor-studio.bundle');
 await git(['bundle','create',bundle,'--all']);
 await git(['bundle','verify',bundle]);
 await git(['archive','--format=zip','--output='+path.join(target,'source.zip'),'HEAD']);
-await fs.copyFile(path.join(repository,'release/CodeMentor-Studio-0.1.0-Setup.exe'),path.join(target,'CodeMentor-Studio-0.1.0-Setup.exe'));
+await fs.copyFile(path.join(repository,pkg.build.directories.output,installerName),path.join(target,installerName));
 const restore=path.join(target,'restore-check');
 await git(['clone',bundle,restore]);
 const restoredCommit=await git(['rev-parse','HEAD'],restore);
 await git(['fsck','--full'],restore);
 if(restoredCommit!==commit||await git(['status','--porcelain'],restore))throw new Error('恢复校验失败。');
 const files=[];
-for(const name of ['codementor-studio.bundle','source.zip','CodeMentor-Studio-0.1.0-Setup.exe']){
+for(const name of ['codementor-studio.bundle','source.zip',installerName]){
   const sha=createHash('sha256');for await(const data of createReadStream(path.join(target,name)))sha.update(data);
   files.push({name,bytes:(await fs.stat(path.join(target,name))).size,sha256:sha.digest('hex')});
 }

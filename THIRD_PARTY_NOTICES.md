@@ -1,14 +1,12 @@
 # 第三方组件声明
 
-CodeMentor Studio 0.1.0 将成熟编辑器、桌面运行时与终端组件集成为本地 C/C++ IDE。以下组件均未修改上游源码，不能计为本项目的原创实现。自主实现部分为工程授权、文件操作与冲突检测、历史快照、编译进程管理、诊断映射、IDE 交互、公开样例自测及测试。
+CodeMentor Studio 0.1.1 将成熟编辑器与桌面运行时集成为本地 C/C++ IDE。以下组件均未修改上游源码，不能计为本项目的原创实现。自主实现部分为工程授权、文件操作与冲突检测、历史快照、编译进程管理、诊断映射、IDE 交互、公开样例自测及测试。
 
 | 组件 | 固定版本 | License | 实际作用 / 上游 |
 |---|---|---|---|
 | Electron | 45.0.0 | MIT；内含 Chromium/Node 的第三方许可 | 桌面窗口、原生对话框、受限 IPC；https://github.com/electron/electron |
 | React / React DOM | 19.3.1 | MIT | 界面状态与渲染；https://github.com/facebook/react |
 | Monaco Editor | 0.57.0 | MIT | 编辑器、基础 C/C++ 高亮、补全扩展 API、查找替换、Diff；https://github.com/microsoft/monaco-editor |
-| xterm.js | 6.0.0 | MIT | 真实进程输出的终端展示；https://github.com/xtermjs/xterm.js |
-| xterm addon-fit | 0.11.0 | MIT | 终端尺寸适配；同上 |
 | Lucide React | 1.62.0 | ISC | 界面图标；https://github.com/lucide-icons/lucide |
 | DOMPurify | 3.4.17 | Apache-2.0 OR MPL-2.0 | Monaco 间接依赖，采用 Apache-2.0 许可；https://github.com/cure53/DOMPurify |
 | Marked | 14.0.0 | MIT | Monaco 间接依赖的 Markdown 处理；https://github.com/markedjs/marked |
@@ -22,6 +20,8 @@ CodeMentor Studio 0.1.0 将成熟编辑器、桌面运行时与终端组件集�
 
 通过 npm overrides 将 Monaco 固定的 DOMPurify 3.4.15 升到 3.4.17，以修复 npm audit 报告的漏洞；未修改该组件源码。
 
-GCC / G++ / MinGW-w64 是用户自行安装的外部工具链，本安装包不分发它们。开发机验证使用 MinGW GCC/G++ 11.4.0；实际许可应查阅所安装工具链的发行说明。此阶段未集成或复制 Judge0、EduPlanner、MHPO、Theia、LangGraph 的实现。
+GCC / G++ / MinGW-w64 是用户自行安装的外部工具链，本安装包不分发编译器。自研 console-runner.c 用 MinGW GCC 构建；其所链接的 GCC Runtime Exception 和 MinGW-w64 运行时声明已保存在 docs/licenses/ 并随安装包分发。开发机验证使用 MinGW GCC/G++ 11.4.0；实际许可应查阅所安装工具链的发行说明。此阶段未集成或复制 Judge0、EduPlanner、MHPO、Theia、LangGraph 的实现。
 
 项目根目录的 `license: UNLICENSED` 表示尚未由项目所有者选择自研代码的开放源码许可，并不改变以上第三方组件的许可义务。
+
+v0.1.1 已移除 xterm.js 与 addon-fit。独立控制台运行器由本项目通过 Windows API 实现，并不调用 cmd.exe 或 PowerShell。

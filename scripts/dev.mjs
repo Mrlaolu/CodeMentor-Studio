@@ -3,6 +3,8 @@ import { createServer } from 'vite';
 import electron from 'electron';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
+const native = spawn(process.execPath, ['scripts/build-native.mjs'], { stdio: 'inherit', windowsHide: true });
+if (await new Promise(resolve => native.on('exit', resolve))) process.exit(1);
 const compile = spawn(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.electron.json'], { stdio: 'inherit' });
 if (await new Promise(resolve => compile.on('exit', resolve))) process.exit(1);
 const server = await createServer();

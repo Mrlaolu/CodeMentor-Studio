@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -10,6 +10,11 @@ export function parseDiagnostics(text: string, root: string): Diagnostic[] {
   for (const line of text.split(/\r?\n/)) {
     const m = /^(.*?):(\d+):(\d+):\s+(fatal error|error|warning|note):\s+(.*)$/.exec(line);
     if (m) output.push({ file: path.relative(root, path.resolve(root, m[1])).split(path.sep).join('/'), line: Number(m[2]), column: Number(m[3]), severity: m[4].includes('error') ? 'error' : m[4] as 'warning' | 'note', message: m[5] });
+    else {
+      const location = /^(.*?):(\d+):\s+(fatal error|error|warning|note):\s+(.*)$/.exec(line);
+      if(location) output.push({file:path.relative(root,path.resolve(root,location[1])).split(path.sep).join('/'),line:Number(location[2]),column:1,severity:location[3].includes('error')?'error':location[3] as 'warning'|'note',message:location[4]});
+      else if(/(?:fatal error|error|warning):|undefined reference to|multiple definition of|cannot find /i.test(line)) output.push({file:'',line:0,column:0,severity:/\bwarning:/.test(line)?'warning':'error',message:line.trim()});
+    }
   }
   return output;
 }
@@ -52,11 +57,14 @@ export class Runner {
   private active = false;
   private stopReason: RunEvent['verdict'] | undefined;
   private stopPromise?: Promise<void>;
-  constructor(private readonly buildRoot: string, private readonly emit: (event: RunEvent) => void) {}
+  private consoleChild: ChildProcess | null = null;
+  constructor(private readonly buildRoot: string, private readonly emit: (event: RunEvent) => void, private readonly consoleRunner?: string) {}
   get busy() { return this.active; }
   async start(workspace: Workspace, request: RunRequest, settings: Settings) {
     if (this.active) throw new Error('已有编译或运行任务，请先停止。');
     if (!['file', 'project'].includes(request.mode) || !['build', 'run', 'test'].includes(request.action) || typeof request.stdin !== 'string' || request.stdin.length > 65536 || (request.expected !== undefined && (typeof request.expected !== 'string' || request.expected.length > 65536))) throw new Error('无效的运行参数（输入上限 64 KB）。');
+    if(request.execution!==undefined&&!['console','capture'].includes(request.execution))throw new Error('未知的运行方式。');
+    if(request.execution==='console'&&request.action!=='run')throw new Error('独立控制台只用于普通运行，样例测试使用输入与预期输出。');
     this.active = true;
     this.stopReason = undefined;
     this.stopPromise = undefined;
@@ -67,6 +75,10 @@ export class Runner {
       const isCpp = sources.some(s => /\.(cpp|cc|cxx)$/i.test(s));
       const selected = isCpp ? compilers.cpp : compilers.c;
       if (!selected) throw new Error(`未找到 ${isCpp ? 'G++' : 'GCC'}。请在设置中选择编译器。`);
+      if(request.execution==='console') {
+        if(process.platform!=='win32'||!this.consoleRunner)throw new Error('当前环境不支持独立控制台运行。');
+        await fs.access(this.consoleRunner).catch(()=>{throw new Error('缺少独立控制台运行器，请重新构建或安装 IDE。');});
+      }
       if (this.stopReason) { this.active = false; this.emit({ kind: 'done', verdict: 'stopped', exitCode: null, durationMs: 0, diagnostics: [] }); return; }
       await fs.mkdir(this.buildRoot, { recursive: true });
       const build = await fs.mkdtemp(path.join(this.buildRoot, 'run-'));
@@ -86,6 +98,7 @@ export class Runner {
       const env = { ...process.env, PATH: path.dirname(compilerPath) + path.delimiter + process.env.PATH, LC_ALL: 'C', LANG: 'C' };
       const compiled = await this.process(compilerPath, args, workspace.root, env, 30000, '', true, true);
       diagnostics = parseDiagnostics(compiled.stderr, workspace.root);
+      if(compiled.code!==0&&!diagnostics.length&&!this.stopReason)diagnostics.push({file:'',line:0,column:0,severity:'error',message:compiled.stderr.trim()||`编译器异常退出（${compiled.code ?? '未知退出码'}），请查看编译日志。`});
       exitCode = compiled.code;
       if (this.stopReason) verdict = this.stopReason;
       else if (compiled.code !== 0) verdict = 'compile-error';
@@ -93,7 +106,9 @@ export class Runner {
       else {
         this.emit({ kind: 'phase', phase: 'starting', diagnostics });
         this.emit({ kind: 'output', stream: 'system', text: '[启动] 正在等待本地进程准备就绪…\n' });
-        const result = await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.action === 'test' || request.stdin.length > 0);
+        const result = request.execution==='console'
+          ? await this.externalConsole(executable,workspace.root,env,request.file)
+          : await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.action === 'test' || request.stdin.length > 0);
         exitCode = result.code;
         if (this.stopReason) verdict = this.stopReason;
         else if (result.code !== 0) verdict = 'runtime-error';
@@ -106,8 +121,33 @@ export class Runner {
     } finally {
       this.active = false;
       this.child = null;
+      this.consoleChild = null;
       this.emit({ kind: 'done', verdict, exitCode, diagnostics, durationMs: Date.now() - start });
     }
+  }
+  private externalConsole(executable:string,cwd:string,env:NodeJS.ProcessEnv,file:string):Promise<{code:number|null;stdout:string;stderr:string}> {
+    if(this.stopReason)return Promise.resolve({code:null,stdout:'',stderr:''});
+    const report=path.join(path.dirname(executable),'console-result.json');
+    const title=`CodeMentor Studio - ${path.basename(file)}`;
+    return new Promise((resolve,reject)=>{
+      const child=spawn(this.consoleRunner!,[executable,cwd,report,title],{cwd,env,windowsHide:false,detached:true,shell:false,stdio:'ignore'});
+      this.consoleChild=child;
+      let finished=false,announced=false,polling=false,exited=false;
+      const finish=(code:number|null,error?:Error)=>{if(finished)return;finished=true;clearInterval(timer);this.consoleChild=null;child.unref();if(error)reject(error);else resolve({code,stdout:'',stderr:''});};
+      const poll=async()=>{
+        if(polling||finished)return;polling=true;
+        try {
+          const data=JSON.parse(await fs.readFile(report,'utf8')) as {state:string;exitCode:number;consolePid:number};
+          if(!announced&&(data.state==='running'||data.state==='done')){announced=true;this.emit({kind:'phase',phase:'running'});this.emit({kind:'console',consolePid:data.consolePid,consoleTitle:title});this.emit({kind:'output',stream:'system',text:'[运行] 程序已在独立控制台启动，请在弹出窗口中输入。\n'});}
+          if(data.state==='done')finish(data.exitCode);
+          else if(data.state==='failed')finish(null,new Error(`无法打开独立控制台（Windows 错误 ${data.exitCode}）。`));
+        } catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')finish(null,error as Error); }
+        finally { polling=false;if(exited&&!finished){this.stopReason??='stopped';finish(null);} }
+      };
+      const timer=setInterval(()=>void poll(),80);
+      child.on('error',error=>finish(null,error));
+      child.on('exit',()=>{exited=true;void poll();});
+    });
   }
   private process(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout: number, input: string, closeInput: boolean, compilerOutput = false): Promise<{ code: number | null; stdout: string; stderr: string }> {
     if (this.stopReason) return Promise.resolve({ code: null, stdout: '', stderr: '' });
@@ -151,7 +191,7 @@ export class Runner {
   async stop(reason: RunEvent['verdict'] = 'stopped') {
     if (!this.active) return;
     this.stopReason ??= reason;
-    const child = this.child;
+    const child = this.consoleChild ?? this.child;
     if (!child?.pid) return;
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = (async () => {
