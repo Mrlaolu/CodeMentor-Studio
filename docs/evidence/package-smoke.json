@@ -1,0 +1,24 @@
+{
+  "executable": "C:\\Users\\Mrlaolu\\AppData\\Local\\Temp\\codementor-install-91f03848971e44a199c8b20a15a002c9\\CodeMentor Studio.exe",
+  "runtime": {
+    "packaged": true,
+    "version": "0.1.0",
+    "profile": "C:\\Users\\Mrlaolu\\AppData\\Local\\Temp\\codementor-package-2IA0Al\\profile"
+  },
+  "cases": [
+    {
+      "id": "hello-cpp",
+      "status": "样例通过 · 843 ms"
+    },
+    {
+      "id": "hello-c",
+      "status": "样例通过 · 394 ms"
+    },
+    {
+      "id": "bfs",
+      "status": "样例通过 · 1328 ms"
+    }
+  ],
+  "rendererErrors": [],
+  "date": "2026-10-27T13:19:44.857Z"
+}

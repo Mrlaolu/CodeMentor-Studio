@@ -1,0 +1,90 @@
+{
+  "version": "0.1.0",
+  "installerSha256": "f25482c9da374e1800f5f3c022e47245abc4f6ee6c1ca8ee8ee9b5bab52a7282",
+  "checked": [
+    {
+      "file": "dist/assets/codicon-DF1abBS2.ttf",
+      "sha256": "77f902557231f95c4c71ae517d09a1a842753656f5f665086b3e5ad8095538da"
+    },
+    {
+      "file": "dist/assets/cpp-C7h46wYY.js",
+      "sha256": "0f16cff9f7780af91337017f6be26bd4871a5005e6c04adb6d01047e246437f5"
+    },
+    {
+      "file": "dist/assets/editor.worker-CX7Cj20z.js",
+      "sha256": "9e23389e8479f90ddda488e927c96e2f472ac05570a7d68b26fc3acd3ad8c47a"
+    },
+    {
+      "file": "dist/assets/index-B5fx_h5q.css",
+      "sha256": "1fb15245693a79c989369afd2fb3f6cc5de4d74cb5ce6c76657484d98f2cbde7"
+    },
+    {
+      "file": "dist/assets/index-BdeS_Nu6.js",
+      "sha256": "fb0a143a995ab02a92b2efa33bdc8d1aa5bff641c7ba235b2a67c1b4eeb3aa63"
+    },
+    {
+      "file": "dist/assets/index-CaU0t8iA.js",
+      "sha256": "a85340ac5587b64bc49f72f6242cda480bf669a59b93fb7adaf615c7daaf987e"
+    },
+    {
+      "file": "dist/assets/index-CaU9HxKq.css",
+      "sha256": "c21590918fbd273a5a0069514583fbeccdd11b0415939cbb60d27f1e7c9a6aaa"
+    },
+    {
+      "file": "dist/assets/index-Cj8N-94f.js",
+      "sha256": "ae2c0630f27299b713cc270fc83979ea4aabf70aa4ec275915e7cf5551b167d4"
+    },
+    {
+      "file": "dist/assets/index-NcVn9rvk.js",
+      "sha256": "85058aec2f5497356e2b98d49bf12228d6a35a163bebf6b9a9363890d010e957"
+    },
+    {
+      "file": "dist/assets/markdown-Cimd5fb3.js",
+      "sha256": "621e51234c4fea96a2a3a6e0dd59151f1c0216d7cb4a963361ee29aa302c7977"
+    },
+    {
+      "file": "dist/index.html",
+      "sha256": "cd294cf3b5c34dab7e426e3d996f6725459bf6a53085ba597e9a8b6773054f24"
+    },
+    {
+      "file": "dist-electron/electron/core/runner-host.js",
+      "sha256": "c1638496e70a52b8a47c225138d0ff5dd6252603f414319a7ccb4c743bec76d3"
+    },
+    {
+      "file": "dist-electron/electron/core/runner-worker.js",
+      "sha256": "c5dce57e3b59f09290f542f567cd2ac52a1f08e83d66a4529019830a2eb40294"
+    },
+    {
+      "file": "dist-electron/electron/core/runner.js",
+      "sha256": "5d8e95aefa36f81df965a958ecaa0532b5a2ab7c993af5c105ed232bfe4dafaf"
+    },
+    {
+      "file": "dist-electron/electron/core/store.js",
+      "sha256": "e67834d83c8da72e58e1bc2401f9442440eb2872312e454ad7591024b16470ba"
+    },
+    {
+      "file": "dist-electron/electron/core/workspace.js",
+      "sha256": "ae0031c1733a7c34c71451ee54835d4f3059fba521ac93f757ae4b83b3b83826"
+    },
+    {
+      "file": "dist-electron/electron/main.js",
+      "sha256": "0c38d93f678a5cb61278db1848cc7238514efd0ebb84484010444e987d721c8b"
+    },
+    {
+      "file": "dist-electron/electron/preload.js",
+      "sha256": "fffe7ad8d9919611054a2726755ad6f1c8b7f7e64981d485d37a160c4b08ceed"
+    },
+    {
+      "file": "dist-electron/shared/examples.js",
+      "sha256": "253522f495ae1219f7f6efea1ebcb70f1f420e70553b473d796b82caae21a17f"
+    },
+    {
+      "file": "dist-electron/shared/types.js",
+      "sha256": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230"
+    },
+    {
+      "file": "assets/icon.png",
+      "sha256": "14b10651f7605ba8897f01502a19d63245781a7dc434578c29dd52b086976a90"
+    }
+  ]
+}

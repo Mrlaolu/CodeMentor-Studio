@@ -55,11 +55,13 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     if (!model) { model = monaco.editor.createModel(value, language, monaco.Uri.parse(`inmemory://project/${encodeURIComponent(id)}`)); models.set(id, model); }
     const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Cascadia Code", monospace', fontSize: settings.fontSize, lineHeight: 24, minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
     let originalModel: monaco.editor.ITextModel | undefined;
+    let diffModel: monaco.editor.IDiffEditorViewModel | undefined;
     if (original !== undefined) {
       originalModel = monaco.editor.createModel(original, language);
       const { model: _model, ...diffOptions } = options;
-      diff.current = monaco.editor.createDiffEditor(container.current, { ...diffOptions, readOnly: false, originalEditable: false, renderSideBySide: true });
-      diff.current.setModel({ original: originalModel, modified: model });
+      diff.current = monaco.editor.createDiffEditor(container.current, { ...diffOptions, readOnly: false, originalEditable: false, renderSideBySide: true, renderSideBySideInlineBreakpoint: 0 });
+      diffModel = diff.current.createViewModel({ original: originalModel, modified: model });
+      diff.current.setModel(diffModel);
       editor.current = diff.current.getModifiedEditor();
     } else editor.current = monaco.editor.create(container.current, options);
     const active = editor.current;
@@ -71,7 +73,14 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     const subscription = model.onDidChangeContent(() => onChangeRef.current(model!.getValue()));
     const cursor = active.onDidChangeCursorPosition(e => onPositionRef.current(e.position.lineNumber, e.position.column));
     active.focus();
-    return () => { const state = active.saveViewState(); if (state) viewStates.set(id, state); subscription.dispose(); cursor.dispose(); if (diff.current) diff.current.dispose(); else active.dispose(); originalModel?.dispose(); editor.current = null; diff.current = null; handle.current = null; };
+    return () => {
+      const state = active.saveViewState(); if (state) viewStates.set(id, state);
+      subscription.dispose(); cursor.dispose();
+      if (diff.current) { diff.current.setModel(null); diff.current.dispose(); } else active.dispose();
+      // Cancel asynchronous diff work before disposing the original text model.
+      diffModel?.dispose(); originalModel?.dispose();
+      editor.current = null; diff.current = null; handle.current = null;
+    };
     // A model is retained across tab switches; content and options update separately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, original]);

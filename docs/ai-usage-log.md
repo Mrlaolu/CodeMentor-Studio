@@ -6,7 +6,7 @@
 
 AI 协助完成了 Electron/React/TypeScript 工程骨架、受限 preload、文件工作区、历史快照、编译运行、Monaco/xterm 集成、样例工程、桌面界面、测试、使用说明和打包配置。使用系统已有 MinGW GCC/G++ 11.4.0 真实编译示例，使用真实 Electron 进行端到端验证。
 
-排查并修复：中文 Windows 编译诊断编码；Monaco Diff 选项误包含循环引用 model；平台 CRLF 测试期望；DOMPurify 间接依赖漏洞（固定为 3.4.17）。其他修复及最终验证结果见测试报告和 Git 历史。
+排查并修复：中文 Windows 编译诊断编码；Monaco Diff 选项误包含循环引用 model 及异步对比模型的销毁顺序；受控设置控件的即时更新；Windows 进程创建等待导致主进程无响应（将执行移入独立进程，并在桌面进程监控阶段超时）；平台 CRLF 测试期望；DOMPurify 间接依赖漏洞（固定为 3.4.17）。其他修复及最终验证结果见测试报告和 Git 历史。
 
 第三方组件能力与自研集成在 THIRD_PARTY_NOTICES.md 中分别说明。没有复制 EduPlanner/MHPO 作者代码，没有调用 LLM API，没有算法实验或真实学生学习效果数据。UI 的 Agent 面板明确标注待接入，公开样例比较不冒充在线判题。
 

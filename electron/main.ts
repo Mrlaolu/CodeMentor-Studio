@@ -17,7 +17,8 @@ let dirty = false;
 let closing = false;
 const devURL = !app.isPackaged && process.env.CODEMENTOR_DEV_URL === 'http://127.0.0.1:5173' ? process.env.CODEMENTOR_DEV_URL : undefined;
 const pagePath = path.resolve(__dirname, '../../dist/index.html');
-if (!app.isPackaged && process.env.CODEMENTOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.CODEMENTOR_DATA_DIR));
+const profilePath = app.commandLine.getSwitchValue('user-data-dir') || (!app.isPackaged ? process.env.CODEMENTOR_DATA_DIR : undefined);
+if (profilePath) app.setPath('userData', path.resolve(profilePath));
 function validSender(event: IpcMainInvokeEvent) {
   if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
   try { return devURL ? new URL(event.senderFrame.url).origin === devURL : fileURLToPath(event.senderFrame.url) === pagePath; } catch { return false; }

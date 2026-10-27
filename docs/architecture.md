@@ -14,7 +14,7 @@ Electron Main
   ├─ 原生目录选择/信任确认/回收站/菜单
   ├─ Workspace：限定根目录、UTF-8、冲突检测、原子替换、快照
   ├─ Store：偏好、信任、最近工程、本地学习元数据
-  └─ Runner：spawn GCC/G++ → 临时二进制 → 用户信任的本地程序
+  └─ RunnerHost → 独立进程 Runner：spawn GCC/G++ → 临时二进制 → 用户信任的本地程序
 ```
 
 `electron/core` 不依赖 Electron GUI，可直接用真实文件系统和编译器测试。`shared` 定义 DTO 与三个示例。`src` 负责视图状态，不直接调用 Node 或 shell。构建输出为 `dist` 和 `dist-electron`，由 electron-builder 打包为 Windows NSIS 安装程序。
@@ -29,7 +29,7 @@ Electron Main
 
 编译器从 PATH 或用户选择的绝对路径探测，使用 `spawn(..., { shell: false })` 和独立参数，避免把文件名拼入 shell。临时产物在 userData/builds 中，任务结束清理。运行时 PATH 添加编译器目录以寻找 MinGW 运行库。
 
-默认编译限时 30 秒，程序 10 秒（设置 1—60 秒），输出总量最多 1 MiB，同一窗口一次一个任务。Windows 用 taskkill /PID /T /F 终止活动进程树。终端是 line-oriented pipes，不是系统 shell，不支持 TTY 应用。诊断优先 UTF-8 解码，对中文 Windows 旧版 MinGW 的非 UTF-8 诊断回退 GB18030。
+默认编译限时 30 秒，程序就绪后的运行时限为 10 秒（设置 1—60 秒），启动等待另设 45 秒上限。输出总量最多 1 MiB，同一窗口一次一个任务。独立执行进程使 Windows CreateProcess 的启动等待不会阻塞桌面主进程，父进程另设看门狗，可在启动阶段停止整个进程树。Windows 用 taskkill /PID /T /F 终止活动进程树。终端是 line-oriented pipes，不是系统 shell，不支持 TTY 应用。诊断优先 UTF-8 解码，对中文 Windows 旧版 MinGW 的非 UTF-8 诊断回退 GB18030。
 
 本地执行需要明确工程信任。其权限与用户相同，没有 CPU 配额、内存/磁盘/网络沙箱保证。未来在线判题需接入独立 Judge0 服务，对不可信代码执行资源隔离；本阶段没有将本地 Runner 冒充隔离判题器。
 

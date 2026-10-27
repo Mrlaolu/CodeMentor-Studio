@@ -8,7 +8,8 @@
     "test": "tsc -p tsconfig.electron.json && tsx --test tests/core.test.ts tests/runner.test.ts",
     "test:e2e": "playwright test", "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
     "package": "npm run build && electron-builder --win nsis --x64",
-    "licenses": "node scripts/licenses.mjs", "icon": "node scripts/create-icon.mjs"
+    "licenses": "node scripts/licenses.mjs", "icon": "node scripts/create-icon.mjs",
+    "test:package": "node scripts/smoke-package.mjs", "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0", "@xterm/xterm": "6.0.0", "lucide-react": "1.62.0",
@@ -26,7 +27,7 @@
     "files": ["dist/**/*", "dist-electron/**/*", "assets/icon.png", "package.json"],
     "extraResources": [{ "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" }, {"from":"docs/licenses", "to":"licenses"}],
     "asar": true,
-    "win": { "target": ["nsis"], "icon": "assets/icon.ico", "signAndEditExecutable": false, "artifactName": "CodeMentor-Studio-${version}-Setup.${ext}" },
+    "win": { "target": ["nsis"], "icon": "assets/icon.ico", "signExecutable": false, "artifactName": "CodeMentor-Studio-${version}-Setup.${ext}" },
     "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false, "createDesktopShortcut": true, "createStartMenuShortcut": true, "runAfterFinish": false, "deleteAppDataOnUninstall": false, "installerIcon": "assets/icon.ico", "uninstallerIcon": "assets/icon.ico" }
   }
 }

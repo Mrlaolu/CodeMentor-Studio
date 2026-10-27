@@ -1,0 +1,36 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { promises as fs, createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const exec=promisify(execFile);
+const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const target=path.resolve(process.argv[2]??path.join(repository,'../毕业设计备份/IDE-v0.1.0-2026-10-27'));
+const relative=path.relative(repository,target);
+if(!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative))throw new Error('备份必须位于源码仓库目录之外。');
+const git=async(args,cwd=repository)=>(await exec('git',args,{cwd,windowsHide:true,maxBuffer:4*1024*1024})).stdout.trim();
+if(await git(['status','--porcelain']))throw new Error('请先提交所有修改，再创建交付备份。');
+const commit=await git(['rev-parse','HEAD']);
+const branch=await git(['branch','--show-current']);
+await fs.mkdir(path.dirname(target),{recursive:true});
+await fs.mkdir(target,{recursive:false});
+const bundle=path.join(target,'codementor-studio.bundle');
+await git(['bundle','create',bundle,'--all']);
+await git(['bundle','verify',bundle]);
+await git(['archive','--format=zip','--output='+path.join(target,'source.zip'),'HEAD']);
+await fs.copyFile(path.join(repository,'release/CodeMentor-Studio-0.1.0-Setup.exe'),path.join(target,'CodeMentor-Studio-0.1.0-Setup.exe'));
+const restore=path.join(target,'restore-check');
+await git(['clone',bundle,restore]);
+const restoredCommit=await git(['rev-parse','HEAD'],restore);
+await git(['fsck','--full'],restore);
+if(restoredCommit!==commit||await git(['status','--porcelain'],restore))throw new Error('恢复校验失败。');
+const files=[];
+for(const name of ['codementor-studio.bundle','source.zip','CodeMentor-Studio-0.1.0-Setup.exe']){
+  const sha=createHash('sha256');for await(const data of createReadStream(path.join(target,name)))sha.update(data);
+  files.push({name,bytes:(await fs.stat(path.join(target,name))).size,sha256:sha.digest('hex')});
+}
+await fs.writeFile(path.join(target,'SHA256SUMS.txt'),files.map(f=>`${f.sha256}  ${f.name}`).join('\n')+'\n');
+const manifest={commit,branch,repository,target,createdAt:new Date().toISOString(),restore:{commit:restoredCommit,clean:true,gitFsck:'passed'},files};
+await fs.writeFile(path.join(target,'backup-manifest.json'),JSON.stringify(manifest,null,2));
+console.log(JSON.stringify(manifest,null,2));

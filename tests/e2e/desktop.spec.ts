@@ -14,7 +14,14 @@ async function selectDirectory(directory: string) {
 }
 async function openProject() { await selectDirectory(project); await page.getByRole('button',{name:'打开工程',exact:true}).click(); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible(); }
 async function edit(text: string) {
-  const surface=page.locator('.monaco-editor').first(); await surface.click({position:{x:200,y:65}}); await page.keyboard.press('Control+A'); await page.keyboard.insertText(text);
+  await page.bringToFront();
+  await expect.poll(()=>page.evaluate(()=>document.hasFocus())).toBe(true);
+  const surface=page.locator('.monaco-editor').first();
+  await surface.click({position:{x:200,y:65}});
+  await expect(surface).toHaveClass(/focused/);
+  // Select through Monaco's keybindings, avoiding the asynchronous native Select All menu role.
+  await page.keyboard.press('Control+Home'); await page.keyboard.press('Control+Shift+End');
+  await page.keyboard.insertText(text);
 }
 test.beforeEach(async () => {
   temp=await fs.mkdtemp(path.join(os.tmpdir(),'codementor-e2e-')); project=path.join(temp,'测试 工程'); await fs.mkdir(project);
@@ -22,7 +29,7 @@ test.beforeEach(async () => {
   const env: Record<string,string>={}; for(const [key,value] of Object.entries(process.env)) if(value!==undefined && key!=='ELECTRON_RUN_AS_NODE')env[key]=value;
   env.CODEMENTOR_DATA_DIR=path.join(temp,'data');
   app=await electron.launch({ args:[path.resolve('.')],env }); page=await app.firstWindow(); errors=[];
-  page.on('pageerror',e=>errors.push(e.message)); await page.waitForLoadState('domcontentloaded');
+  page.on('pageerror',e=>{ errors.push(e.message); console.error(e.stack); }); await page.waitForLoadState('domcontentloaded');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=(async()=>({response:1,checkboxChecked:false})) as typeof dialog.showMessageBox;});
   await expect(page.getByText('把想法，')).toBeVisible();
 });
@@ -39,8 +46,11 @@ test('desktop opens real files, edits with Monaco, saves, runs a public sample a
   await page.getByRole('button',{name:'输入与样例',exact:true}).click(); await page.getByRole('textbox',{name:'标准输入',exact:true}).fill('12 30\n'); await page.getByRole('textbox',{name:'预期输出',exact:true}).fill('43\n');
   await page.getByRole('button',{name:'测试样例',exact:true}).click(); await expect(page.locator('.execution-state')).toContainText('样例通过',{timeout:90000});
   await page.getByRole('button',{name:'版本历史',exact:true}).click(); await expect(page.locator('.history-item')).toHaveCount(2); await page.locator('.history-item').last().click(); await expect(page.locator('.monaco-diff-editor')).toBeVisible();
+  await expect(page.locator('.line-insert').first()).toBeVisible();
   await fs.mkdir('artifacts',{recursive:true}); await page.screenshot({path:'artifacts/desktop-diff.png'});
-  await page.getByRole('button',{name:'关闭版本对比'}).click(); await page.getByRole('button',{name:'工程文件',exact:true}).click();
+  await page.getByRole('button',{name:'关闭版本对比'}).click();
+  for (let i=0;i<3;i++) { await page.locator('.history-item').last().click(); await page.getByRole('button',{name:'关闭版本对比'}).click(); }
+  await page.getByRole('button',{name:'工程文件',exact:true}).click();
   await page.screenshot({path:'artifacts/desktop-workspace.png'});
 });
 test('compile errors jump to the real source line and external changes cannot be overwritten', async () => {
@@ -67,6 +77,9 @@ test('new file/folder, rename, dirty close and editor search are functional', as
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox').uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
   await edit('// unsaved'); await page.getByRole('button',{name:'关闭 main.cpp',exact:true}).click(); await expect(page.getByRole('dialog')).toContainText('保存修改？'); await page.getByRole('button',{name:'放弃修改',exact:true}).click();
   expect(await fs.readFile(path.join(project,'main.cpp'),'utf8')).toBe(examples[0].files['main.cpp']);
+  await page.getByRole('button',{name:'删除选中文件',exact:true}).click();
+  await expect.poll(()=>fs.access(path.join(project,'include','math.h')).then(()=>true,()=>false)).toBe(false);
+  await expect(page.getByRole('tab',{name:'math.h'})).toHaveCount(0);
 });
 test('renderer is isolated, rejects unauthorized paths, and exports real learning metadata', async () => {
   await openProject();
@@ -79,4 +92,53 @@ test('renderer is isolated, rejects unauthorized paths, and exports real learnin
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await expect(page.locator('.compiler-setting').first()).toContainText('g++');
   await page.locator('.settings-grid label').filter({hasText:'界面主题'}).locator('select').selectOption('light'); await page.getByRole('button',{name:'完成',exact:true}).click(); await expect(page.locator('html')).toHaveAttribute('data-theme','light');
   await page.screenshot({path:'artifacts/desktop-light.png'});
+});
+test('auto-save, replace, save-as and snapshot restore preserve actual file content', async () => {
+  await openProject();
+  const edited='int main(){int a=2,b=1;return a - b;}';
+  await edit(edited);
+  await expect.poll(async()=>(await fs.readFile(path.join(project,'main.cpp'),'utf8')).replace(/\r\n/g,'\n')).toBe(edited);
+  await page.keyboard.press('Control+h');
+  await expect(page.locator('.find-widget')).toBeVisible();
+  const fields=page.locator('.find-widget textarea');
+  await expect(fields).toHaveCount(2);
+  await fields.nth(0).fill('a - b'); await fields.nth(1).fill('a * b');
+  await page.locator('.find-widget .codicon-find-replace-all').click(); await page.keyboard.press('Escape');
+  await expect.poll(()=>fs.readFile(path.join(project,'main.cpp'),'utf8')).toContain('a * b');
+  await page.getByRole('button',{name:'另存为',exact:true}).click();
+  await page.getByRole('textbox',{name:'文件路径'}).fill('copy.cpp'); await page.getByRole('button',{name:'确定',exact:true}).click();
+  await expect(page.getByRole('tab',{name:'copy.cpp'})).toBeVisible();
+  expect(await fs.readFile(path.join(project,'copy.cpp'),'utf8')).toContain('a * b');
+  await page.getByRole('tab',{name:'main.cpp'}).click(); await page.getByRole('button',{name:'版本历史',exact:true}).click();
+  await page.locator('.history-item').last().click(); await page.getByRole('button',{name:'还原到编辑器'}).click(); await page.getByRole('button',{name:'确认还原'}).click();
+  await expect.poll(async()=>(await fs.readFile(path.join(project,'main.cpp'),'utf8')).replace(/\r\n/g,'\n')).toBe(examples[0].files['main.cpp']);
+});
+test('terminal accepts real interactive input and stop keeps the desktop usable', async () => {
+  await openProject(); await page.getByRole('button',{name:/^编译运行/}).click();
+  await expect(page.locator('.execution-state')).toContainText('正在运行',{timeout:45000});
+  await page.locator('.terminal-host .xterm-helper-textarea').focus(); await page.keyboard.insertText('20 22'); await page.keyboard.press('Enter');
+  await expect(page.locator('.execution-state')).toContainText('运行完成',{timeout:15000}); await expect(page.locator('.terminal-area')).toContainText('42');
+  await edit('int main(){while(true){}}'); await page.getByRole('button',{name:/^编译运行/}).click();
+  await expect(page.getByRole('button',{name:'停止运行',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'停止运行',exact:true}).click(); await expect(page.locator('.execution-state')).toContainText('已停止',{timeout:10000});
+  await page.getByRole('button',{name:'打开设置',exact:true}).click(); await expect(page.getByRole('dialog')).toBeVisible();
+});
+test('untrusted project run cancellation and window-close cancellation are respected', async () => {
+  await openProject();
+  await app.evaluate(({dialog})=>{dialog.showMessageBox=(async()=>({response:0,checkboxChecked:false})) as typeof dialog.showMessageBox;});
+  await page.getByRole('button',{name:/^编译运行/}).click(); await expect(page.locator('.toast')).toContainText('已取消运行'); await expect(page.getByText('等待运行',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox').uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
+  await edit('// unsaved'); await expect(page.locator('.save-status')).toContainText('未保存');
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close()); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible();
+  expect(await fs.readFile(path.join(project,'main.cpp'),'utf8')).toBe(examples[0].files['main.cpp']);
+});
+test('C++ snippet completion and undo/redo work through the real editor', async () => {
+  await openProject(); await page.getByRole('button',{name:'新建文件',exact:true}).click();
+  await page.getByRole('textbox',{name:'文件路径'}).fill('scratch.cpp'); await page.getByRole('button',{name:'确定',exact:true}).click();
+  await expect(page.getByRole('tab',{name:'scratch.cpp'})).toBeVisible(); await edit('co'); await page.keyboard.press('Control+Space');
+  const suggestion=page.locator('.suggest-widget .monaco-list-row').filter({hasText:'cout'});
+  await expect(suggestion).toBeVisible(); await suggestion.dblclick();
+  await expect.poll(()=>fs.readFile(path.join(project,'scratch.cpp'),'utf8')).toContain('std::cout');
+  await page.keyboard.press('Control+z'); await expect.poll(()=>fs.readFile(path.join(project,'scratch.cpp'),'utf8')).not.toContain('std::cout');
+  await page.keyboard.press('Control+y'); await expect.poll(()=>fs.readFile(path.join(project,'scratch.cpp'),'utf8')).toContain('std::cout');
 });
