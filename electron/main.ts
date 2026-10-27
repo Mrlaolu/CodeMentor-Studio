@@ -1,0 +1,142 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Workspace } from './core/workspace';
+import { Store } from './core/store';
+import { detectCompilers } from './core/runner';
+import { RunnerHost } from './core/runner-host';
+import { examples } from '../shared/examples';
+import type { Result, RunRequest, Settings, WorkspaceInfo } from '../shared/types';
+
+let window: BrowserWindow;
+let workspace: Workspace | null = null;
+let store: Store;
+let runner: RunnerHost;
+let dirty = false;
+let closing = false;
+const devURL = !app.isPackaged && process.env.CODEMENTOR_DEV_URL === 'http://127.0.0.1:5173' ? process.env.CODEMENTOR_DEV_URL : undefined;
+const pagePath = path.resolve(__dirname, '../../dist/index.html');
+if (!app.isPackaged && process.env.CODEMENTOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.CODEMENTOR_DATA_DIR));
+function validSender(event: IpcMainInvokeEvent) {
+  if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
+  try { return devURL ? new URL(event.senderFrame.url).origin === devURL : fileURLToPath(event.senderFrame.url) === pagePath; } catch { return false; }
+}
+function handle(name: string, fn: (...args: any[]) => unknown) {
+  ipcMain.handle(name, async (event, ...args): Promise<Result<unknown>> => {
+    try { if (!validSender(event)) throw new Error('拒绝未授权的页面请求。'); return { ok: true, value: await fn(...args) }; }
+    catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+}
+function current() { if (!workspace) throw new Error('请先打开一个工程。'); return workspace; }
+function idle() { if (runner.busy) throw new Error('请先停止编译或运行任务。'); }
+async function info(): Promise<WorkspaceInfo> { const w = current(); return { root: w.root, name: path.basename(w.root), tree: await w.tree(), trusted: store.trusted.has(w.root) }; }
+async function activate(root: string) { workspace = await Workspace.open(root, store.root); await store.visit(workspace.root); await store.event('workspace.open', '打开本地工程'); return info(); }
+const command = (value: string) => window.webContents.send('app:command', value);
+function setupIPC() {
+  handle('app:bootstrap', () => ({ settings: store.value, version: app.getVersion() }));
+  handle('workspace:open', async (recent?: string) => {
+    idle();
+    if (dirty) throw new Error('请先保存或关闭未保存的文件。');
+    if (recent !== undefined) { if (!store.value.recentWorkspaces.includes(recent)) throw new Error('此目录不在已授权的最近工程中。'); return activate(recent); }
+    const selected = await dialog.showOpenDialog(window, { title: '打开 C/C++ 工程文件夹', properties: ['openDirectory'] });
+    return selected.canceled ? null : activate(selected.filePaths[0]);
+  });
+  handle('workspace:create', async (id: string) => {
+    idle(); if (dirty) throw new Error('请先保存未保存的文件。');
+    const example = examples.find(e => e.id === id); if (!example) throw new Error('未知的工程模板。');
+    const selected = await dialog.showOpenDialog(window, { title: '选择新工程的存放位置（将在其中新建文件夹）', properties: ['openDirectory', 'createDirectory'] });
+    if (selected.canceled) return null;
+    const parent = await fs.realpath(selected.filePaths[0]);
+    const root = path.join(parent, `CodeMentor-${example.id}-${Date.now()}`);
+    await fs.mkdir(root);
+    for (const [name, content] of Object.entries(example.files)) await fs.writeFile(path.join(root, name), content, { flag: 'wx' });
+    await fs.writeFile(path.join(root, 'practice.json'), JSON.stringify({ example: example.id }, null, 2));
+    return activate(root);
+  });
+  handle('workspace:tree', () => current().tree());
+  handle('file:read', (p: string) => current().read(p));
+  handle('file:save', async (p: string, c: string, h: string) => { const value = await current().save(p,c,h); await store.event('file.save', '保存代码版本', p); return value; });
+  handle('file:create', (p: string,d: boolean) => { idle(); return current().create(p, d === true); });
+  handle('file:rename', (p: string,t: string) => { idle(); return current().rename(p,t); });
+  handle('file:trash', async (p: string) => {
+    idle(); const absolute = await current().resolve(p);
+    const decision = await dialog.showMessageBox(window, { type: 'question', title: '移到回收站', message: `将“${p}”移到回收站？`, buttons: ['取消','移到回收站'], defaultId: 0, cancelId: 0 });
+    if (decision.response !== 1) return false;
+    await shell.trashItem(absolute); return true;
+  });
+  handle('file:history', (p: string) => current().history(p));
+  handle('settings', (s?: Partial<Settings>) => s ? store.update(s) : store.value);
+  handle('compiler:detect', () => detectCompilers(store.value));
+  handle('compiler:browse', async (kind: string) => {
+    if (!['cpp', 'c'].includes(kind)) throw new Error('未知编译器类型。');
+    const selected = await dialog.showOpenDialog(window, { title: kind === 'cpp' ? '选择 g++.exe' : '选择 gcc.exe', properties: ['openFile'], filters: [{ name: '编译器', extensions: ['exe'] }] });
+    if (selected.canceled) return null;
+    await store.update(kind === 'cpp' ? { compilerCpp: selected.filePaths[0] } : { compilerC: selected.filePaths[0] });
+    return selected.filePaths[0];
+  });
+  handle('run:start', async (request: RunRequest) => {
+    idle(); const w = current();
+    if (!store.trusted.has(w.root)) {
+      const trust = await dialog.showMessageBox(window, { type: 'warning', title: '信任此工程以本地运行', message: '本地程序拥有与你相同的文件和网络访问权限。', detail: `${w.root}\n\n仅运行你编写或信任的代码。停止和超时不是安全沙箱；陌生代码应交给后续隔离判题服务。`, buttons: ['取消', '信任此工程并继续'], defaultId: 0, cancelId: 0 });
+      if (trust.response !== 1) throw new Error('已取消运行，工程尚未获得信任。');
+      await store.trust(w.root);
+    }
+    await runner.start(w, request, store.value);
+    await store.event('run.start', `${request.action} / ${request.mode}`, request.file);
+  });
+  handle('run:stdin', (text: string, end: boolean) => runner.input(text, end === true));
+  handle('run:stop', () => runner.stop());
+  handle('events:list', () => store.events());
+  handle('events:clear', () => store.clearEvents());
+  handle('events:export', async () => {
+    const selected = await dialog.showSaveDialog(window, { title: '导出本地学习记录', defaultPath: 'codementor-events.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (selected.canceled || !selected.filePath) return false;
+    await fs.writeFile(selected.filePath, JSON.stringify(await store.events(), null, 2)); return true;
+  });
+  ipcMain.on('editor:dirty', (event, value: boolean) => { if (event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame) dirty = value === true; });
+}
+function menu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: '文件', submenu: [
+      { label: '打开工程…', accelerator: 'CmdOrCtrl+O', click: () => command('open') },
+      { label: '新建文件…', accelerator: 'CmdOrCtrl+N', click: () => command('new') },
+      { type: 'separator' }, { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => command('save') },
+      { label: '全部保存', accelerator: 'CmdOrCtrl+Shift+S', click: () => command('save-all') },
+      { label: '另存为工程文件…', click: () => command('save-as') },
+      { type: 'separator' }, { label: '退出', role: 'quit' },
+    ] },
+    { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }, { type: 'separator' }, { label: '查找', accelerator: 'CmdOrCtrl+F', click: () => command('find') }, { label: '替换', accelerator: 'CmdOrCtrl+H', click: () => command('replace') }] },
+    { label: '视图', submenu: [{ label: '学习面板', click: () => command('learning') }, { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => command('settings') }, { label: '全屏', role: 'togglefullscreen' }] },
+    { label: '运行', submenu: [{ label: '编译', accelerator: 'F7', click: () => command('build') }, { label: '编译并运行', accelerator: 'F5', click: () => command('run') }, { label: '停止', accelerator: 'Shift+F5', click: () => command('stop') }] },
+    { label: '学习', submenu: [{ label: '练习与运行证据', click: () => command('learning') }, { label: '本地学习记录', click: () => command('events') }, { label: '关于 CodeMentor Studio', click: () => dialog.showMessageBox(window, { title: 'CodeMentor Studio', message: `CodeMentor Studio ${app.getVersion()}`, detail: 'C/C++ 桌面 IDE · 第一阶段\n本地工程、Monaco 编辑、编译运行与学习记录。\n教学 Agent 与云端判题待后续服务接入。' }) }] },
+  ]));
+}
+app.whenReady().then(async () => {
+  store = new Store(app.getPath('userData')); await store.load();
+  window = new BrowserWindow({ width: 1450, height: 950, minWidth: 1000, minHeight: 660, title: 'CodeMentor Studio', icon: path.resolve(__dirname, '../../assets/icon.png'), backgroundColor: '#111318', show: false, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
+  runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
+    if (!window.isDestroyed()) window.webContents.send('run:event', event);
+    if (event.kind === 'done') void store.event('run.done', `${event.verdict}; exit=${event.exitCode}; ${event.durationMs}ms`).catch(() => {});
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.webContents.session.setPermissionRequestHandler((_wc,_permission,callback) => callback(false));
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.on('close', async event => {
+    if (closing) return;
+    if (dirty || runner.busy) {
+      event.preventDefault();
+      const result = await dialog.showMessageBox(window, { type: 'warning', message: dirty ? '还有未保存的修改。' : '程序仍在运行。', detail: '退出将丢弃未保存的内容并停止正在运行的程序。', buttons: ['取消', '保存全部并退出', '直接退出'], defaultId: 0, cancelId: 0 });
+      if (result.response === 0) return;
+      if (result.response === 1) { command('save-and-quit'); return; }
+      closing = true; await runner.stop(); window.close();
+    }
+  });
+  handle('app:quit', async () => { if (dirty) throw new Error('文件尚未保存。'); closing = true; await runner.stop(); window.close(); });
+  setupIPC(); menu();
+  if (devURL) await window.loadURL(devURL); else await window.loadFile(pagePath);
+  window.show();
+});
+app.on('window-all-closed', () => app.quit());

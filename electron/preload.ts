@@ -1,0 +1,20 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { DesktopAPI, RunEvent } from '../shared/types';
+
+const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
+const api: DesktopAPI = {
+  bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
+  createProject: id => invoke('workspace:create', id), tree: () => invoke('workspace:tree'),
+  readFile: p => invoke('file:read', p), saveFile: (p,c,h) => invoke('file:save', p,c,h),
+  createEntry: (p,d) => invoke('file:create', p,d), renameEntry: (p,t) => invoke('file:rename', p,t),
+  trashEntry: p => invoke('file:trash', p), history: p => invoke('file:history', p),
+  settings: value => invoke('settings', value), compiler: () => invoke('compiler:detect'),
+  browseCompiler: kind => invoke('compiler:browse', kind), run: request => invoke('run:start', request),
+  stdin: (text,end) => invoke('run:stdin', text,end), stop: () => invoke('run:stop'),
+  events: () => invoke('events:list'), exportEvents: () => invoke('events:export'), clearEvents: () => invoke('events:clear'),
+  quit: () => invoke('app:quit'),
+  setDirty: dirty => ipcRenderer.send('editor:dirty', dirty),
+  onRun: listener => { const wrapped = (_: unknown, e: RunEvent) => listener(e); ipcRenderer.on('run:event', wrapped); return () => ipcRenderer.removeListener('run:event', wrapped); },
+  onCommand: listener => { const wrapped = (_: unknown, command: string) => listener(command); ipcRenderer.on('app:command', wrapped); return () => ipcRenderer.removeListener('app:command', wrapped); },
+};
+contextBridge.exposeInMainWorld('desktop', api);

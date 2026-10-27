@@ -1,0 +1,45 @@
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string; code?: string };
+export interface FileEntry { path: string; name: string; directory: boolean; children?: FileEntry[] }
+export interface FileData { path: string; content: string; hash: string }
+export interface WorkspaceInfo { root: string; name: string; tree: FileEntry[]; trusted: boolean }
+export interface Snapshot { id: string; time: string; hash: string; content: string }
+export interface Settings {
+  compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
+  theme: 'dark' | 'light'; timeoutMs: number; standard: 'c++17' | 'c++20' | 'c++23';
+  recentWorkspaces: string[]; lastWorkspace?: string;
+}
+export interface Diagnostic { file: string; line: number; column: number; severity: 'error' | 'warning' | 'note'; message: string }
+export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test'; stdin: string; expected?: string }
+export interface RunEvent {
+  kind: 'output' | 'phase' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
+  phase?: 'compiling' | 'starting' | 'running'; diagnostics?: Diagnostic[]; exitCode?: number | null;
+  durationMs?: number; verdict?: 'built' | 'passed' | 'wrong-answer' | 'finished' | 'compile-error' | 'runtime-error' | 'timeout' | 'stopped' | 'output-limit';
+}
+export interface CompilerInfo { cpp: { path: string; version: string } | null; c: { path: string; version: string } | null }
+export interface LearningEvent { time: string; type: string; file?: string; detail: string }
+export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
+export interface DesktopAPI {
+  bootstrap(): Promise<Result<{ settings: Settings; version: string }>>;
+  openWorkspace(recent?: string): Promise<Result<WorkspaceInfo | null>>;
+  createProject(exampleId: string): Promise<Result<WorkspaceInfo | null>>;
+  tree(): Promise<Result<FileEntry[]>>;
+  readFile(path: string): Promise<Result<FileData>>;
+  saveFile(path: string, content: string, expectedHash: string): Promise<Result<FileData>>;
+  createEntry(path: string, directory: boolean): Promise<Result<void>>;
+  renameEntry(path: string, target: string): Promise<Result<void>>;
+  trashEntry(path: string): Promise<Result<boolean>>;
+  history(path: string): Promise<Result<Snapshot[]>>;
+  settings(value?: Partial<Settings>): Promise<Result<Settings>>;
+  compiler(): Promise<Result<CompilerInfo>>;
+  browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;
+  run(request: RunRequest): Promise<Result<void>>;
+  stdin(text: string, end?: boolean): Promise<Result<void>>;
+  stop(): Promise<Result<void>>;
+  events(): Promise<Result<LearningEvent[]>>;
+  exportEvents(): Promise<Result<boolean>>;
+  clearEvents(): Promise<Result<void>>;
+  quit(): Promise<Result<void>>;
+  setDirty(dirty: boolean): void;
+  onRun(listener: (event: RunEvent) => void): () => void;
+  onCommand(listener: (command: string) => void): () => void;
+}

@@ -1,0 +1,164 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import type { CompilerInfo, Diagnostic, RunEvent, RunRequest, Settings } from '../../shared/types';
+import type { Workspace } from './workspace';
+
+export function parseDiagnostics(text: string, root: string): Diagnostic[] {
+  const output: Diagnostic[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(.*?):(\d+):(\d+):\s+(fatal error|error|warning|note):\s+(.*)$/.exec(line);
+    if (m) output.push({ file: path.relative(root, path.resolve(root, m[1])).split(path.sep).join('/'), line: Number(m[2]), column: Number(m[3]), severity: m[4].includes('error') ? 'error' : m[4] as 'warning' | 'note', message: m[5] });
+  }
+  return output;
+}
+function capture(command: string, args: string[], timeout = 5000): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { windowsHide: true, shell: false });
+    let stdout = '', stderr = '';
+    const timer = setTimeout(() => { child.kill(); reject(new Error('编译器检测超时。')); }, timeout);
+    child.stdout.on('data', data => { stdout += data; if (stdout.length > 65536) child.kill(); });
+    child.stderr.on('data', data => { stderr += data; });
+    child.on('error', e => { clearTimeout(timer); reject(e); });
+    child.on('close', code => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+  });
+}
+async function compiler(configured: string, command: string) {
+  try {
+    let executable = configured;
+    if (!executable) {
+      const search = await capture(process.platform === 'win32' ? 'where.exe' : 'which', [command]);
+      executable = search.stdout.trim().split(/\r?\n/)[0];
+    }
+    if (!executable || !path.isAbsolute(executable)) return null;
+    const result = await capture(executable, ['--version']);
+    if (result.code !== 0) return null;
+    return { path: executable, version: result.stdout.trim().split(/\r?\n/)[0] };
+  } catch { return null; }
+}
+export async function detectCompilers(settings: Pick<Settings, 'compilerCpp' | 'compilerC'>): Promise<CompilerInfo> {
+  const [cpp, c] = await Promise.all([compiler(settings.compilerCpp, 'g++'), compiler(settings.compilerC, 'gcc')]);
+  return { cpp, c };
+}
+export function normalizeOutput(text: string) { return text.replace(/\r\n/g, '\n').split('\n').map(s => s.trimEnd()).join('\n').trimEnd(); }
+export function decodeCompilerOutput(buffer: Buffer) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+  catch { return new TextDecoder(process.platform === 'win32' ? 'gb18030' : 'utf-8').decode(buffer); }
+}
+
+export class Runner {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private active = false;
+  private stopReason: RunEvent['verdict'] | undefined;
+  private stopPromise?: Promise<void>;
+  constructor(private readonly buildRoot: string, private readonly emit: (event: RunEvent) => void) {}
+  get busy() { return this.active; }
+  async start(workspace: Workspace, request: RunRequest, settings: Settings) {
+    if (this.active) throw new Error('已有编译或运行任务，请先停止。');
+    if (!['file', 'project'].includes(request.mode) || !['build', 'run', 'test'].includes(request.action) || typeof request.stdin !== 'string' || request.stdin.length > 65536 || (request.expected !== undefined && (typeof request.expected !== 'string' || request.expected.length > 65536))) throw new Error('无效的运行参数（输入上限 64 KB）。');
+    this.active = true;
+    this.stopReason = undefined;
+    this.stopPromise = undefined;
+    // Resolve preflight errors synchronously to the caller; process lifecycle is streamed.
+    try {
+      const sources = await workspace.sources(request.mode, request.file);
+      const compilers = await detectCompilers(settings);
+      const isCpp = sources.some(s => /\.(cpp|cc|cxx)$/i.test(s));
+      const selected = isCpp ? compilers.cpp : compilers.c;
+      if (!selected) throw new Error(`未找到 ${isCpp ? 'G++' : 'GCC'}。请在设置中选择编译器。`);
+      if (this.stopReason) { this.active = false; this.emit({ kind: 'done', verdict: 'stopped', exitCode: null, durationMs: 0, diagnostics: [] }); return; }
+      await fs.mkdir(this.buildRoot, { recursive: true });
+      const build = await fs.mkdtemp(path.join(this.buildRoot, 'run-'));
+      const executable = path.join(build, process.platform === 'win32' ? 'program.exe' : 'program');
+      void this.execute(workspace, request, settings, selected.path, sources, executable, isCpp).finally(async () => { await fs.rm(build, { force: true, recursive: true }).catch(() => {}); });
+    } catch (error) { this.active = false; throw error; }
+  }
+  private async execute(workspace: Workspace, request: RunRequest, settings: Settings, compilerPath: string, sources: string[], executable: string, cpp: boolean) {
+    const start = Date.now();
+    let diagnostics: Diagnostic[] = [];
+    let verdict: RunEvent['verdict'] = 'runtime-error';
+    let exitCode: number | null = null;
+    try {
+      this.emit({ kind: 'phase', phase: 'compiling' });
+      this.emit({ kind: 'output', stream: 'system', text: `[编译] ${path.basename(compilerPath)} · ${sources.length} 个源文件 · ${cpp ? settings.standard : 'c17'}\n` });
+      const args = ['-std=' + (cpp ? settings.standard : 'c17'), '-Wall', '-Wextra', '-g', '-O0', '-fdiagnostics-color=never', '-finput-charset=UTF-8', '-fexec-charset=UTF-8', '-I', workspace.root, ...sources, '-o', executable];
+      const env = { ...process.env, PATH: path.dirname(compilerPath) + path.delimiter + process.env.PATH, LC_ALL: 'C', LANG: 'C' };
+      const compiled = await this.process(compilerPath, args, workspace.root, env, 30000, '', true, true);
+      diagnostics = parseDiagnostics(compiled.stderr, workspace.root);
+      exitCode = compiled.code;
+      if (this.stopReason) verdict = this.stopReason;
+      else if (compiled.code !== 0) verdict = 'compile-error';
+      else if (request.action === 'build') verdict = 'built';
+      else {
+        this.emit({ kind: 'phase', phase: 'starting', diagnostics });
+        this.emit({ kind: 'output', stream: 'system', text: '[启动] 正在等待本地进程准备就绪…\n' });
+        const result = await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.action === 'test' || request.stdin.length > 0);
+        exitCode = result.code;
+        if (this.stopReason) verdict = this.stopReason;
+        else if (result.code !== 0) verdict = 'runtime-error';
+        else if (request.action === 'test') verdict = normalizeOutput(result.stdout) === normalizeOutput(request.expected ?? '') ? 'passed' : 'wrong-answer';
+        else verdict = 'finished';
+      }
+    } catch (e) {
+      this.emit({ kind: 'output', stream: 'stderr', text: `${(e as Error).message}\n` });
+      verdict = this.stopReason ?? 'runtime-error';
+    } finally {
+      this.active = false;
+      this.child = null;
+      this.emit({ kind: 'done', verdict, exitCode, diagnostics, durationMs: Date.now() - start });
+    }
+  }
+  private process(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout: number, input: string, closeInput: boolean, compilerOutput = false): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    if (this.stopReason) return Promise.resolve({ code: null, stdout: '', stderr: '' });
+    return new Promise((resolve, reject) => {
+      const child = spawn(command, args, { cwd, env, windowsHide: true, shell: false, stdio: 'pipe' });
+      this.child = child;
+      if (!compilerOutput) { this.emit({ kind: 'phase', phase: 'running' }); this.emit({ kind: 'output', stream: 'system', text: '[运行] 本地进程已就绪\n' }); }
+      let stdout = '', stderr = '', size = 0;
+      const compilerStdout: Buffer[] = [], compilerStderr: Buffer[] = [];
+      const outDecoder = new StringDecoder('utf8'), errDecoder = new StringDecoder('utf8');
+      const timer = setTimeout(() => { void this.stop('timeout'); }, timeout);
+      const output = (chunk: Buffer, stream: 'stdout' | 'stderr') => {
+        size += chunk.length;
+        if (size > 1024 * 1024) { void this.stop('output-limit'); return; }
+        if (compilerOutput) { (stream === 'stdout' ? compilerStdout : compilerStderr).push(chunk); return; }
+        const text = (stream === 'stdout' ? outDecoder : errDecoder).write(chunk);
+        if (stream === 'stdout') stdout += text; else stderr += text;
+        this.emit({ kind: 'output', stream, text });
+      };
+      child.stdout.on('data', (data: Buffer) => output(data, 'stdout'));
+      child.stderr.on('data', (data: Buffer) => output(data, 'stderr'));
+      child.stdin.on('error', () => {});
+      child.on('error', error => { clearTimeout(timer); this.child = null; reject(error); });
+      child.on('close', code => {
+        clearTimeout(timer); if (this.child === child) this.child = null;
+        if (compilerOutput) {
+          stdout = decodeCompilerOutput(Buffer.concat(compilerStdout)); stderr = decodeCompilerOutput(Buffer.concat(compilerStderr));
+          if (stdout) this.emit({ kind: 'output', stream: 'stdout', text: stdout });
+          if (stderr) this.emit({ kind: 'output', stream: 'stderr', text: stderr });
+        }
+        resolve({ code, stdout: stdout + outDecoder.end(), stderr: stderr + errDecoder.end() });
+      });
+      if (closeInput) child.stdin.end(input); else if (input) child.stdin.write(input);
+    });
+  }
+  input(text: string, end = false) {
+    if (typeof text !== 'string' || text.length > 65536) throw new Error('输入过长。');
+    if (!this.child || this.child.stdin.destroyed || this.child.stdin.writableEnded) throw new Error('当前程序没有等待交互输入。');
+    if (end) this.child.stdin.end(text); else this.child.stdin.write(text);
+  }
+  async stop(reason: RunEvent['verdict'] = 'stopped') {
+    if (!this.active) return;
+    this.stopReason ??= reason;
+    const child = this.child;
+    if (!child?.pid) return;
+    if (this.stopPromise) return this.stopPromise;
+    this.stopPromise = (async () => {
+      if (process.platform === 'win32') {
+        try { await capture('taskkill.exe', ['/PID', String(child.pid), '/T', '/F']); } catch { child.kill('SIGKILL'); }
+      } else child.kill('SIGKILL');
+    })();
+    await this.stopPromise;
+  }
+}

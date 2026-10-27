@@ -1,0 +1,123 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import type { FileData, FileEntry, Snapshot } from '../../shared/types';
+
+export const hashText = (text: string) => createHash('sha256').update(text).digest('hex');
+const MAX_FILE = 2 * 1024 * 1024;
+const excluded = new Set(['.git', '.codementor', 'node_modules', 'build', 'dist', '.idea']);
+export class Workspace {
+  private constructor(public readonly root: string, private readonly historyRoot: string) {}
+  static async open(root: string, dataRoot: string) {
+    const resolved = await fs.realpath(root);
+    if (!(await fs.stat(resolved)).isDirectory()) throw new Error('请选择一个工程文件夹。');
+    return new Workspace(resolved, path.join(dataRoot, 'history', hashText(resolved)));
+  }
+  private relative(input: string) {
+    if (typeof input !== 'string' || !input || input.length > 1000 || path.isAbsolute(input) || /[\x00-\x1f:]/.test(input)) throw new Error('无效的工程相对路径。');
+    const parts = input.replace(/\\/g, '/').split('/');
+    if (parts.some(p => !p || p === '.' || p === '..' || /[<>"|?*]/.test(p) || /[. ]$/.test(p) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p) || excluded.has(p.toLowerCase()))) throw new Error('路径包含受保护目录或无效名称。');
+    return parts;
+  }
+  async resolve(input: string, mayCreate = false) {
+    const parts = this.relative(input);
+    let current = this.root;
+    for (let i = 0; i < parts.length; i++) {
+      current = path.join(current, parts[i]);
+      try {
+        const stat = await fs.lstat(current);
+        if (stat.isSymbolicLink()) throw new Error('不允许通过符号链接访问工程文件。');
+        const real = await fs.realpath(current);
+        const rel = path.relative(this.root, real);
+        if (rel.startsWith('..' + path.sep) || rel === '..' || path.isAbsolute(rel)) throw new Error('文件超出了已授权的工程目录。');
+      } catch (error) {
+        if (mayCreate && i === parts.length - 1 && (error as NodeJS.ErrnoException).code === 'ENOENT') return current;
+        throw error;
+      }
+    }
+    return current;
+  }
+  async tree() {
+    let count = 0;
+    const walk = async (base: string, depth: number): Promise<FileEntry[]> => {
+      if (depth > 12) return [];
+      const entries = await fs.readdir(base, { withFileTypes: true });
+      const output: FileEntry[] = [];
+      for (const entry of entries.sort((a,b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))) {
+        if (excluded.has(entry.name.toLowerCase()) || entry.isSymbolicLink() || /\.(exe|dll|o|obj|a|lib|pdb)$/i.test(entry.name)) continue;
+        if (++count > 3000) throw new Error('工程文件过多（上限 3000），请打开更小的目录。');
+        const absolute = path.join(base, entry.name);
+        const relative = path.relative(this.root, absolute).split(path.sep).join('/');
+        output.push({ name: entry.name, path: relative, directory: entry.isDirectory(), ...(entry.isDirectory() ? { children: await walk(absolute, depth + 1) } : {}) });
+      }
+      return output;
+    };
+    return walk(this.root, 0);
+  }
+  async read(input: string): Promise<FileData> {
+    const absolute = await this.resolve(input);
+    const stat = await fs.stat(absolute);
+    if (!stat.isFile() || stat.size > MAX_FILE) throw new Error('仅支持 2 MB 以内的文本文件。');
+    const buffer = await fs.readFile(absolute);
+    if (buffer.includes(0)) throw new Error('这是二进制文件，不能作为代码打开。');
+    let content: string;
+    try { content = new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+    catch { throw new Error('文件不是 UTF-8 编码，请先转换编码，避免损坏原内容。'); }
+    return { path: input, content, hash: hashText(content) };
+  }
+  async save(input: string, content: string, expectedHash: string): Promise<FileData> {
+    if (typeof content !== 'string' || Buffer.byteLength(content) > MAX_FILE) throw new Error('文件超过 2 MB 上限。');
+    const absolute = await this.resolve(input);
+    const previous = await this.read(input);
+    if (previous.hash !== expectedHash) throw new Error('文件已被外部程序修改。请先重新载入或将编辑内容另存为，避免覆盖。');
+    if (previous.content === content) return previous;
+    await this.snapshot(input, previous.content);
+    const temporary = path.join(path.dirname(absolute), `.codementor-save-${randomUUID()}.tmp`);
+    try {
+      await fs.writeFile(temporary, content, { flag: 'wx' });
+      // Check again after the snapshot/write awaits before replacing the original.
+      if ((await this.read(input)).hash !== expectedHash) throw new Error('保存期间检测到外部修改，请重新载入或另存为。');
+      await fs.rename(temporary, absolute);
+    } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
+    await this.snapshot(input, content);
+    return { path: input, content, hash: hashText(content) };
+  }
+  async create(input: string, directory: boolean) {
+    const absolute = await this.resolve(input, true);
+    if (directory) await fs.mkdir(absolute); else await fs.writeFile(absolute, '', { flag: 'wx' });
+  }
+  async rename(input: string, target: string) {
+    const from = await this.resolve(input);
+    const to = await this.resolve(target, true);
+    if (from === to) return;
+    const exists = await fs.lstat(to).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
+    if (exists) throw new Error('目标名称已经存在。');
+    await fs.rename(from, to);
+  }
+  async history(input: string): Promise<Snapshot[]> {
+    await this.resolve(input);
+    const dir = path.join(this.historyRoot, hashText(input));
+    const files = await fs.readdir(dir).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return []; throw e; });
+    const snapshots = await Promise.all(files.filter(f => f.endsWith('.json')).map(async f => JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')) as Snapshot));
+    return snapshots.sort((a,b) => b.time.localeCompare(a.time));
+  }
+  private async snapshot(input: string, content: string) {
+    const dir = path.join(this.historyRoot, hashText(input));
+    await fs.mkdir(dir, { recursive: true });
+    const hash = hashText(content);
+    const existing = await this.history(input);
+    if (existing[0]?.hash === hash) return;
+    const value: Snapshot = { id: randomUUID(), time: new Date().toISOString(), hash, content };
+    await fs.writeFile(path.join(dir, value.id + '.json'), JSON.stringify(value));
+    for (const old of existing.slice(29)) await fs.rm(path.join(dir, old.id + '.json'), { force: true });
+  }
+  async sources(mode: 'file' | 'project', file: string) {
+    if (!/\.(c|cc|cpp|cxx)$/i.test(file)) throw new Error('请先选择一个 C/C++ 源文件。');
+    if (mode === 'file') return [await this.resolve(file)];
+    const found: string[] = [];
+    const visit = (entries: FileEntry[]) => { for (const e of entries) { if (e.directory) visit(e.children ?? []); else if (/\.(c|cc|cpp|cxx)$/i.test(e.path)) found.push(e.path); } };
+    visit(await this.tree());
+    if (found.length > 100) throw new Error('一次最多编译 100 个源文件。');
+    return Promise.all(found.map(f => this.resolve(f)));
+  }
+}

@@ -1,0 +1,14 @@
+import { spawn } from 'node:child_process';
+import { createServer } from 'vite';
+import electron from 'electron';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const compile = spawn(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.electron.json'], { stdio: 'inherit' });
+if (await new Promise(resolve => compile.on('exit', resolve))) process.exit(1);
+const server = await createServer();
+await server.listen();
+const env = { ...process.env, CODEMENTOR_DEV_URL: 'http://127.0.0.1:5173' };
+delete env.ELECTRON_RUN_AS_NODE;
+const app = spawn(electron, ['.'], { stdio: 'inherit', env });
+app.on('exit', async code => { await server.close(); process.exit(code ?? 0); });
+process.on('SIGINT', () => app.kill());
