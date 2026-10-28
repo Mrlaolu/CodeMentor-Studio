@@ -93,3 +93,9 @@ test('local learning metadata can be listed and deleted', async t => {
   await store.event('run.done','passed; exit=0; 20ms','main.cpp');
   assert.equal((await store.events())[0].type,'run.done'); await store.clearEvents(); assert.deepEqual(await store.events(),[]);
 });
+test('display and completion preferences persist with validated bounds',async t=>{
+  const {root}=await fixture(t);const store=new Store(path.join(root,'preferences'));await store.load();
+  await store.update({uiZoom:125,uiFontSize:16,fontSize:30,completionEnabled:false,clangdPath:'C:/tools/clangd.exe'});
+  const restored=new Store(store.root);await restored.load();assert.equal(restored.value.uiZoom,125);assert.equal(restored.value.uiFontSize,16);assert.equal(restored.value.fontSize,30);assert.equal(restored.value.completionEnabled,false);
+  for(const input of [{uiZoom:50},{uiZoom:151},{uiFontSize:19},{fontSize:33},{completionEnabled:'yes'}])await assert.rejects(()=>store.update(input as any));
+});

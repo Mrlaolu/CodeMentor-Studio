@@ -5,11 +5,12 @@ export interface WorkspaceInfo { root: string; name: string; tree: FileEntry[]; 
 export interface Snapshot { id: string; time: string; hash: string; content: string }
 export interface Settings {
   compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
+  uiZoom: number; uiFontSize: number; completionEnabled: boolean; clangdPath: string;
   theme: 'dark' | 'light'; timeoutMs: number; standard: 'c++17' | 'c++20' | 'c++23';
   recentWorkspaces: string[]; lastWorkspace?: string;
 }
 export interface Diagnostic { file: string; line: number; column: number; severity: 'error' | 'warning' | 'note'; message: string }
-export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test'; stdin: string; expected?: string; execution?: 'console' | 'capture' }
+export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test'; stdin: string; expected?: string; execution?: 'console' | 'capture'; closeInput?:boolean }
 export interface RunEvent {
   kind: 'output' | 'phase' | 'console' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
   consolePid?: number; consoleTitle?: string;
@@ -17,6 +18,9 @@ export interface RunEvent {
   durationMs?: number; verdict?: 'built' | 'passed' | 'wrong-answer' | 'finished' | 'compile-error' | 'runtime-error' | 'timeout' | 'stopped' | 'output-limit';
 }
 export interface CompilerInfo { cpp: { path: string; version: string } | null; c: { path: string; version: string } | null }
+export interface CompletionRequest { file: string; content: string; line: number; column: number }
+export interface CompletionItem { label: string; insertText: string; detail?: string; kind?: number; snippet?: boolean; sortText?: string; range?: {startLineNumber:number;startColumn:number;endLineNumber:number;endColumn:number} }
+export interface CompletionStatus { state: 'disabled'|'ready'|'starting'|'missing'|'error'; path: string; message: string }
 export interface LearningEvent { time: string; type: string; file?: string; detail: string }
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
 export interface DesktopAPI {
@@ -32,6 +36,9 @@ export interface DesktopAPI {
   history(path: string): Promise<Result<Snapshot[]>>;
   settings(value?: Partial<Settings>): Promise<Result<Settings>>;
   compiler(): Promise<Result<CompilerInfo>>;
+  completion(request: CompletionRequest): Promise<Result<CompletionItem[]>>;
+  completionStatus(): Promise<Result<CompletionStatus>>;
+  browseClangd(): Promise<Result<string|null>>;
   browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;
   run(request: RunRequest): Promise<Result<void>>;
   stdin(text: string, end?: boolean): Promise<Result<void>>;

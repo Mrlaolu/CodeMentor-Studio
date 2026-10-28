@@ -4,6 +4,7 @@ import type { DesktopAPI, RunEvent } from '../shared/types';
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 const api: DesktopAPI = {
   bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
+  completion: request=>invoke('completion:request',request), completionStatus:()=>invoke('completion:status'), browseClangd:()=>invoke('completion:browse'),
   createProject: id => invoke('workspace:create', id), tree: () => invoke('workspace:tree'),
   readFile: p => invoke('file:read', p), saveFile: (p,c,h) => invoke('file:save', p,c,h),
   createEntry: (p,d) => invoke('file:create', p,d), renameEntry: (p,t) => invoke('file:rename', p,t),

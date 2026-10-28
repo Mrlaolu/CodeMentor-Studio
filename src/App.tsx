@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, ShieldCheck, Square, TerminalSquare, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import { examples } from '../shared/examples';
-import type { CompilerInfo, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, Result, RunEvent, Settings, Snapshot, WorkspaceInfo } from '../shared/types';
+import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, Result, RunEvent, Settings, Snapshot, WorkspaceInfo } from '../shared/types';
 
 const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
-const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', fontSize: 14, theme: 'dark', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'dark', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 type Tab = FileData & { saved: string; blocked?: boolean };
 type Modal = { type: 'new' | 'folder' | 'rename' | 'save-as'; value: string; path?: string } | { type: 'close'; path: string } | { type: 'restore'; content: string } | null;
 const verdictText: Record<NonNullable<RunEvent['verdict']>, string> = { built: '编译成功', passed: '样例通过', 'wrong-answer': '输出不符', finished: '运行完成', 'compile-error': '编译失败', 'runtime-error': '运行异常', timeout: '已超时停止', stopped: '已停止', 'output-limit': '输出超过上限' };
@@ -25,7 +25,7 @@ function FileTree({ entries, active, selected, onOpen, onSelect, depth = 0 }: { 
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(initialSettings);
-  const [version, setVersion] = useState('0.1.1');
+  const [version, setVersion] = useState('0.1.2');
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [tabs, setTabsState] = useState<Tab[]>([]);
   const tabsRef = useRef(tabs);
@@ -38,6 +38,12 @@ export default function App() {
   const [mode, setMode] = useState<'file' | 'project'>('file');
   const [input, setInput] = useState('');
   const [expected, setExpected] = useState('');
+  const [sampleStdout,setSampleStdout]=useState('');
+  const [sampleStderr,setSampleStderr]=useState('');
+  const [sampleResult,setSampleResult]=useState<RunEvent|null>(null);
+  const [compareExpected,setCompareExpected]=useState(false);
+  const runTarget=useRef<'sample'|'toolbar'>('toolbar');
+  const executionPhase=useRef('');
   const [sampleId, setSampleId] = useState('');
   const [output, setOutput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,6 +60,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [compilers, setCompilers] = useState<CompilerInfo | null>(null);
   const [compilerChecking, setCompilerChecking] = useState(false);
+  const [completionInfo,setCompletionInfo]=useState<CompletionStatus>({state:'starting',path:'',message:'正在检查 clangd'});
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [events, setEvents] = useState<LearningEvent[]>([]);
@@ -75,22 +82,36 @@ export default function App() {
   const refreshTree = async () => { const tree = unwrap(await api.tree()); setWorkspace(w => w ? { ...w, tree } : w); };
   const loadEvents = async () => setEvents(unwrap(await api.events()));
   const detect = async () => { setCompilerChecking(true); try { setCompilers(unwrap(await api.compiler())); } finally { setCompilerChecking(false); } };
+  const refreshCompletion=async()=>setCompletionInfo(unwrap(await api.completionStatus()));
 
   useEffect(() => {
     if (!api) { notify('请通过桌面应用启动 CodeMentor Studio（npm start）。', true); return; }
     void attempt(async () => { const data = unwrap(await api.bootstrap()); setSettings(data.settings); setVersion(data.version); await detect(); });
     return api.onRun(event => {
-      if (event.kind === 'output') setOutput(previous => previous + (event.text ?? ''));
+      if (event.kind === 'output') {
+        setOutput(previous => previous + (event.text ?? ''));
+        if(runTarget.current==='sample'&&executionPhase.current==='running'){
+          if(event.stream==='stdout')setSampleStdout(previous=>previous+(event.text??''));
+          if(event.stream==='stderr')setSampleStderr(previous=>previous+(event.text??''));
+        }
+      }
       if (event.kind === 'console') setConsoleTitle(event.consoleTitle ?? 'CodeMentor Studio');
-      if (event.kind === 'phase') { setPhase(event.phase === 'compiling' ? '正在编译' : event.phase === 'starting' ? '正在启动' : '正在运行'); if (event.diagnostics) setDiagnostics(event.diagnostics); }
+      if (event.kind === 'phase') { executionPhase.current=event.phase??'';setPhase(event.phase === 'compiling' ? '正在编译' : event.phase === 'starting' ? '正在启动' : '正在运行'); if (event.diagnostics) setDiagnostics(event.diagnostics); }
       if (event.kind === 'done') {
         setBusy(false); setPhase(''); setResult(event); setDiagnostics(event.diagnostics ?? []);
+        if(runTarget.current==='sample')setSampleResult(event);
         setOutput(previous => previous + `\n[${event.verdict ? verdictText[event.verdict] : '结束'}] 退出码 ${event.exitCode ?? '—'} · ${event.durationMs ?? 0} ms\n`);
         if (event.verdict === 'compile-error') setBottomTab('diagnostics');
       }
     });
   }, []);
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
+  useEffect(()=>{document.documentElement.style.setProperty('--ui-font-factor',String(settings.uiFontSize/13));document.documentElement.style.setProperty('--code-font-size',settings.fontSize+'px');},[settings.uiFontSize,settings.fontSize]);
+  useEffect(()=>{
+    if(!api)return;void attempt(refreshCompletion);
+    if(!activePath||!settings.completionEnabled)return;
+    const timer=setInterval(()=>void refreshCompletion().catch(()=>{}),2500);return()=>clearInterval(timer);
+  },[activePath,settings.completionEnabled,settings.clangdPath]);
   useEffect(() => { api?.setDirty(dirtyCount > 0); }, [dirtyCount]);
   useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); if (sidebar === 'events') void attempt(loadEvents); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
@@ -124,6 +145,7 @@ export default function App() {
   async function activate(w: WorkspaceInfo | null) {
     if (!w) return;
     setWorkspace(w); setTabs([]); setActivePath(''); setSelected(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file');
+    setSampleStdout('');setSampleStderr('');setSampleResult(null);setCompareExpected(false);
     // Dispose old editor models after React unmounts the previous editor.
     setTimeout(() => disposeModels(flatten(w.tree).filter(e => !e.directory).map(e => w.root + '/' + e.path)), 0);
     const all = flatten(w.tree);
@@ -175,12 +197,14 @@ export default function App() {
     if (active.content !== active.saved) throw new Error('请先将当前修改另存为或关闭标签，再重新打开，避免丢失内容。');
     const file = unwrap(await api.readFile(active.path)); setTabs(previous => previous.map(t => t.path === file.path ? { ...file, saved: file.content } : t)); notify('已从磁盘重新载入');
   }
-  async function run(action: 'run' | 'build' | 'test') {
+  async function run(action: 'run' | 'build' | 'test',target:'sample'|'toolbar'='toolbar') {
     if (busy) return;
     if (!active) throw new Error('请先打开 C/C++ 源文件。');
     await saveAll();
-    setOutput(''); setDiagnostics([]); setResult(null); setEvidenceStale(false); setBottomTab('diagnostics'); setBusy(true); setPhase('准备运行');setExternalRun(action==='run');setConsoleTitle('');
-    try { unwrap(await api.run({ file: activePath, action, mode, stdin: action==='run'?'':input, expected, execution:action==='run'?'console':'capture' })); setWorkspace(w => w ? { ...w, trusted: true } : w); }
+    const sampleRun=target==='sample';runTarget.current=target;executionPhase.current='';
+    if(sampleRun){setSampleStdout('');setSampleStderr('');setSampleResult(null);}
+    setOutput(''); setDiagnostics([]); setResult(null); setEvidenceStale(false); setBottomTab(sampleRun?'input':'diagnostics'); setBusy(true); setPhase('准备运行');setExternalRun(action==='run'&&!sampleRun);setConsoleTitle('');
+    try { unwrap(await api.run({ file: activePath, action, mode, stdin: sampleRun?input:'', expected:sampleRun?expected:undefined, execution:action==='run'&&!sampleRun?'console':'capture',closeInput:sampleRun })); setWorkspace(w => w ? { ...w, trusted: true } : w); }
     catch (e) { setBusy(false); setPhase(''); throw e; }
   }
   function changeContent(value: string) { setTabs(previous => previous.map(t => t.path === activePath ? { ...t, content: value } : t)); setEvidenceStale(true); }
@@ -195,6 +219,11 @@ export default function App() {
     else if (['run','build','test'].includes(name)) await run(name as 'run' | 'build' | 'test');
     else if (name === 'stop') unwrap(await api.stop());
     else if (name === 'settings') { setSettingsOpen(true); await detect(); }
+    else if(name==='zoom-in')await updateSettings({uiZoom:Math.min(150,settings.uiZoom+10)});
+    else if(name==='zoom-out')await updateSettings({uiZoom:Math.max(75,settings.uiZoom-10)});
+    else if(name==='zoom-reset')await updateSettings({uiZoom:100});
+    else if(name==='font-in')await updateSettings({fontSize:Math.min(32,settings.fontSize+1)});
+    else if(name==='font-out')await updateSettings({fontSize:Math.max(11,settings.fontSize-1)});
     else if (name === 'learning') setRightOpen(p => !p);
     else if (name === 'events') setSidebar('events');
     else if (name === 'save-and-quit') { await saveAll(); api.setDirty(false); unwrap(await api.quit()); }
@@ -208,7 +237,7 @@ export default function App() {
     <header className="app-header">
       <div className="brand-mark"><Code2 size={20} strokeWidth={2.5} /></div><span className="brand">CodeMentor <span>STUDIO</span></span>
       <span className="header-separator" /><span className="header-project">{workspace?.name ?? '你的编程学习工作台'}</span>
-      <span className="spacer" /><span className="local-badge"><span /> 本地工作区</span><button className="icon-button" aria-label="打开设置" title="设置 Ctrl+," onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
+      <span className="spacer" /><div className="zoom-controls"><button aria-label="缩小界面" title="Ctrl+-" disabled={settings.uiZoom<=75} onClick={()=>commandRef.current('zoom-out')}>−</button><button aria-label="重置界面缩放" title="Ctrl+0" onClick={()=>commandRef.current('zoom-reset')}>{settings.uiZoom}%</button><button aria-label="放大界面" title="Ctrl++" disabled={settings.uiZoom>=150} onClick={()=>commandRef.current('zoom-in')}>+</button></div><span className="local-badge"><span /> 本地工作区</span><button className="icon-button" aria-label="打开设置" title="设置 Ctrl+," onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
     </header>
     <div className="toolbar">
       <button className="tool" onClick={() => void attempt(() => openWorkspace())} disabled={busy}><FolderOpen size={16} />打开工程</button>
@@ -219,6 +248,7 @@ export default function App() {
       <button className="run-button" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={14} fill="currentColor" />编译运行<span>F5</span></button>
       {busy && <button className="stop-button" aria-label="停止运行" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={14} fill="currentColor" />停止</button>}
       <span className="spacer" /><span className="save-status">{saving ? '正在保存…' : dirtyCount ? `${dirtyCount} 个文件未保存` : active ? '所有更改已保存' : ''}</span>
+      <div className="font-controls"><button aria-label="减小编辑器字号" disabled={settings.fontSize<=11} onClick={()=>commandRef.current('font-out')}>A−</button><span>{settings.fontSize}</span><button aria-label="增大编辑器字号" disabled={settings.fontSize>=32} onClick={()=>commandRef.current('font-in')}>A+</button></div>
       <button className={`icon-button ${rightOpen ? 'on' : ''}`} aria-label="切换学习面板" onClick={() => setRightOpen(v => !v)}>{rightOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
     </div>
     <div className="workspace-layout">
@@ -287,7 +317,11 @@ export default function App() {
             </div>
           </>}
           {bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output||'尚无编译日志。F7 编译，F5 编译并打开独立控制台运行。'}</pre>}
-          {bottomTab==='input'&&<div className="input-panel"><label>样例输入<span>仅用于样例测试；普通运行请在弹出的控制台输入</span><textarea aria-label="标准输入" placeholder="填写公开样例的输入…" value={input} onChange={e=>setInput(e.target.value)} disabled={busy}/></label><label>预期输出<span>本地比较，忽略行尾空格</span><textarea aria-label="预期输出" placeholder="填写预期输出…" value={expected} onChange={e=>setExpected(e.target.value)} disabled={busy}/></label><div className="input-actions"><button className="secondary" disabled={!active||busy} onClick={()=>void attempt(()=>run('test'))}><ListChecks size={14}/>测试样例</button><button onClick={()=>setBottomTab('log')}>查看测试输出</button>{sample&&<button onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}</div></div>}
+          {bottomTab==='input'&&<div className="sample-panel">
+            <div className="sample-input-group"><label>样例输入<span>仅右侧按钮使用这里的输入</span><textarea aria-label="标准输入" placeholder="填写输入；留空会发送 EOF…" value={input} onChange={e=>setInput(e.target.value)} disabled={busy}/></label>{compareExpected&&<label>预期输出<textarea aria-label="预期输出" placeholder="填写预期输出…" value={expected} onChange={e=>setExpected(e.target.value)} disabled={busy}/></label>}</div>
+            <div className="sample-output-group"><label>程序输出<span>{sampleResult?`${sampleResult.verdict?verdictText[sampleResult.verdict]:''} · 退出码 ${sampleResult.exitCode??'—'}`:'stdout · 运行后在此显示'}</span><textarea aria-label="程序输出" readOnly value={sampleStdout} placeholder="点击右侧“编译运行”查看程序输出"/></label>{sampleStderr&&<pre className="sample-stderr" aria-label="标准错误">{sampleStderr}</pre>}</div>
+            <div className="sample-actions"><button className="primary" aria-label="样例编译运行" disabled={!active||busy} onClick={()=>void attempt(()=>run(compareExpected?'test':'run','sample'))}><Play size={13} fill="currentColor"/>编译运行</button><label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>setCompareExpected(e.target.checked)} disabled={busy}/>比较预期输出</label><button onClick={()=>{setSampleStdout('');setSampleStderr('');setSampleResult(null);}}>清空输出</button>{sample&&<button onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}</div>
+          </div>}
         </section>
       </main>
       {rightOpen && <aside className="learning-panel">
@@ -314,8 +348,10 @@ export default function App() {
     </div></div>}
     {settingsOpen && <div className="modal-backdrop"><div className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-heading"><h2 id="settings-title"><Settings2 size={19} />工作台设置</h2><button aria-label="关闭设置" onClick={() => setSettingsOpen(false)}><X size={18} /></button></div>
       <div className="settings-section"><h3>编译工具链</h3><p>自动从系统 PATH 检测 GCC / G++，也可选择已安装的 MinGW-w64 编译器。</p>{(['cpp','c'] as const).map(kind => <div className="compiler-setting" key={kind}><label>{kind === 'cpp' ? 'C++ · g++.exe' : 'C · gcc.exe'}<span title={compilers?.[kind]?.path}>{compilers?.[kind]?.path ?? '未检测到编译器'}</span><small>{compilers?.[kind]?.version ?? '选择编译器后即可编译本地工程'}</small></label><button className="secondary" onClick={() => void attempt(async () => { unwrap(await api.browseCompiler(kind)); setSettings(unwrap(await api.settings())); await detect(); })}>选择…</button></div>)}<button className="text-button" onClick={() => void attempt(detect)}>{compilerChecking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}重新检测</button></div>
-      <div className="settings-grid"><label>C++ 标准<select value={settings.standard} onChange={e => void attempt(() => updateSettings({ standard: e.target.value as Settings['standard'] }))}><option value="c++17">C++17</option><option value="c++20">C++20</option><option value="c++23">C++23（需编译器支持）</option></select></label><label>样例测试时限<select value={settings.timeoutMs} onChange={e => void attempt(() => updateSettings({ timeoutMs: Number(e.target.value) }))}>{[1000,5000,10000,30000,60000].map(v => <option key={v} value={v}>{v / 1000} 秒</option>)}</select></label><label>编辑器字号<select value={settings.fontSize} onChange={e => void attempt(() => updateSettings({ fontSize: Number(e.target.value) }))}>{[12,13,14,15,16,18,20,22,24].map(v => <option key={v}>{v}</option>)}</select></label><label>界面主题<select value={settings.theme} onChange={e => void attempt(() => updateSettings({ theme: e.target.value as Settings['theme'] }))}><option value="dark">深色</option><option value="light">浅色</option></select></label></div>
-      <label className="checkbox-setting"><input type="checkbox" checked={settings.autoSave} onChange={e => void attempt(() => updateSettings({ autoSave: e.target.checked }))} /><span>编辑停止 1.1 秒后自动保存<small>检测到外部修改时暂停保存；保存前后保留版本历史。</small></span></label>
+      <div className="settings-grid"><label>C++ 标准<select value={settings.standard} onChange={e => void attempt(() => updateSettings({ standard: e.target.value as Settings['standard'] }))}><option value="c++17">C++17</option><option value="c++20">C++20</option><option value="c++23">C++23（需编译器支持）</option></select></label><label>样例测试时限<select value={settings.timeoutMs} onChange={e => void attempt(() => updateSettings({ timeoutMs: Number(e.target.value) }))}>{[1000,5000,10000,30000,60000].map(v => <option key={v} value={v}>{v / 1000} 秒</option>)}</select></label><label>编辑器字号<select value={settings.fontSize} onChange={e => void attempt(() => updateSettings({ fontSize: Number(e.target.value) }))}>{Array.from({length:22},(_,i)=>i+11).map(v => <option key={v}>{v}</option>)}</select></label><label>界面主题<select value={settings.theme} onChange={e => void attempt(() => updateSettings({ theme: e.target.value as Settings['theme'] }))}><option value="dark">深色</option><option value="light">浅色</option></select></label></div>
+      <div className="settings-grid display-settings"><label>界面缩放 · {settings.uiZoom}%<input aria-label="界面缩放" type="range" min="75" max="150" step="5" value={settings.uiZoom} onChange={e=>void attempt(()=>updateSettings({uiZoom:Number(e.target.value)}))}/></label><label>界面字号<select aria-label="界面字号" value={settings.uiFontSize} onChange={e=>void attempt(()=>updateSettings({uiFontSize:Number(e.target.value)}))}>{[11,12,13,14,15,16,17,18].map(v=><option key={v}>{v}</option>)}</select></label></div>
+      <section className="completion-settings"><div className="completion-heading"><strong>代码补全模块</strong><span className={`plugin-state ${completionInfo.state}`} data-testid="completion-status">{completionInfo.state==='ready'?'就绪':completionInfo.state==='disabled'?'已关闭':completionInfo.state==='missing'?'缺少程序':completionInfo.state==='error'?'异常':'按需启动'}</span></div><label className="checkbox-setting"><input type="checkbox" aria-label="启用代码补全" checked={settings.completionEnabled} onChange={e=>void attempt(()=>updateSettings({completionEnabled:e.target.checked}))}/><span>clangd 语义补全 + 基础代码片段<small>开源 LLVM clangd 23.1.0，本机运行。支持类型、结构体成员和标准库补全；Ctrl+Space 手动触发。</small></span></label><p>{completionInfo.message}</p><code title={completionInfo.path}>{completionInfo.path}</code><div className="completion-actions"><button className="secondary" onClick={()=>void attempt(async()=>{unwrap(await api.browseClangd());setSettings(unwrap(await api.settings()));await refreshCompletion();})}>选择 clangd…</button><button onClick={()=>void attempt(async()=>{await updateSettings({clangdPath:''});await refreshCompletion();})}>使用内置版本</button></div></section>
+      <label className="checkbox-setting"><input type="checkbox" aria-label="自动保存" checked={settings.autoSave} onChange={e => void attempt(() => updateSettings({ autoSave: e.target.checked }))} /><span>编辑停止 1.1 秒后自动保存<small>检测到外部修改时暂停保存；保存前后保留版本历史。</small></span></label>
       <div className="settings-notice"><ShieldCheck size={18} /><p>本地运行拥有当前用户权限。时间和输出限制用于控制运行过程，不提供安全隔离。只信任自己编写或审核过的工程。</p></div><div className="modal-actions"><button className="primary" onClick={() => setSettingsOpen(false)}>完成</button></div>
     </div></div>}
   </div>;

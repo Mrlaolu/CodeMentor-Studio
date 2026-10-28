@@ -17,6 +17,10 @@ if(sourcePackage.version!==packagedPackage.version)throw new Error('Packaged ver
 const helper=await fs.readFile('native/bin/console-runner.exe');
 if(!helper.equals(await fs.readFile(path.join(buildRoot,'win-unpacked/resources/console-runner.exe'))))throw new Error('Native console runner mismatch');
 checked.push({file:'resources/console-runner.exe',sha256:createHash('sha256').update(helper).digest('hex')});
+const clangdFiles=[];
+async function walkClangd(folder){for(const entry of await fs.readdir(folder,{withFileTypes:true})){const name=path.join(folder,entry.name);if(entry.isDirectory())await walkClangd(name);else clangdFiles.push(name);}}
+const clangdRoot=path.resolve('vendor/clangd_23.1.0');await walkClangd(clangdRoot);
+for(const file of clangdFiles){const relative=path.relative(clangdRoot,file);const source=await fs.readFile(file);if(!source.equals(await fs.readFile(path.join(buildRoot,'win-unpacked/resources/clangd',relative))))throw new Error(`Packaged clangd mismatch: ${relative}`);checked.push({file:'resources/clangd/'+relative.split(path.sep).join('/'),sha256:createHash('sha256').update(source).digest('hex')});}
 const installerSha256=createHash('sha256').update(await fs.readFile(path.join(buildRoot,`CodeMentor-Studio-${sourcePackage.version}-Setup.exe`))).digest('hex');
 await fs.mkdir('artifacts',{recursive:true});
 await fs.writeFile('artifacts/packaged-files.json',JSON.stringify({version:sourcePackage.version,installerSha256,checked},null,2));

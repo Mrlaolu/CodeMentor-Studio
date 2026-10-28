@@ -95,3 +95,8 @@ test('external console waiting for input is not limited by the sample-test timeo
   await f.runner.start(f.ws,{...request,execution:'console'},{...defaults,timeoutMs:1000});
   assert.equal((await f.done).verdict,'stopped');
 });
+test('sample run with empty input closes stdin and preserves stdout/stderr separately',{timeout:90000},async t=>{
+  const f=await fixture(t,{'main.c':'#include <stdio.h>\nint main(){int n;if(scanf("%d",&n)!=1){fprintf(stderr,"no input\\n");return 7;}printf("%d\\n",n);return 0;}'});
+  await f.runner.start(f.ws,{...request,file:'main.c',execution:'capture',closeInput:true,stdin:''},defaults);
+  const result=await f.done;assert.equal(result.verdict,'runtime-error');assert.equal(result.exitCode,7);assert.equal(allOutput(f.events),'');assert.ok(allOutput(f.events,'stderr').includes('no input'));assert.equal(f.events.some(e=>e.kind==='console'),false);
+});

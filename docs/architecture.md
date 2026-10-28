@@ -6,7 +6,8 @@
 
 ```text
 React IDE（sandbox renderer，无 Node）
-  ├─ Monaco：编辑/基础补全/查找替换/Diff
+  ├─ Monaco：编辑/语义补全与片段/查找替换/Diff
+  ├─ 界面缩放/独立字号/样例输入与输出
   ├─ 编译结果表：文件/行/列/类型/信息 + 只读编译日志
   └─ window.desktop（受限 preload，contextIsolation）
             │ IPC：校验发送窗口和主 frame
@@ -14,6 +15,7 @@ Electron Main
   ├─ 原生目录选择/信任确认/回收站/菜单
   ├─ Workspace：限定根目录、UTF-8、冲突检测、原子替换、快照
   ├─ Store：偏好、信任、最近工程、本地学习元数据
+  ├─ ClangdService → 本地 clangd：受限 JSON-RPC，C/C++ 补全
   └─ RunnerHost → 独立进程 Runner：spawn GCC/G++ → 临时二进制 → Windows 原生运行器 → 用户信任的本地程序
 ```
 
@@ -31,7 +33,17 @@ Electron Main
 
 默认编译限时 30 秒，启动等待 45 秒。普通 F5 运行通过自研的 native/console-runner.c 打开独立 Windows 控制台（AllocConsole、CONIN$/CONOUT$、CreateProcessW），不限制等待输入时间。结束后先向 IDE 报告真实退出码，再保留窗口等待按键关闭；帮助进程与执行 Worker 的生命周期分离。关闭控制台用 Job Object 清理程序后代，IDE 主动停止也会终止执行进程树。
 
-样例自测继续使用受控管道，默认 10 秒（设置 1—60 秒），输出总量最多 1 MiB。它与 F5 人工输入分开，F5 不会注入练习的预置样例。普通程序的输出显示在其独立控制台；IDE 下方只有编译信息表和只读日志。诊断优先 UTF-8，对中文 Windows 旧 MinGW 输出回退 GB18030；没有行号的驱动/链接器错误也作为诊断显示。
+样例面板右侧“编译运行”使用受控管道，默认 10 秒（设置 1—60 秒），输出总量最多 1 MiB；空输入也发送 EOF，stdout/stderr 分别显示在专用输出区域，可选比较预期答案。它与 F5 人工输入分开，F5 不会注入练习的预置样例，也不会覆盖上次样例输出。普通程序的输出显示在其独立控制台。诊断优先 UTF-8，对中文 Windows 旧 MinGW 输出回退 GB18030；没有行号的驱动/链接器错误也作为诊断显示。
+
+## 显示与语义补全
+
+窗口支持调整大小，最小 900×600；Electron webContents zoomFactor 实现 75%—150% 整体缩放。界面字号和 Monaco 字号独立保存，Diff 与样例输入/输出跟随代码字号；较窄窗口收起学习侧栏，保留编辑与编译操作。
+
+内置官方 LLVM clangd 23.1.0（Apache-2.0 WITH LLVM-exception）。固定下载 URL 与 SHA-256 保存在 scripts/fetch-clangd.ps1；安装包包含程序、内建头文件与许可，不包含 GCC 编译器。Monaco 注册 C/C++ CompletionItemProvider，通过受限 preload 发送授权相对路径、当前内容和 UTF-16 位置；主进程使用 Content-Length JSON-RPC 帧与 clangd 通信。
+
+服务按工程启动，使用 IDE 已选 GCC/G++、语言标准与工程 include 路径生成 compilationDatabaseChanges。仅允许所检测的驱动参与系统头文件查询，禁用工程 clangd 配置与后台索引；未保存的变更通过 didChange 同步。请求最多返回 150 个补全项，处理取消、版本变化、超时、进程异常与模块关闭。关闭应用、切换工程或更改补全设置时结束服务。此阶段只接入补全；编译诊断仍来自实际 GCC/G++，不宣称实现全部 LSP 功能。
+
+官方资料：https://clangd.llvm.org/installation 、https://clangd.llvm.org/extensions 、https://github.com/clangd/clangd/releases/tag/23.1.0 。
 
 本地执行需要明确工程信任。其权限与用户相同，没有 CPU 配额、内存/磁盘/网络沙箱保证。未来在线判题需接入独立 Judge0 服务，对不可信代码执行资源隔离；本阶段没有将本地 Runner 冒充隔离判题器。
 

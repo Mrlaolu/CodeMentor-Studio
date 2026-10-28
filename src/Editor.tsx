@@ -15,25 +15,13 @@ import 'monaco-editor/editor/contrib/multicursor/browser/multicursor.js';
 import 'monaco-editor/editor/contrib/dropOrPasteInto/browser/copyPasteContribution.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import type { Diagnostic, Settings } from '../shared/types';
+import {configureCompletion} from './completion';
 
 (globalThis as typeof globalThis & { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 monaco.editor.defineTheme('codementor-dark', {
   base: 'vs-dark', inherit: true,
   rules: [{ token: 'comment', foreground: '788794', fontStyle: 'italic' }, { token: 'keyword', foreground: 'C8A6E8' }, { token: 'string', foreground: 'C0D392' }, { token: 'number', foreground: 'E0B980' }],
   colors: { 'editor.background': '#171A20', 'editor.foreground': '#D9E0E8', 'editorLineNumber.foreground': '#56606F', 'editorLineNumber.activeForeground': '#A9B7CA', 'editor.lineHighlightBackground': '#1D222A', 'editor.selectionBackground': '#304B57', 'editorCursor.foreground': '#8ED9C5', 'editorIndentGuide.background1': '#29303A' },
-});
-monaco.languages.registerCompletionItemProvider('cpp', {
-  provideCompletionItems(model, position) {
-    const word = model.getWordUntilPosition(position);
-    const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
-    return { suggestions: [
-      { label: 'cout', insertText: 'std::cout << ${1:value} << "\\n";', detail: '标准输出' },
-      { label: 'cin', insertText: 'std::cin >> ${1:value};', detail: '标准输入' },
-      { label: 'for', insertText: 'for (int ${1:i} = 0; ${1:i} < ${2:n}; ++${1:i}) {\n\t$0\n}', detail: '计数循环' },
-      { label: 'main', insertText: 'int main() {\n\t$0\n\treturn 0;\n}', detail: '程序入口' },
-      { label: 'if', insertText: 'if (${1:condition}) {\n\t$0\n}', detail: '条件判断' },
-    ].map(s => ({ ...s, kind: monaco.languages.CompletionItemKind.Snippet, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, range })) };
-  },
 });
 const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
@@ -52,8 +40,8 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     if (!container.current) return;
     const language = /\.(c|cpp|cc|cxx|h|hpp)$/i.test(path) ? 'cpp' : path.endsWith('.md') ? 'markdown' : 'plaintext';
     let model = models.get(id);
-    if (!model) { model = monaco.editor.createModel(value, language, monaco.Uri.parse(`inmemory://project/${encodeURIComponent(id)}`)); models.set(id, model); }
-    const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Cascadia Code", monospace', fontSize: settings.fontSize, lineHeight: 24, minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
+    if (!model) { model = monaco.editor.createModel(value, language, monaco.Uri.from({scheme:'inmemory',authority:'project',path:'/'+id,query:new URLSearchParams({file:path}).toString()})); models.set(id, model); }
+    const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Cascadia Code", monospace', fontSize: settings.fontSize, lineHeight: Math.round(settings.fontSize*1.7), wordBasedSuggestions:settings.completionEnabled?'currentDocument':'off',quickSuggestions:settings.completionEnabled, suggestOnTriggerCharacters:settings.completionEnabled,minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
     let originalModel: monaco.editor.ITextModel | undefined;
     let diffModel: monaco.editor.IDiffEditorViewModel | undefined;
     if (original !== undefined) {
@@ -85,7 +73,11 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, original]);
   useEffect(() => { const model = models.get(id); if (model && model.getValue() !== value) model.setValue(value); }, [id, value]);
-  useEffect(() => { monaco.editor.setTheme(settings.theme === 'dark' ? 'codementor-dark' : 'vs'); editor.current?.updateOptions({ fontSize: settings.fontSize }); }, [id, settings.theme, settings.fontSize, original]);
+  useEffect(() => {
+    configureCompletion(settings);monaco.editor.setTheme(settings.theme === 'dark' ? 'codementor-dark' : 'vs');
+    const options={fontSize:settings.fontSize,lineHeight:Math.round(settings.fontSize*1.7),wordBasedSuggestions:settings.completionEnabled?'currentDocument' as const:'off' as const,quickSuggestions:settings.completionEnabled,suggestOnTriggerCharacters:settings.completionEnabled};
+    editor.current?.updateOptions(options);diff.current?.updateOptions(options);
+  }, [id, settings.theme, settings.fontSize,settings.completionEnabled, original]);
   useEffect(() => {
     const model = models.get(id); if (!model) return;
     monaco.editor.setModelMarkers(model, 'compiler', diagnostics.filter(d => d.file.toLowerCase() === path.toLowerCase()).map(d => ({ startLineNumber: d.line, endLineNumber: d.line, startColumn: d.column, endColumn: d.column + 1, message: d.message, severity: d.severity === 'error' ? monaco.MarkerSeverity.Error : d.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info })));

@@ -1,0 +1,40 @@
+{
+  "executable": "C:\\Users\\Mrlaolu\\Documents\\ChatGPT\\毕业设计\\release\\v0.1.2\\win-unpacked\\CodeMentor Studio.exe",
+  "runtime": {
+    "packaged": true,
+    "version": "0.1.2",
+    "profile": "C:\\Users\\Mrlaolu\\AppData\\Local\\Temp\\codementor-package-x5dbvq\\profile"
+  },
+  "cases": [
+    {
+      "id": "hello-cpp",
+      "status": "样例通过 · 802 ms"
+    },
+    {
+      "id": "hello-c",
+      "status": "样例通过 · 642 ms"
+    },
+    {
+      "id": "bfs",
+      "status": "样例通过 · 1500 ms"
+    },
+    {
+      "id": "external-console",
+      "status": "Visible console accepted 20 22, output 42, and stayed open after exit"
+    },
+    {
+      "id": "display-settings",
+      "status": "Packaged UI zoom and editor font changed; zoom persisted after reload"
+    },
+    {
+      "id": "bundled-clangd",
+      "status": "Real member suggestion inserted through Monaco using packaged clangd.exe"
+    },
+    {
+      "id": "compiler-errors",
+      "status": "Compiler failure appears in the diagnostic table; no embedded terminal"
+    }
+  ],
+  "rendererErrors": [],
+  "date": "2026-10-28T05:20:37.524Z"
+}

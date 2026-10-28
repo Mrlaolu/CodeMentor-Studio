@@ -64,6 +64,7 @@ export class Runner {
     if (this.active) throw new Error('已有编译或运行任务，请先停止。');
     if (!['file', 'project'].includes(request.mode) || !['build', 'run', 'test'].includes(request.action) || typeof request.stdin !== 'string' || request.stdin.length > 65536 || (request.expected !== undefined && (typeof request.expected !== 'string' || request.expected.length > 65536))) throw new Error('无效的运行参数（输入上限 64 KB）。');
     if(request.execution!==undefined&&!['console','capture'].includes(request.execution))throw new Error('未知的运行方式。');
+    if(request.closeInput!==undefined&&typeof request.closeInput!=='boolean')throw new Error('输入流设置无效。');
     if(request.execution==='console'&&request.action!=='run')throw new Error('独立控制台只用于普通运行，样例测试使用输入与预期输出。');
     this.active = true;
     this.stopReason = undefined;
@@ -108,7 +109,7 @@ export class Runner {
         this.emit({ kind: 'output', stream: 'system', text: '[启动] 正在等待本地进程准备就绪…\n' });
         const result = request.execution==='console'
           ? await this.externalConsole(executable,workspace.root,env,request.file)
-          : await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.action === 'test' || request.stdin.length > 0);
+          : await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.closeInput===true || request.action === 'test' || request.stdin.length > 0);
         exitCode = result.code;
         if (this.stopReason) verdict = this.stopReason;
         else if (result.code !== 0) verdict = 'runtime-error';
