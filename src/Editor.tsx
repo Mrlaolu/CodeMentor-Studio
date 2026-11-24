@@ -47,7 +47,7 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     const language = /\.(c|cpp|cc|cxx|h|hpp)$/i.test(path) ? 'cpp' : path.endsWith('.md') ? 'markdown' : 'plaintext';
     let model = models.get(id);
     if (!model) { model = monaco.editor.createModel(value, language, monaco.Uri.from({scheme:'inmemory',authority:'project',path:'/'+id,query:new URLSearchParams({file:path}).toString()})); models.set(id, model); }
-    const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Cascadia Code", monospace', fontSize: settings.fontSize, lineHeight: Math.round(settings.fontSize*1.7), wordBasedSuggestions:settings.completionEnabled?'currentDocument':'off',quickSuggestions:settings.completionEnabled, suggestOnTriggerCharacters:settings.completionEnabled,minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
+    const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Courier New", monospace', fontSize: settings.fontSize, wordBasedSuggestions:settings.completionEnabled?'currentDocument':'off',quickSuggestions:settings.completionEnabled, suggestOnTriggerCharacters:settings.completionEnabled,minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
     let originalModel: monaco.editor.ITextModel | undefined;
     let proposalModel: monaco.editor.ITextModel | undefined;
     let diffModel: monaco.editor.IDiffEditorViewModel | undefined;
@@ -97,7 +97,7 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
   useEffect(() => { const model = models.get(id); if (model && model.getValue() !== value) model.setValue(value); }, [id, value]);
   useEffect(() => {
     configureCompletion(settings);monaco.editor.setTheme(settings.theme === 'dark' ? 'codementor-dark' : 'vs');
-    const options={fontSize:settings.fontSize,lineHeight:Math.round(settings.fontSize*1.7),wordBasedSuggestions:settings.completionEnabled?'currentDocument' as const:'off' as const,quickSuggestions:settings.completionEnabled,suggestOnTriggerCharacters:settings.completionEnabled};
+    const options={fontSize:settings.fontSize,wordBasedSuggestions:settings.completionEnabled?'currentDocument' as const:'off' as const,quickSuggestions:settings.completionEnabled,suggestOnTriggerCharacters:settings.completionEnabled};
     editor.current?.updateOptions(options);diff.current?.updateOptions(options);
   }, [id, settings.theme, settings.fontSize,settings.completionEnabled, original, proposal]);
   useEffect(() => {

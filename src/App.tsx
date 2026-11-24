@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, ShieldCheck, Square, TerminalSquare, Trash2, X } from 'lucide-react';
+import { BookOpen, Bot, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import TutorPanel, { type ProposedEdit } from './TutorPanel';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
-import { Bot, Diff } from 'lucide-react';
 import { examples } from '../shared/examples';
 import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, Result, RunEvent, Settings, Snapshot, WorkspaceInfo } from '../shared/types';
 
@@ -36,7 +35,7 @@ export default function App() {
   const [activePath, setActivePath] = useState('');
   const [selected, setSelected] = useState('');
   const [sidebar, setSidebar] = useState<'files' | 'history' | 'events'>('files');
-  const [rightOpen, setRightOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomTab, setBottomTab] = useState<'log' | 'input' | 'diagnostics'>('diagnostics');
@@ -165,7 +164,6 @@ export default function App() {
     setSettings(unwrap(await api.settings()));
   }
   async function openWorkspace(recent?: string) { await saveAll(); api.setDirty(false); await activate(unwrap(await api.openWorkspace(recent))); }
-  async function createProject(id: string) { await saveAll(); api.setDirty(false); await activate(unwrap(await api.createProject(id))); }
   function newModal(type: 'new' | 'folder' | 'rename' | 'save-as') {
     setModalError('');
     const entry = workspace ? flatten(workspace.tree).find(e => e.path === selected) : null;
@@ -265,20 +263,20 @@ export default function App() {
 
   return <div className="app-shell">
     <header className="app-header">
-      <div className="brand-mark"><Code2 size={20} strokeWidth={2.5} /></div><span className="brand">CodeMentor <span>STUDIO</span></span>
-      <span className="header-separator" /><span className="header-project">{workspace?.name ?? '你的编程学习工作台'}</span>
-      <span className="spacer" /><div className="zoom-controls"><button aria-label="缩小界面" title="Ctrl+-" disabled={settings.uiZoom<=75} onClick={()=>commandRef.current('zoom-out')}>−</button><button aria-label="重置界面缩放" title="Ctrl+0" onClick={()=>commandRef.current('zoom-reset')}>{settings.uiZoom}%</button><button aria-label="放大界面" title="Ctrl++" disabled={settings.uiZoom>=150} onClick={()=>commandRef.current('zoom-in')}>+</button></div><span className="local-badge"><span /> 本地工作区</span><button className="icon-button" aria-label="打开设置" title="设置 Ctrl+," onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
+      <div className="brand-mark"><Code2 size={20} strokeWidth={2.5} /></div><span className="brand">CodeMentor Studio</span>
+      {workspace && <><span className="header-separator" /><span className="header-project" title={workspace.root}>{workspace.name}</span></>}
+      <span className="spacer" /><div className="zoom-controls"><button aria-label="缩小界面" title="Ctrl+-" disabled={settings.uiZoom<=75} onClick={()=>commandRef.current('zoom-out')}>−</button><button aria-label="重置界面缩放" title="Ctrl+0" onClick={()=>commandRef.current('zoom-reset')}>{settings.uiZoom}%</button><button aria-label="放大界面" title="Ctrl++" disabled={settings.uiZoom>=150} onClick={()=>commandRef.current('zoom-in')}>+</button></div><button className="icon-button" aria-label="打开设置" title="设置 Ctrl+," onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
       <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
     </header>
     <div className="toolbar">
       <button className="tool" onClick={() => void attempt(() => openWorkspace())} disabled={busy}><FolderOpen size={16} />打开工程</button>
-      <button className="tool" disabled={!active || saving} onClick={() => void attempt(() => savePaths([activePath]))}><Save size={16} />保存<span className="shortcut">Ctrl S</span></button>
+      <button className="tool" title="Ctrl+S" disabled={!active || saving} onClick={() => void attempt(() => savePaths([activePath]))}><Save size={16} />保存</button>
       <span className="toolbar-divider" />
       <select aria-label="编译范围" value={mode} onChange={e => setMode(e.target.value as 'file' | 'project')} disabled={busy}><option value="file">当前文件</option><option value="project">整个工程</option></select>
-      <button className="tool" aria-label="编译" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} />编译<span className="shortcut">F7</span></button>
+      <button className="tool" aria-label="编译" title="F7" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} />编译</button>
       <button className="run-button" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={14} fill="currentColor" />编译运行<span>F5</span></button>
       {busy && <button className="stop-button" aria-label="停止运行" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={14} fill="currentColor" />停止</button>}
-      <span className="spacer" /><span className="save-status">{saving ? '正在保存…' : dirtyCount ? `${dirtyCount} 个文件未保存` : active ? '所有更改已保存' : ''}</span>
+      <span className="spacer" />{(saving || dirtyCount > 0) && <span className="save-status">{saving ? '正在保存…' : `${dirtyCount} 个文件未保存`}</span>}
       <div className="font-controls"><button aria-label="减小编辑器字号" disabled={settings.fontSize<=11} onClick={()=>commandRef.current('font-out')}>A−</button><span>{settings.fontSize}</span><button aria-label="增大编辑器字号" disabled={settings.fontSize>=32} onClick={()=>commandRef.current('font-in')}>A+</button></div>
       <button className={`icon-button ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
     </div>
@@ -288,7 +286,6 @@ export default function App() {
         <button className={sidebar === 'history' ? 'active' : ''} aria-label="版本历史" title="版本历史" onClick={() => setSidebar('history')}><History size={21} /></button>
         <button className={sidebar === 'events' ? 'active' : ''} aria-label="学习记录" title="学习记录" onClick={() => setSidebar('events')}><ListChecks size={21} /></button>
         <span className="spacer" /><button aria-label="设置" onClick={() => commandRef.current('settings')}><Settings2 size={20} /></button>
-        <div className="avatar">CM</div>
       </nav>
       <aside className="explorer">
         <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>
@@ -298,8 +295,9 @@ export default function App() {
             <div className="tree-filter"><Search size={13} /><input aria-label="筛选工程文件" placeholder="筛选文件…" value={filter} onChange={e => setFilter(e.target.value)} /></div>
             <div className="file-tree"><FileTree key={workspace.root} entries={treeEntries} active={activePath} selected={selected} onSelect={setSelected} onOpen={p => void attempt(() => openFile(p))} />{!treeEntries.length && <p className="empty-note">{filter ? '没有匹配的文件' : '工程还是空的，创建第一个源文件。'}</p>}</div>
             <div className="file-actions"><button disabled={!selected || busy} onClick={() => newModal('rename')}>重命名</button><button disabled={!selected || busy} title="移到回收站" aria-label="删除选中文件" onClick={() => void attempt(trash)}><Trash2 size={14} /></button></div>
-            <div className="workspace-note"><ShieldCheck size={14} /><span>{workspace.trusted ? '已信任 · 本地执行' : '运行前需确认工程信任'}</span></div>
-          </> : <div className="explorer-empty"><FolderOpen size={30} /><p>打开一个工程<br /><span>从你的本地代码开始</span></p><button className="secondary" onClick={() => void attempt(() => openWorkspace())}>选择文件夹</button><div className="recent-label">最近打开</div>{settings.recentWorkspaces.length ? settings.recentWorkspaces.map(p => <button className="recent-project" key={p} title={p} onClick={() => void attempt(() => openWorkspace(p))}><Folder size={14} />{p.split(/[\\/]/).at(-1)}</button>) : <p className="muted small">最近工程将显示在这里</p>}</div>}
+          </> : settings.recentWorkspaces.length > 0 && <div className="explorer-recent" role="group" aria-label="最近工程">
+            {settings.recentWorkspaces.map(p => <button className="recent-project" key={p} title={p} onClick={() => void attempt(() => openWorkspace(p))}><Folder size={14} />{p.split(/[\\/]/).at(-1)}</button>)}
+          </div>}
         </>}
         {sidebar === 'history' && <div className="sidebar-scroll"><p className="empty-note">{activePath || '先打开一个文件'}<br />每个文件保留最近 30 个保存版本。</p>{history.length ? history.map((s,i) => <button key={s.id} className={`history-item ${snapshot?.id === s.id ? 'selected' : ''}`} onClick={() => setSnapshot(s)}><History size={14} /><span>{new Date(s.time).toLocaleString('zh-CN')}<small>{s.hash.slice(0,8)} {i === 0 ? '· 最近保存' : ''}</small></span></button>) : <div className="empty-note">保存代码修改后，可在此对比历史版本。</div>}</div>}
         {sidebar === 'events' && <div className="sidebar-scroll"><p className="empty-note">仅记录本机操作元数据，可导出或清除。不会上传代码。</p><div className="event-actions"><button className="secondary" onClick={() => void attempt(async () => { if (unwrap(await api.exportEvents())) notify('学习记录已导出'); })}>导出 JSON</button><button onClick={() => void attempt(async () => { unwrap(await api.clearEvents()); await loadEvents(); notify('本地学习记录已清除'); })}>清除</button></div>{events.map((e,i) => <div className="event-item" key={i}><small>{new Date(e.time).toLocaleTimeString('zh-CN')}</small><strong>{e.type}</strong><span>{e.detail}</span>{e.file && <code>{e.file}</code>}</div>)}{!events.length && <p className="empty-note">尚无学习记录</p>}</div>}
@@ -314,14 +312,12 @@ export default function App() {
             {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
             <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={diagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
           </> : <div className="welcome">
-            <div className="welcome-eyebrow"><span /> 从一次运行开始</div><h1>把想法，<br />写成能运行的代码<span>。</span></h1><p>一个专注 C / C++ 的编程工作台。<br />编辑、运行、理解错误，再前进一步。</p>
-            <div className="welcome-actions"><button className="primary" onClick={() => void attempt(() => openWorkspace())}><FolderOpen size={17} />打开本地工程<ArrowRight size={15} /></button>{workspace && <button className="secondary" onClick={() => newModal('new')}><Plus size={15} />新建文件</button>}<span>Ctrl + O</span></div>
-            <div className="starter-heading"><span>从一个练习开始</span><span>自带可运行代码与公开样例</span></div>
-            <div className="starter-grid">{examples.map((ex,i) => <button key={ex.id} className="starter-card" onClick={() => void attempt(() => createProject(ex.id))}><span className="starter-number">0{i + 1}</span><Code2 size={21} /><strong>{ex.name}</strong><small>{ex.subtitle}</small><ArrowRight size={16} className="starter-arrow" /></button>)}</div>
-            <div className="welcome-footer"><ShieldCheck size={14} />代码保存在你的电脑 · UTF-8 · C17 / C++17+</div>
+            {workspace
+              ? <button className="primary" onClick={() => newModal('new')}><Plus size={17} />新建文件</button>
+              : <button className="primary" title="Ctrl+O" onClick={() => void attempt(() => openWorkspace())}><FolderOpen size={17} />打开本地工程</button>}
           </div>}
         </div>
-        <section className="bottom-panel compiler-panel" aria-label="编译信息">
+        {workspace && <section className="bottom-panel compiler-panel" aria-label="编译信息">
           <div className="bottom-heading">
             <button className={bottomTab==='diagnostics'?'active':''} onClick={()=>setBottomTab('diagnostics')}><ListChecks size={14}/>编译结果<span className={`count ${diagnostics.some(d=>d.severity==='error')?'error':''}`}>{diagnostics.length}</span></button>
             <button className={bottomTab==='log'?'active':''} onClick={()=>setBottomTab('log')}>编译日志</button>
@@ -335,7 +331,7 @@ export default function App() {
               <span className={diagnostics.some(d=>d.severity==='error')?'text-error':''}>{diagnostics.filter(d=>d.severity==='error').length} 个错误</span>
               <span className={diagnostics.some(d=>d.severity==='warning')?'text-warning':''}>{diagnostics.filter(d=>d.severity==='warning').length} 个警告</span>
               <span className="spacer"/>
-              <span>{externalRun&&consoleTitle?(busy?'请在独立控制台中输入，等待输入不限时。':'程序输出保留在独立控制台，按任意键关闭。'):'点击有行号的错误可直接定位代码。'}</span>
+              {externalRun && consoleTitle && <span>{busy ? '请在独立控制台中输入' : '独立控制台保留输出，按任意键关闭'}</span>}
             </div>
             <div className="diagnostic-list">
               <table className="diagnostic-table"><colgroup><col style={{width:'22%'}}/><col style={{width:46}}/><col style={{width:46}}/><col style={{width:66}}/><col/></colgroup>
@@ -345,31 +341,30 @@ export default function App() {
                   <td><span className={`severity-badge ${d.severity}`}>{d.severity==='error'?'错误':d.severity==='warning'?'警告':'提示'}</span></td><td>{d.message}</td>
                 </tr>)}</tbody>
               </table>
-              {!diagnostics.length&&<div className="empty-diagnostics"><Check size={17}/><span>{busy?(externalRun&&consoleTitle?'已打开独立控制台，请在弹出的窗口中输入。':'正在编译，请稍候…'):result?.verdict==='compile-error'?'请在编译日志中查看编译器的完整信息。':result?'编译完成，没有错误。':'编译后将在这里显示错误、警告和具体位置。'}</span></div>}
+              {!diagnostics.length && !busy && result?.verdict === 'compile-error' && <div className="empty-diagnostics">请查看编译日志。</div>}
             </div>
           </>}
-          {bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output||'尚无编译日志。F7 编译，F5 编译并打开独立控制台运行。'}</pre>}
+          {bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
           {bottomTab==='input'&&<div className="sample-panel">
-            <div className="sample-input-group"><label>样例输入<span>仅右侧按钮使用这里的输入</span><textarea aria-label="标准输入" placeholder="填写输入；留空会发送 EOF…" value={input} onChange={e=>setInput(e.target.value)} disabled={busy}/></label>{compareExpected&&<label>预期输出<textarea aria-label="预期输出" placeholder="填写预期输出…" value={expected} onChange={e=>setExpected(e.target.value)} disabled={busy}/></label>}</div>
-            <div className="sample-output-group"><label>程序输出<span>{sampleResult?`${sampleResult.verdict?verdictText[sampleResult.verdict]:''} · 退出码 ${sampleResult.exitCode??'—'}`:'stdout · 运行后在此显示'}</span><textarea aria-label="程序输出" readOnly value={sampleStdout} placeholder="点击右侧“编译运行”查看程序输出"/></label>{sampleStderr&&<pre className="sample-stderr" aria-label="标准错误">{sampleStderr}</pre>}</div>
+            <div className="sample-input-group">
+              <label title="使用面板右侧的编译运行提交样例输入">样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
+              {compareExpected && <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>}
+            </div>
+            <div className="sample-output-group">
+              <label title={sampleResult?.verdict ? `${verdictText[sampleResult.verdict]} · 退出码 ${sampleResult.exitCode ?? '—'}` : undefined}>程序输出<textarea aria-label="程序输出" readOnly value={sampleStdout} /></label>
+              {sampleStderr && <pre className="sample-stderr" aria-label="标准错误">{sampleStderr}</pre>}
+            </div>
             <div className="sample-actions"><button className="primary" aria-label="样例编译运行" disabled={!active||busy} onClick={()=>void attempt(()=>run(compareExpected?'test':'run','sample'))}><Play size={13} fill="currentColor"/>编译运行</button><label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>setCompareExpected(e.target.checked)} disabled={busy}/>比较预期输出</label><button onClick={()=>{setSampleStdout('');setSampleStderr('');setSampleResult(null);}}>清空输出</button>{sample&&<button onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}</div>
           </div>}
-        </section>
+        </section>}
       </main>
       {rightOpen && !tutorOpen && <aside className="learning-panel">
-        <div className="panel-heading"><span><BookOpen size={15} />学习工作台</span><span className="small muted">本地</span></div>
+        <div className="panel-heading"><span><BookOpen size={15} />运行详情</span></div>
         <div className="learning-scroll">
-          <div className="learning-label">当前练习</div>
-          <select className="practice-select" aria-label="练习说明" value={sampleId} onChange={e => { setSampleId(e.target.value); const ex = examples.find(x => x.id === e.target.value); if (ex) { setInput(ex.input); setExpected(ex.output); } }}><option value="">自由编程</option>{examples.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
-          <p className="practice-description">{sample?.statement ?? '从本地工程开始练习。每次编译和运行都会留下可核对的反馈，帮助你逐步定位问题。'}</p>
-          {sample && <><div className="skill-tags">{sample.skills.map(s => <span key={s}>{s}</span>)}</div><button className="sample-link" onClick={() => setBottomTab('input')}>查看测试样例<ArrowRight size={13} /></button></>}
-          <div className="learning-divider" />
-          <div className="learning-label">运行证据 <span className="label-dot" /></div>
-          {result ? <div className="evidence-card"><span className={`evidence-result ${result.verdict && ['finished','built','passed'].includes(result.verdict) ? 'success' : 'warning'}`}>{result.verdict && verdictText[result.verdict]}</span><div><span>退出码</span><code>{result.exitCode ?? '—'}</code></div><div><span>总用时（含编译）</span><code>{result.durationMs} ms</code></div><div><span>诊断条目</span><code>{diagnostics.length}</code></div>{evidenceStale && <p className="stale-evidence">代码已修改，请重新运行以更新证据。</p>}</div> : <div className="evidence-empty"><TerminalSquare size={22} /><p>运行一次，让代码给出反馈。</p><small>这里显示真实的编译与执行结果。</small></div>}
-          <div className="learning-label next-step">下一步</div><p className="next-step-text">{busy ? '程序正在执行。普通运行请在弹出的独立控制台中输入和查看输出；也可以随时停止。' : evidenceStale && result ? '当前反馈对应上一次运行。先保存并重新运行，再判断修改是否有效。' : result?.verdict === 'compile-error' ? '先处理第一条编译错误。点击下方编译结果跳到对应行，检查它和上一行的语法。' : result?.verdict === 'wrong-answer' ? '对照实际输出与预期输出，检查边界条件和输出格式。此结果只针对当前公开样例。' : result?.verdict === 'timeout' ? '检查循环条件是否推进，以及程序是否仍在等待输入。可在“样例测试”中提供完整数据。' : result?.verdict === 'passed' ? '当前样例通过了。再试试空边界、极值或不同结构的数据，验证程序的适用范围。' : 'F5 编译后打开独立控制台，在新窗口直接输入；F7 只编译。点击下方错误可定位源码。'}</p>
-          <button className="secondary" onClick={() => setTutorOpen(true)}><Bot size={15} />打开教学 AI</button>
+          {sample && <p className="practice-description">{sample.statement}</p>}
+          {sample && workspace && <button className="secondary" onClick={() => setBottomTab('input')}>查看测试样例</button>}
+          {result && <div className="evidence-card"><div><span>退出码</span><code>{result.exitCode ?? '—'}</code></div><div><span>用时</span><code>{result.durationMs} ms</code></div>{evidenceStale && <p className="stale-evidence">代码已修改，请重新运行。</p>}</div>}
         </div>
-        <div className="learning-footnote">公开样例自测 · 非在线判题成绩</div>
       </aside>}
       <TutorPanel key={workspace?.root ?? ''} api={api} open={tutorOpen} file={sourceFile}
         exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && result !== null}
@@ -385,12 +380,12 @@ export default function App() {
       {modal.type === 'close' ? <><p>“{modal.path}”包含未保存的修改。</p><div className="modal-actions"><button className="secondary" onClick={() => setModal(null)}>取消</button><button className="secondary danger" onClick={() => discardTab(modal.path)}>放弃修改</button><button className="primary" onClick={() => void attempt(async () => { await savePaths([modal.path]); discardTab(modal.path); })}>保存并关闭</button></div></> : modal.type === 'restore' ? <><p>将历史内容放回当前编辑器。自动保存开启时会写入磁盘，并保留修改前的历史。</p><div className="modal-actions"><button className="secondary" onClick={() => setModal(null)}>取消</button><button className="primary" onClick={() => { changeContent(modal.content); setSnapshot(null); setModal(null); }}>确认还原</button></div></> : <form onSubmit={e => { e.preventDefault(); void submitModal(); }}><label>相对于工程根目录的路径<input autoFocus aria-label="文件路径" value={modal.value} onChange={e => { setModal({ ...modal, value: e.target.value }); setModalError(''); }} onFocus={e => e.target.select()} /></label><p className="muted small">父目录需已存在，例如 src/main.cpp。已有文件不会被覆盖。</p>{modalError && <p role="alert" className="form-error">{modalError}</p>}<div className="modal-actions"><button type="button" className="secondary" onClick={() => setModal(null)}>取消</button><button className="primary" type="submit">确定</button></div></form>}
     </div></div>}
     {settingsOpen && <div className="modal-backdrop"><div className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-heading"><h2 id="settings-title"><Settings2 size={19} />工作台设置</h2><button aria-label="关闭设置" onClick={() => setSettingsOpen(false)}><X size={18} /></button></div>
-      <div className="settings-section"><h3>编译工具链</h3><p>自动从系统 PATH 检测 GCC / G++，也可选择已安装的 MinGW-w64 编译器。</p>{(['cpp','c'] as const).map(kind => <div className="compiler-setting" key={kind}><label>{kind === 'cpp' ? 'C++ · g++.exe' : 'C · gcc.exe'}<span title={compilers?.[kind]?.path}>{compilers?.[kind]?.path ?? '未检测到编译器'}</span><small>{compilers?.[kind]?.version ?? '选择编译器后即可编译本地工程'}</small></label><button className="secondary" onClick={() => void attempt(async () => { unwrap(await api.browseCompiler(kind)); setSettings(unwrap(await api.settings())); await detect(); })}>选择…</button></div>)}<button className="text-button" onClick={() => void attempt(detect)}>{compilerChecking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}重新检测</button></div>
+      <div className="settings-section">{(['cpp','c'] as const).map(kind => <div className="compiler-setting" key={kind}><label>{kind === 'cpp' ? 'C++ · g++.exe' : 'C · gcc.exe'}<span title={compilers?.[kind]?.version}>{compilers?.[kind]?.path ?? '未检测到编译器'}</span></label><button className="secondary" onClick={() => void attempt(async () => { unwrap(await api.browseCompiler(kind)); setSettings(unwrap(await api.settings())); await detect(); })}>选择…</button></div>)}<button className="text-button" onClick={() => void attempt(detect)}>{compilerChecking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}重新检测</button></div>
       <div className="settings-grid"><label>C++ 标准<select value={settings.standard} onChange={e => void attempt(() => updateSettings({ standard: e.target.value as Settings['standard'] }))}><option value="c++17">C++17</option><option value="c++20">C++20</option><option value="c++23">C++23（需编译器支持）</option></select></label><label>样例测试时限<select value={settings.timeoutMs} onChange={e => void attempt(() => updateSettings({ timeoutMs: Number(e.target.value) }))}>{[1000,5000,10000,30000,60000].map(v => <option key={v} value={v}>{v / 1000} 秒</option>)}</select></label><label>编辑器字号<select value={settings.fontSize} onChange={e => void attempt(() => updateSettings({ fontSize: Number(e.target.value) }))}>{Array.from({length:22},(_,i)=>i+11).map(v => <option key={v}>{v}</option>)}</select></label><label>界面主题<select value={settings.theme} onChange={e => void attempt(() => updateSettings({ theme: e.target.value as Settings['theme'] }))}><option value="dark">深色</option><option value="light">浅色</option></select></label></div>
       <div className="settings-grid display-settings"><label>界面缩放 · {settings.uiZoom}%<input aria-label="界面缩放" type="range" min="75" max="150" step="5" value={settings.uiZoom} onChange={e=>void attempt(()=>updateSettings({uiZoom:Number(e.target.value)}))}/></label><label>界面字号<select aria-label="界面字号" value={settings.uiFontSize} onChange={e=>void attempt(()=>updateSettings({uiFontSize:Number(e.target.value)}))}>{[11,12,13,14,15,16,17,18].map(v=><option key={v}>{v}</option>)}</select></label></div>
-      <section className="completion-settings"><div className="completion-heading"><strong>代码补全模块</strong><span className={`plugin-state ${completionInfo.state}`} data-testid="completion-status">{completionInfo.state==='ready'?'就绪':completionInfo.state==='disabled'?'已关闭':completionInfo.state==='missing'?'缺少程序':completionInfo.state==='error'?'异常':'按需启动'}</span></div><label className="checkbox-setting"><input type="checkbox" aria-label="启用代码补全" checked={settings.completionEnabled} onChange={e=>void attempt(()=>updateSettings({completionEnabled:e.target.checked}))}/><span>clangd 语义补全 + 基础代码片段<small>开源 LLVM clangd 23.1.0，本机运行。支持类型、结构体成员和标准库补全；Ctrl+Space 手动触发。</small></span></label><p>{completionInfo.message}</p><code title={completionInfo.path}>{completionInfo.path}</code><div className="completion-actions"><button className="secondary" onClick={()=>void attempt(async()=>{unwrap(await api.browseClangd());setSettings(unwrap(await api.settings()));await refreshCompletion();})}>选择 clangd…</button><button onClick={()=>void attempt(async()=>{await updateSettings({clangdPath:''});await refreshCompletion();})}>使用内置版本</button></div></section>
-      <label className="checkbox-setting"><input type="checkbox" aria-label="自动保存" checked={settings.autoSave} onChange={e => void attempt(() => updateSettings({ autoSave: e.target.checked }))} /><span>编辑停止 1.1 秒后自动保存<small>检测到外部修改时暂停保存；保存前后保留版本历史。</small></span></label>
-      <div className="settings-notice"><ShieldCheck size={18} /><p>本地运行拥有当前用户权限。时间和输出限制用于控制运行过程，不提供安全隔离。只信任自己编写或审核过的工程。</p></div><div className="modal-actions"><button className="primary" onClick={() => setSettingsOpen(false)}>完成</button></div>
+      <section className="completion-settings"><div className="completion-heading"><strong>代码补全模块</strong><span className={`plugin-state ${completionInfo.state}`} data-testid="completion-status">{completionInfo.state==='ready'?'就绪':completionInfo.state==='disabled'?'已关闭':completionInfo.state==='missing'?'缺少程序':completionInfo.state==='error'?'异常':'按需启动'}</span></div><label className="checkbox-setting"><input type="checkbox" aria-label="启用代码补全" checked={settings.completionEnabled} onChange={e=>void attempt(()=>updateSettings({completionEnabled:e.target.checked}))}/><span title="Ctrl+Space">启用 clangd 补全</span></label>{(completionInfo.state === 'error' || completionInfo.state === 'missing') && <p>{completionInfo.message}</p>}<code title={completionInfo.path}>{completionInfo.path}</code><div className="completion-actions"><button className="secondary" onClick={()=>void attempt(async()=>{unwrap(await api.browseClangd());setSettings(unwrap(await api.settings()));await refreshCompletion();})}>选择 clangd…</button><button onClick={()=>void attempt(async()=>{await updateSettings({clangdPath:''});await refreshCompletion();})}>使用内置版本</button></div></section>
+      <label className="checkbox-setting"><input type="checkbox" aria-label="自动保存" checked={settings.autoSave} onChange={e => void attempt(() => updateSettings({ autoSave: e.target.checked }))} /><span>自动保存</span></label>
+      <div className="modal-actions"><button className="primary" onClick={() => setSettingsOpen(false)}>完成</button></div>
     </div></div>}
   </div>;
 }

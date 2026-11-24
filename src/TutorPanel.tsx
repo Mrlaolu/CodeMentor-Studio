@@ -164,20 +164,17 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
       <button className="icon-button" aria-label="关闭 AI 侧栏" onClick={onClose}><X size={16} /></button>
     </div>
     {configOpen ? <form className="tutor-config" onSubmit={event => { event.preventDefault(); void saveConfig(); }}>
-      <p>填写兼容 Chat Completions 的模型服务。本机服务可留空 API Key。</p>
-      <label>API 基础地址<input value={endpoint} onChange={event => setEndpoint(event.target.value)} maxLength={500} required /></label>
+      <label>API 基础地址<input value={endpoint} onChange={event => setEndpoint(event.target.value)} maxLength={500} title="兼容 Chat Completions。问题与选中的上下文会发送到此地址。" required /></label>
       <label>模型名称<input value={model} onChange={event => setModel(event.target.value)} placeholder="服务商提供的模型 ID" maxLength={160} required /></label>
-      <label>API Key<input autoComplete="off" type="password" value={keyInput} onChange={event => setKeyInput(event.target.value)} maxLength={2000} placeholder={config?.hasKey && endpoint === config.endpoint ? '留空保留现有密钥' : '填写服务 API Key'} /></label>
+      <label>API Key<input autoComplete="off" type="password" value={keyInput} onChange={event => setKeyInput(event.target.value)} maxLength={2000} placeholder={config?.hasKey && endpoint === config.endpoint ? '留空保留现有密钥' : '本机服务可留空'} /></label>
       {config?.hasKey && <label className="tutor-check"><input type="checkbox" checked={clearKey} onChange={event => setClearKey(event.target.checked)} />移除已保存的密钥</label>}
       {error && <div className="tutor-error" role="alert">{error}</div>}
       <div className="tutor-actions"><button type="button" disabled={savingConfig} onClick={() => { setKeyInput(''); setError(''); setConfigOpen(false); }}>取消</button><button type="submit" className="primary" disabled={savingConfig}>保存模型配置</button></div>
     </form> : <>
-      <div className="tutor-session"><span title={config?.model}>{config?.model || '未配置模型'}</span><button disabled={running || !turns.length} onClick={() => { setTurns([]); setError(''); setLevel(1); }}>清空对话</button></div>
+      <div className="tutor-session"><span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>{turns.length > 0 && <button disabled={running} onClick={() => { setTurns([]); setError(''); setLevel(1); }}>清空对话</button>}</div>
       <div className="tutor-transcript" ref={transcript} aria-label="AI 对话">
-        {!turns.length && <div className="tutor-empty">
-          <Bot size={26} />
-          <p>{config?.model ? '问我 C/C++ 问题，或从选区、编译结果开始。' : '配置模型后即可开始提问。'}</p>
-          {!config?.model && <button className="secondary" onClick={openConfig}>配置模型</button>}
+        {!turns.length && !config?.model && <div className="tutor-empty">
+          <button className="secondary" onClick={openConfig}>配置模型</button>
         </div>}
         {turns.map(turn => <div className="tutor-turn" key={turn.id}>
           <div className="tutor-question">{turn.question}</div>
@@ -214,7 +211,6 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
             {running ? <button type="button" className="secondary" onClick={() => { if (pending.current) void api.tutorCancel(pending.current.id); }}><Square size={13} />停止生成</button> : <button className="primary" type="submit" disabled={!question.trim()} title="Ctrl+Enter">发送<CornerDownLeft size={13} /></button>}
           </div>
         </form>
-        {config?.model && <small className="tutor-destination" title={config.endpoint}>问题和所选上下文发往 {new URL(config.endpoint).host}</small>}
       </div>
     </>}
   </aside>;

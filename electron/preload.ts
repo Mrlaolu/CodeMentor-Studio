@@ -13,7 +13,7 @@ const api: DesktopAPI = {
     ipcRenderer.on('tutor:event', wrapped);
     return () => ipcRenderer.removeListener('tutor:event', wrapped);
   },
-  createProject: id => invoke('workspace:create', id), tree: () => invoke('workspace:tree'),
+  tree: () => invoke('workspace:tree'),
   readFile: p => invoke('file:read', p), saveFile: (p,c,h) => invoke('file:save', p,c,h),
   createEntry: (p,d) => invoke('file:create', p,d), renameEntry: (p,t) => invoke('file:rename', p,t),
   trashEntry: p => invoke('file:trash', p), history: p => invoke('file:history', p),

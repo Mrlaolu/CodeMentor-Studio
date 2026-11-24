@@ -49,7 +49,6 @@ export type TutorEvent =
 export interface DesktopAPI {
   bootstrap(): Promise<Result<{ settings: Settings; version: string }>>;
   openWorkspace(recent?: string): Promise<Result<WorkspaceInfo | null>>;
-  createProject(exampleId: string): Promise<Result<WorkspaceInfo | null>>;
   tree(): Promise<Result<FileEntry[]>>;
   readFile(path: string): Promise<Result<FileData>>;
   saveFile(path: string, content: string, expectedHash: string): Promise<Result<FileData>>;

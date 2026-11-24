@@ -10,7 +10,6 @@ import {ClangdService} from './core/clangd';
 import { TutorConfigStore } from './core/tutor-config';
 import type { Tutor, TutorEvidence } from './core/tutor.mjs' with { "resolution-mode": "import" };
 import { normalizeLines } from '../shared/tutor';
-import { examples } from '../shared/examples';
 import type { Result, RunRequest, Settings, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
 
 let window: BrowserWindow;
@@ -58,20 +57,8 @@ function setupIPC() {
     idle();
     if (dirty) throw new Error('请先保存或关闭未保存的文件。');
     if (recent !== undefined) { if (!store.value.recentWorkspaces.includes(recent)) throw new Error('此目录不在已授权的最近工程中。'); return activate(recent); }
-    const selected = await dialog.showOpenDialog(window, { title: '打开 C/C++ 工程文件夹', properties: ['openDirectory'] });
+    const selected = await dialog.showOpenDialog(window, { title: '打开 C/C++ 工程文件夹', properties: ['openDirectory', 'createDirectory'] });
     return selected.canceled ? null : activate(selected.filePaths[0]);
-  });
-  handle('workspace:create', async (id: string) => {
-    idle(); if (dirty) throw new Error('请先保存未保存的文件。');
-    const example = examples.find(e => e.id === id); if (!example) throw new Error('未知的工程模板。');
-    const selected = await dialog.showOpenDialog(window, { title: '选择新工程的存放位置（将在其中新建文件夹）', properties: ['openDirectory', 'createDirectory'] });
-    if (selected.canceled) return null;
-    const parent = await fs.realpath(selected.filePaths[0]);
-    const root = path.join(parent, `CodeMentor-${example.id}-${Date.now()}`);
-    await fs.mkdir(root);
-    for (const [name, content] of Object.entries(example.files)) await fs.writeFile(path.join(root, name), content, { flag: 'wx' });
-    await fs.writeFile(path.join(root, 'practice.json'), JSON.stringify({ example: example.id }, null, 2));
-    return activate(root);
   });
   handle('workspace:tree', () => current().tree());
   handle('file:read', (p: string) => current().read(p));

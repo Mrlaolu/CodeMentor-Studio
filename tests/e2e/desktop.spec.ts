@@ -31,7 +31,7 @@ test.beforeEach(async () => {
   app=await electron.launch({ args:[path.resolve('.')],env }); page=await app.firstWindow(); errors=[];
   page.on('pageerror',e=>{ errors.push(e.message); console.error(e.stack); }); await page.waitForLoadState('domcontentloaded');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=(async()=>({response:1,checkboxChecked:false})) as typeof dialog.showMessageBox;});
-  await expect(page.getByText('把想法，')).toBeVisible();
+  await expect(page.getByRole('button',{name:'打开本地工程',exact:true})).toBeVisible();
 });
 test.afterEach(async () => {
   if(app){await app.evaluate(({BrowserWindow})=>{for(const w of BrowserWindow.getAllWindows())w.destroy();}).catch(()=>{});await app.close().catch(()=>{});}
@@ -64,11 +64,15 @@ test('compile errors jump to the real source line and external changes cannot be
   await edit('int main(){return 0;}'); await fs.writeFile(path.join(project,'main.cpp'),'// external change'); await page.getByRole('button',{name:/^保存/}).click();
   await expect(page.locator('.conflict-banner')).toBeVisible(); expect(await fs.readFile(path.join(project,'main.cpp'),'utf8')).toBe('// external change');
 });
-test('templates create a real multi-file BFS project, compile all sources and pass its sample', async () => {
-  await selectDirectory(temp); await page.getByRole('button',{name:/BFS 最短路/}).click(); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible();
+test('the start screen has no built-in projects and existing multi-file exercises still run', async () => {
+  await expect(page.locator('.welcome button')).toHaveText(['打开本地工程']);
+  await page.screenshot({ path: 'artifacts/refined-start.png' });
+  const exercise = examples.find(example => example.id === 'bfs')!;
+  for (const [name, content] of Object.entries(exercise.files)) await fs.writeFile(path.join(project,name),content);
+  await fs.writeFile(path.join(project,'practice.json'),JSON.stringify({example:exercise.id}));
+  await openProject();
   await expect(page.getByRole('combobox',{name:'编译范围'})).toHaveValue('project'); await page.getByRole('button',{name:'样例测试',exact:true}).click(); await page.getByRole('checkbox',{name:'比较预期输出',exact:true}).check(); await page.getByRole('button',{name:'样例编译运行',exact:true}).click();
   await expect(page.locator('.execution-state')).toContainText('样例通过',{timeout:90000});
-  const roots=(await fs.readdir(temp)).filter(n=>n.startsWith('CodeMentor-bfs-'));expect(roots).toHaveLength(1);expect(await fs.readFile(path.join(temp,roots[0],'graph.h'),'utf8')).toContain('shortest_paths');
   await page.screenshot({path:'artifacts/desktop-bfs.png'});
 });
 test('new file/folder, rename, dirty close and editor search are functional', async () => {
@@ -188,6 +192,8 @@ test('whole UI zoom, interface font and editor font can be changed and persist a
   await page.locator('.settings-grid label').filter({hasText:'编辑器字号'}).locator('select').selectOption('24');
   await page.getByRole('button',{name:'完成',exact:true}).click();
   await expect.poll(()=>page.locator('.monaco-editor .view-lines').first().evaluate(e=>getComputedStyle(e).fontSize)).toBe('24px');
+  expect(await page.locator('.monaco-editor .view-lines').first().evaluate(e=>getComputedStyle(e).fontFamily)).toContain('Consolas');
+  expect(await page.locator('.brand').evaluate(e=>getComputedStyle(e).fontFamily)).toContain('Segoe UI');
   expect(await page.locator('.brand').evaluate(e=>parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThan(16);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(await page.evaluate(()=>document.documentElement.clientWidth));
   await fs.writeFile('artifacts/display-settings-v0.1.2.png',Buffer.from(await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')),'base64'));

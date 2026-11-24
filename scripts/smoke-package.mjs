@@ -18,7 +18,7 @@ try {
   const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
   app=await _electron.launch({executablePath:executable,args:[`--user-data-dir=${path.join(root,'profile')}`],env});
   const page=await app.firstWindow();page.on('pageerror',e=>errors.push(e.message));
-  await expect(page.getByText('把想法，')).toBeVisible();
+  await expect(page.getByRole('button',{name:'打开本地工程',exact:true})).toBeVisible();
   const runtime=await app.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion(),profile:app.getPath('userData')}));
   if(!runtime.packaged||path.resolve(runtime.profile)!==path.resolve(root,'profile'))throw new Error('Packaged app/profile isolation check failed.');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});

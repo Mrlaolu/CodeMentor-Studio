@@ -91,7 +91,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.getByLabel('模型名称').fill('tutor-test');
     await page.getByLabel('API Key', { exact: true }).fill('test-secret');
     await page.getByRole('button', { name: '保存模型配置' }).click();
-    await expect(page.getByText('问题和所选上下文发往', { exact: false })).toBeVisible();
+    await expect(page.getByText('tutor-test', { exact: true })).toBeVisible();
     expect(await fs.readFile(path.join(profile, 'tutor-config.json'), 'utf8')).not.toContain('test-secret');
     expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', hasKey: true } });
 
