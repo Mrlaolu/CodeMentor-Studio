@@ -1,10 +1,18 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DesktopAPI, RunEvent } from '../shared/types';
+import type { DesktopAPI, RunEvent, TutorEvent } from '../shared/types';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 const api: DesktopAPI = {
   bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
   completion: request=>invoke('completion:request',request), completionStatus:()=>invoke('completion:status'), browseClangd:()=>invoke('completion:browse'),
+  tutorConfig: value => invoke('tutor:config', value),
+  tutorAsk: request => invoke('tutor:ask', request),
+  tutorCancel: id => invoke('tutor:cancel', id),
+  onTutor: listener => {
+    const wrapped = (_: unknown, event: TutorEvent) => listener(event);
+    ipcRenderer.on('tutor:event', wrapped);
+    return () => ipcRenderer.removeListener('tutor:event', wrapped);
+  },
   createProject: id => invoke('workspace:create', id), tree: () => invoke('workspace:tree'),
   readFile: p => invoke('file:read', p), saveFile: (p,c,h) => invoke('file:save', p,c,h),
   createEntry: (p,d) => invoke('file:create', p,d), renameEntry: (p,t) => invoke('file:rename', p,t),

@@ -36,7 +36,9 @@ export class RunnerHost {
       };
       this.finish=finish; arm(45000);
       child.on('message',(message: {type:string; event:RunEvent; error:string}) => {
-        if(completed)return;
+        // taskkill can terminate the program before its worker, which may report
+        // a crash while the host is still completing an explicit stop.
+        if(completed || this.stopping)return;
         if(message.type==='accepted'){ if(!settled){settled=true;resolve();} }
         if(message.type==='error'){
           clearTimeout(this.watchdog);this.active=false;completed=true;

@@ -26,9 +26,15 @@ monaco.editor.defineTheme('codementor-dark', {
 const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 export function disposeModels(keep: string[]) { for (const [key, model] of models) if (!keep.includes(key)) { model.dispose(); models.delete(key); viewStates.delete(key); } }
-export type EditorHandle = { command: (name: string) => void; reveal: (line: number, column: number) => void };
-export default function Editor({ id, path, value, settings, diagnostics, original, onChange, onPosition, handle }: {
-  id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; original?: string;
+export type EditorHandle = {
+  command: (name: string) => void;
+  reveal: (line: number, column: number) => void;
+  text: () => string;
+  selection: () => { text: string; line: number } | undefined;
+  apply: (expected: string, replacement: string) => boolean;
+};
+export default function Editor({ id, path, value, settings, diagnostics, original, proposal, onChange, onPosition, handle }: {
+  id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; original?: string; proposal?: string;
   onChange: (value: string) => void; onPosition: (line: number, column: number) => void; handle: React.RefObject<EditorHandle | null>;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -43,41 +49,57 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     if (!model) { model = monaco.editor.createModel(value, language, monaco.Uri.from({scheme:'inmemory',authority:'project',path:'/'+id,query:new URLSearchParams({file:path}).toString()})); models.set(id, model); }
     const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Cascadia Code", monospace', fontSize: settings.fontSize, lineHeight: Math.round(settings.fontSize*1.7), wordBasedSuggestions:settings.completionEnabled?'currentDocument':'off',quickSuggestions:settings.completionEnabled, suggestOnTriggerCharacters:settings.completionEnabled,minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
     let originalModel: monaco.editor.ITextModel | undefined;
+    let proposalModel: monaco.editor.ITextModel | undefined;
     let diffModel: monaco.editor.IDiffEditorViewModel | undefined;
-    if (original !== undefined) {
-      originalModel = monaco.editor.createModel(original, language);
+    if (original !== undefined || proposal !== undefined) {
+      originalModel = monaco.editor.createModel(original ?? value, language);
+      if (proposal !== undefined) proposalModel = monaco.editor.createModel(proposal, language);
       const { model: _model, ...diffOptions } = options;
-      diff.current = monaco.editor.createDiffEditor(container.current, { ...diffOptions, readOnly: false, originalEditable: false, renderSideBySide: true, renderSideBySideInlineBreakpoint: 0 });
-      diffModel = diff.current.createViewModel({ original: originalModel, modified: model });
+      diff.current = monaco.editor.createDiffEditor(container.current, { ...diffOptions, readOnly: proposal !== undefined, originalEditable: false, renderSideBySide: true, renderSideBySideInlineBreakpoint: 0 });
+      diffModel = diff.current.createViewModel({ original: originalModel, modified: proposalModel ?? model });
       diff.current.setModel(diffModel);
       editor.current = diff.current.getModifiedEditor();
     } else editor.current = monaco.editor.create(container.current, options);
     const active = editor.current;
     const previous = viewStates.get(id); if (previous) active.restoreViewState(previous);
+    const fileModel = model;
     handle.current = {
       command: name => { if (name === 'find') void active.getAction('actions.find')?.run(); if (name === 'replace') void active.getAction('editor.action.startFindReplaceAction')?.run(); if (name === 'undo') active.trigger('user', 'undo', null); if (name === 'redo') active.trigger('user', 'redo', null); },
       reveal: (line, column) => { active.setPosition({ lineNumber: line, column }); active.revealLineInCenter(line); active.focus(); },
+      text: () => fileModel.getValue(),
+      selection: () => {
+        const range = active.getSelection();
+        if (proposal !== undefined || !range || range.isEmpty()) return;
+        return { text: fileModel.getValueInRange(range), line: range.startLineNumber };
+      },
+      apply: (expected, replacement) => {
+        if (fileModel.getValue() !== expected) return false;
+        fileModel.pushStackElement();
+        fileModel.pushEditOperations([], [{ range: fileModel.getFullModelRange(), text: replacement }], () => null);
+        fileModel.pushStackElement();
+        return true;
+      },
     };
     const subscription = model.onDidChangeContent(() => onChangeRef.current(model!.getValue()));
     const cursor = active.onDidChangeCursorPosition(e => onPositionRef.current(e.position.lineNumber, e.position.column));
     active.focus();
     return () => {
-      const state = active.saveViewState(); if (state) viewStates.set(id, state);
+      const state = active.saveViewState(); if (state && !proposalModel) viewStates.set(id, state);
       subscription.dispose(); cursor.dispose();
       if (diff.current) { diff.current.setModel(null); diff.current.dispose(); } else active.dispose();
       // Cancel asynchronous diff work before disposing the original text model.
-      diffModel?.dispose(); originalModel?.dispose();
+      diffModel?.dispose(); originalModel?.dispose(); proposalModel?.dispose();
       editor.current = null; diff.current = null; handle.current = null;
     };
     // A model is retained across tab switches; content and options update separately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, original]);
+  }, [id, original, proposal]);
   useEffect(() => { const model = models.get(id); if (model && model.getValue() !== value) model.setValue(value); }, [id, value]);
   useEffect(() => {
     configureCompletion(settings);monaco.editor.setTheme(settings.theme === 'dark' ? 'codementor-dark' : 'vs');
     const options={fontSize:settings.fontSize,lineHeight:Math.round(settings.fontSize*1.7),wordBasedSuggestions:settings.completionEnabled?'currentDocument' as const:'off' as const,quickSuggestions:settings.completionEnabled,suggestOnTriggerCharacters:settings.completionEnabled};
     editor.current?.updateOptions(options);diff.current?.updateOptions(options);
-  }, [id, settings.theme, settings.fontSize,settings.completionEnabled, original]);
+  }, [id, settings.theme, settings.fontSize,settings.completionEnabled, original, proposal]);
   useEffect(() => {
     const model = models.get(id); if (!model) return;
     monaco.editor.setModelMarkers(model, 'compiler', diagnostics.filter(d => d.file.toLowerCase() === path.toLowerCase()).map(d => ({ startLineNumber: d.line, endLineNumber: d.line, startColumn: d.column, endColumn: d.column + 1, message: d.message, severity: d.severity === 'error' ? monaco.MarkerSeverity.Error : d.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info })));

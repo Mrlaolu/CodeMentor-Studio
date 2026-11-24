@@ -23,6 +23,29 @@ export interface CompletionItem { label: string; insertText: string; detail?: st
 export interface CompletionStatus { state: 'disabled'|'ready'|'starting'|'missing'|'error'; path: string; message: string }
 export interface LearningEvent { time: string; type: string; file?: string; detail: string }
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
+export type TutorMode = 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
+export type HintLevel = 1 | 2 | 3;
+export interface TutorConfig { endpoint: string; model: string; hasKey: boolean }
+export interface TutorConfigUpdate { endpoint: string; model: string; key?: string; clearKey?: boolean }
+export interface TutorMessage { role: 'user' | 'assistant'; text: string }
+export interface TutorRequest {
+  id: string;
+  mode: TutorMode;
+  question: string;
+  history: TutorMessage[];
+  file?: string;
+  source?: string;
+  selection?: { text: string; line: number };
+  exampleId?: string;
+  level?: HintLevel;
+  includeEvidence?: boolean;
+}
+export interface TutorSuggestion { before: string; replacement: string; explanation: string }
+export type TutorEvent =
+  | { id: string; kind: 'delta'; text: string }
+  | { id: string; kind: 'done'; suggestion?: TutorSuggestion }
+  | { id: string; kind: 'error'; message: string }
+  | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
   bootstrap(): Promise<Result<{ settings: Settings; version: string }>>;
   openWorkspace(recent?: string): Promise<Result<WorkspaceInfo | null>>;
@@ -39,6 +62,10 @@ export interface DesktopAPI {
   completion(request: CompletionRequest): Promise<Result<CompletionItem[]>>;
   completionStatus(): Promise<Result<CompletionStatus>>;
   browseClangd(): Promise<Result<string|null>>;
+  tutorConfig(value?: TutorConfigUpdate): Promise<Result<TutorConfig>>;
+  tutorAsk(request: TutorRequest): Promise<Result<void>>;
+  tutorCancel(id: string): Promise<Result<void>>;
+  onTutor(listener: (event: TutorEvent) => void): () => void;
   browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;
   run(request: RunRequest): Promise<Result<void>>;
   stdin(text: string, end?: boolean): Promise<Result<void>>;

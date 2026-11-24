@@ -2,19 +2,26 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEve
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Workspace } from './core/workspace';
+import { hashText, Workspace } from './core/workspace';
 import { Store } from './core/store';
 import { detectCompilers } from './core/runner';
 import { RunnerHost } from './core/runner-host';
 import {ClangdService} from './core/clangd';
+import { TutorConfigStore } from './core/tutor-config';
+import type { Tutor, TutorEvidence } from './core/tutor.mjs' with { "resolution-mode": "import" };
+import { normalizeLines } from '../shared/tutor';
 import { examples } from '../shared/examples';
-import type { Result, RunRequest, Settings, WorkspaceInfo } from '../shared/types';
+import type { Result, RunRequest, Settings, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
 
 let window: BrowserWindow;
 let workspace: Workspace | null = null;
 let store: Store;
 let runner: RunnerHost;
 let completion:ClangdService;
+let tutor: Tutor | undefined;
+let tutorConfig: TutorConfigStore;
+let pendingEvidence: Pick<TutorEvidence, 'file' | 'hash' | 'scope'> | undefined;
+let latestEvidence: TutorEvidence | undefined;
 let dirty = false;
 let closing = false;
 const devURL = !app.isPackaged && process.env.CODEMENTOR_DEV_URL === 'http://127.0.0.1:5173' ? process.env.CODEMENTOR_DEV_URL : undefined;
@@ -34,7 +41,16 @@ function handle(name: string, fn: (...args: any[]) => unknown) {
 function current() { if (!workspace) throw new Error('请先打开一个工程。'); return workspace; }
 function idle() { if (runner.busy) throw new Error('请先停止编译或运行任务。'); }
 async function info(): Promise<WorkspaceInfo> { const w = current(); return { root: w.root, name: path.basename(w.root), tree: await w.tree(), trusted: store.trusted.has(w.root) }; }
-async function activate(root: string) { completion.stop();workspace = await Workspace.open(root, store.root); await store.visit(workspace.root); await store.event('workspace.open', '打开本地工程'); return info(); }
+async function activate(root: string) {
+  const next = await Workspace.open(root, store.root);
+  tutor?.cancel();
+  latestEvidence = undefined;
+  completion.stop();
+  workspace = next;
+  await store.visit(workspace.root);
+  await store.event('workspace.open', '打开本地工程');
+  return info();
+}
 const command = (value: string) => window.webContents.send('app:command', value);
 function setupIPC() {
   handle('app:bootstrap', () => ({ settings: store.value, version: app.getVersion() }));
@@ -78,6 +94,23 @@ function setupIPC() {
   });
   handle('completion:request', (input)=>completion.complete(current(),store.value,input));
   handle('completion:status', ()=>completion.getStatus(store.value));
+  handle('tutor:config', (input?: TutorConfigUpdate) => input === undefined ? tutorConfig.status() : tutorConfig.update(input));
+  const getTutor = async () => {
+    const { Tutor } = await import('./core/tutor.mjs');
+    return tutor ??= new Tutor();
+  };
+  handle('tutor:ask', async (request: TutorRequest) => {
+    const connection = tutorConfig.connection();
+    const opened = workspace;
+    const service = await getTutor().catch(() => { throw new Error('无法加载 Pi，请检查 IDE 安装。'); });
+    if (opened !== workspace) throw new Error('工程已切换，请重新提问。');
+    await service.ask(request, opened, connection, event => {
+      if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
+    }, request?.includeEvidence === true ? latestEvidence : undefined);
+  });
+  handle('tutor:cancel', async (id: string) => {
+    if (typeof id === 'string') (await getTutor()).cancel(id);
+  });
   handle('completion:browse',async()=>{
     const selected=await dialog.showOpenDialog(window,{title:'选择 clangd.exe',properties:['openFile'],filters:[{name:'clangd',extensions:['exe']}]});
     if(selected.canceled)return null;
@@ -99,7 +132,13 @@ function setupIPC() {
       if (trust.response !== 1) throw new Error('已取消运行，工程尚未获得信任。');
       await store.trust(w.root);
     }
-    await runner.start(w, request, store.value);
+    const entry = typeof request?.file === 'string' ? await w.read(request.file).catch(() => null) : null;
+    if (w !== workspace) throw new Error('工程已切换，请重新编译。');
+    idle();
+    latestEvidence = undefined;
+    pendingEvidence = entry ? { file: entry.path, hash: hashText(normalizeLines(entry.content)), scope: request.mode } : undefined;
+    try { await runner.start(w, request, store.value); }
+    catch (error) { pendingEvidence = undefined; throw error; }
     await store.event('run.start', `${request.action} / ${request.mode}`, request.file);
   });
   handle('run:stdin', (text: string, end: boolean) => runner.input(text, end === true));
@@ -126,20 +165,31 @@ function menu() {
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }, { type: 'separator' }, { label: '查找', accelerator: 'CmdOrCtrl+F', click: () => command('find') }, { label: '替换', accelerator: 'CmdOrCtrl+H', click: () => command('replace') }] },
     { label: '视图', submenu: [{label:'放大界面',accelerator:'CmdOrCtrl+=',click:()=>command('zoom-in')},{label:'缩小界面',accelerator:'CmdOrCtrl+-',click:()=>command('zoom-out')},{label:'重置界面缩放',accelerator:'CmdOrCtrl+0',click:()=>command('zoom-reset')},{type:'separator'},{label:'增大编辑器字号',accelerator:'CmdOrCtrl+Alt+=',click:()=>command('font-in')},{label:'减小编辑器字号',accelerator:'CmdOrCtrl+Alt+-',click:()=>command('font-out')},{type:'separator'},{ label: '学习面板', click: () => command('learning') }, { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => command('settings') }, { label: '全屏', role: 'togglefullscreen' }] },
     { label: '运行', submenu: [{ label: '编译', accelerator: 'F7', click: () => command('build') }, { label: '编译并运行', accelerator: 'F5', click: () => command('run') }, { label: '停止', accelerator: 'Shift+F5', click: () => command('stop') }] },
-    { label: '学习', submenu: [{ label: '练习与运行证据', click: () => command('learning') }, { label: '本地学习记录', click: () => command('events') }, { label: '关于 CodeMentor Studio', click: () => dialog.showMessageBox(window, { title: 'CodeMentor Studio', message: `CodeMentor Studio ${app.getVersion()}`, detail: 'C/C++ 桌面 IDE · 第一阶段\n本地工程、Monaco 编辑、编译运行与学习记录。\n教学 Agent 与云端判题待后续服务接入。' }) }] },
+    { label: '学习', submenu: [{ label: '教学 AI', click: () => command('tutor') }, { label: '练习与运行证据', click: () => command('learning') }, { label: '本地学习记录', click: () => command('events') }, { label: '关于 CodeMentor Studio', click: () => dialog.showMessageBox(window, { title: 'CodeMentor Studio', message: `CodeMentor Studio ${app.getVersion()}`, detail: 'C/C++ 桌面 IDE\n本地工程、Monaco 编辑、编译运行与 Pi 教学 AI。' }) }] },
   ]));
 }
 app.whenReady().then(async () => {
   store = new Store(app.getPath('userData')); await store.load();
+  tutorConfig = new TutorConfigStore(path.join(store.root, 'tutor-config.json'));
+  await tutorConfig.load();
   completion=new ClangdService(app.isPackaged?path.join(process.resourcesPath,'clangd/bin/clangd.exe'):path.resolve(__dirname,'../../vendor/clangd_23.1.0/bin/clangd.exe'));
   window = new BrowserWindow({ width: 1450, height: 950, minWidth: 900, minHeight: 600, title: 'CodeMentor Studio', icon: path.resolve(__dirname, '../../assets/icon.png'), backgroundColor: '#111318', show: false, webPreferences: { zoomFactor:store.value.uiZoom/100,preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
     if (!window.isDestroyed()) window.webContents.send('run:event', event);
-    if (event.kind === 'done') void store.event('run.done', `${event.verdict}; exit=${event.exitCode}; ${event.durationMs}ms`).catch(() => {});
+    if (event.kind === 'done') {
+      if (pendingEvidence) latestEvidence = {
+        ...pendingEvidence, diagnostics: event.diagnostics ?? [], verdict: event.verdict, exitCode: event.exitCode,
+      };
+      pendingEvidence = undefined;
+      void store.event('run.done', `${event.verdict}; exit=${event.exitCode}; ${event.durationMs}ms`).catch(() => {});
+    }
   },undefined,app.isPackaged?path.join(process.resourcesPath,'console-runner.exe'):path.resolve(__dirname,'../../native/bin/console-runner.exe'));
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.webContents.on('did-start-navigation', details => {
+    if (details.isMainFrame && !details.isSameDocument) tutor?.cancel();
+  });
   window.webContents.session.setPermissionRequestHandler((_wc,_permission,callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.on('close', async event => {
@@ -160,4 +210,4 @@ app.whenReady().then(async () => {
   window.show();
 });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit',()=>completion?.stop());
+app.on('before-quit', () => { completion?.stop(); tutor?.cancel(); });

@@ -6,7 +6,7 @@
 
 ## 使用安装版
 
-1. 运行 `release/v0.1.2/CodeMentor-Studio-0.1.2-Setup.exe`，选择安装位置。安装后从开始菜单或桌面启动 CodeMentor Studio。
+1. 运行 `release/v0.2.0/CodeMentor-Studio-0.2.0-Setup.exe`，选择安装位置。安装后从开始菜单或桌面启动 CodeMentor Studio。
 2. 在设置中确认 GCC/G++ 检测结果。默认查找系统 PATH，可手动选择已安装的 MinGW-w64 中的 `gcc.exe` 和 `g++.exe`。安装包不含编译器。
 3. 打开本地工程，或在欢迎页创建 C++、C、BFS 多文件示例。
 4. 用 F5 编译运行，自动弹出独立 Windows 控制台，在新窗口中直接输入。F7 仅编译。BFS 模板自动选择“整个工程”。
@@ -18,6 +18,17 @@
 10. 内置开源 LLVM clangd 23.1.0，输入成员访问符或按 Ctrl+Space 获取 C/C++ 语义补全。设置中可关闭补全或选择自己的 clangd.exe。模块在本机运行，不需要模型 API 或网络服务。
 
 首次运行每个工程时需要确认信任。本地程序拥有当前用户权限；时间限制和输出限制不是安全沙箱。陌生代码应使用后续隔离判题服务。学生代码不会由 Web 后端执行，本阶段也不启动 Web 后端。
+
+## 使用教学 AI
+
+点击 IDE 右上角“教学 AI”，配置支持流式 Chat Completions 的 API 基础地址、模型 ID 和 API Key。例如基础地址可以是已部署的本机模型服务的 `http://127.0.0.1:端口/v1`。本机服务可以留空密钥。保存的 API Key 使用 Windows 加密存储，当前对话保留在面板内存，切换工程时重开会话。
+
+- 输入问题后点击“发送”或按 Ctrl+Enter。可按需附上当前 C/C++ 文件。
+- 在编辑器选中代码后点击“讲解选区”。实际编译产生错误或警告后，可点击“解释报错”。
+- 选择引导提问、概念提示或局部线索，再点击“获取提示”。若已选择内置练习，模型同时收到题意和知识点。
+- 输入修改目标并点击“生成修改建议”。模型需要支持工具调用。点击“预览修改”可打开 Monaco 对比，确认后应用到编辑器，修改可以撤销。
+
+问题和所选上下文会发送给面板底部显示的模型服务。学习记录仍只保存本地元数据。
 
 ## 从源码启动
 
@@ -65,4 +76,4 @@ node scripts/verify-package.mjs # 核对应用和 clangd 资源与构建一致
 
 工程模式编译工程目录下所有 C/C++ 源文件，应只包含一个程序入口；多个独立练习请用“当前文件”模式或分开目录。链接错误没有行号时显示在编译结果表，并可查看完整编译日志。原生控制台由自研 Windows 运行器创建，不经过命令解释器；构建运行器需要本机 GCC。
 
-详细资料：[架构](docs/architecture.md)、[IPC 契约](docs/api-spec.md)、[测试报告](docs/test-report-v0.1.2.md)、[备份恢复](docs/backup.md)、[第三方声明](THIRD_PARTY_NOTICES.md)、[AI 使用记录](docs/ai-usage-log.md)。
+详细资料：[架构](docs/architecture.md)、[桌面基础 IPC 契约](docs/api-spec.md)、[v0.1.2 测试报告](docs/test-report-v0.1.2.md)、[备份恢复](docs/backup.md)、[第三方声明](THIRD_PARTY_NOTICES.md)、[AI 使用记录](docs/ai-usage-log.md)。

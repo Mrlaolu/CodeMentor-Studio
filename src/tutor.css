@@ -1,0 +1,96 @@
+.tutor-toggle {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  white-space: nowrap;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.tutor-toggle.on { background: var(--accent-bg); }
+.tutor-panel {
+  display: flex;
+  flex-direction: column;
+  width: clamp(310px, 28vw, 420px);
+  min-width: 0;
+  min-height: 0;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  font-size: calc(12px * var(--ui-font-factor, 1));
+}
+.tutor-panel[hidden] { display: none; }
+.app-shell:has(.tutor-panel:not([hidden])) > .toast {
+  right: calc(clamp(310px, 28vw, 420px) + 18px);
+}
+.tutor-heading { flex-shrink: 0; }
+.tutor-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  gap: 8px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.tutor-session span, .tutor-destination { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tutor-session button { flex-shrink: 0; }
+.tutor-transcript { overflow: auto; flex: 1; min-height: 0; padding: 14px; }
+.tutor-empty { padding: 22px 8px; text-align: center; line-height: 1.7; color: var(--muted); }
+.tutor-empty svg { color: var(--accent); }
+.tutor-turn { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 18px; }
+.tutor-question, .tutor-reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; user-select: text; }
+.tutor-question {
+  align-self: flex-end;
+  max-width: 95%;
+  padding: 7px 10px;
+  border-radius: 7px 7px 2px 7px;
+  background: var(--accent-bg);
+}
+.tutor-reply { padding: 4px 0; }
+.tutor-turn small, .tutor-destination { color: var(--muted); }
+.tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
+.tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
+.tutor-compose { padding: 10px 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.tutor-shortcuts, .tutor-hints, .tutor-actions { display: flex; align-items: center; gap: 6px; }
+.tutor-shortcuts { flex-wrap: wrap; }
+.tutor-shortcuts button { padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; }
+.tutor-hints select { flex: 1; min-width: 0; padding: 5px; }
+.tutor-actions { justify-content: space-between; }
+.tutor-form { display: grid; gap: 7px; }
+.tutor-form textarea { width: 100%; box-sizing: border-box; min-height: 58px; height: 68px; font: inherit; }
+.tutor-check { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.tutor-check input { accent-color: var(--accent); flex: none; }
+.tutor-actions .primary, .tutor-compose .secondary { padding: 5px 9px; white-space: nowrap; }
+.tutor-config { overflow: auto; min-height: 0; padding: 14px; display: grid; gap: 12px; }
+.tutor-config p { margin: 0; line-height: 1.7; color: var(--muted); }
+.tutor-config label:not(.tutor-check) { display: grid; gap: 6px; }
+.tutor-config input:not([type=checkbox]) { width: 100%; }
+.tutor-error { color: var(--error); line-height: 1.5; overflow-wrap: anywhere; }
+.tutor-preview { flex-wrap: wrap; }
+@media(max-width: 1050px) {
+  .workspace-layout { position: relative; }
+  .tutor-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    z-index: 20;
+    width: min(370px, 90vw);
+    box-shadow: -10px 0 26px #0005;
+  }
+  .app-shell:has(.tutor-panel:not([hidden])) > .toast {
+    top: 110px;
+    bottom: auto;
+    left: 12px;
+    right: auto;
+    max-width: min(330px, 55vw);
+  }
+}
+@media(max-width: 720px) {
+  .tutor-toggle span { display: none; }
+  .tutor-toggle { padding: 5px; }
+}
+@media(max-height: 500px) {
+  .tutor-compose { padding: 6px 8px; gap: 5px; }
+  .tutor-form textarea { height: 45px; min-height: 45px; }
+}

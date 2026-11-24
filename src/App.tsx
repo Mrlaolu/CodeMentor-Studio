@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, ShieldCheck, Square, TerminalSquare, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
+import TutorPanel, { type ProposedEdit } from './TutorPanel';
+import { normalizeLines, uniqueEdit } from '../shared/tutor';
+import { Bot, Diff } from 'lucide-react';
 import { examples } from '../shared/examples';
 import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, Result, RunEvent, Settings, Snapshot, WorkspaceInfo } from '../shared/types';
 
@@ -25,7 +28,7 @@ function FileTree({ entries, active, selected, onOpen, onSelect, depth = 0 }: { 
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(initialSettings);
-  const [version, setVersion] = useState('0.1.2');
+  const [version, setVersion] = useState('');
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [tabs, setTabsState] = useState<Tab[]>([]);
   const tabsRef = useRef(tabs);
@@ -34,6 +37,8 @@ export default function App() {
   const [selected, setSelected] = useState('');
   const [sidebar, setSidebar] = useState<'files' | 'history' | 'events'>('files');
   const [rightOpen, setRightOpen] = useState(true);
+  const [tutorOpen, setTutorOpen] = useState(false);
+  const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomTab, setBottomTab] = useState<'log' | 'input' | 'diagnostics'>('diagnostics');
   const [mode, setMode] = useState<'file' | 'project'>('file');
   const [input, setInput] = useState('');
@@ -70,6 +75,9 @@ export default function App() {
   const saveQueue = useRef(Promise.resolve());
   const workspaceRef = useRef(workspace); workspaceRef.current = workspace;
   const active = tabs.find(t => t.path === activePath);
+  const sourceFile = active && /\.(c|cpp|cc|cxx|h|hpp)$/i.test(active.path) ? active.path : undefined;
+  const activePreview = preview?.file === activePath && active && normalizeLines(preview.base) === normalizeLines(active.content) ? preview : null;
+  const proposedCode = activePreview && uniqueEdit(activePreview.base, activePreview.suggestion.before, activePreview.suggestion.replacement);
   const dirtyCount = tabs.filter(t => t.content !== t.saved).length;
   const sample = examples.find(e => e.id === sampleId);
   const notify = (message: string, error = false) => setToast({ message, error });
@@ -116,7 +124,7 @@ export default function App() {
   useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); if (sidebar === 'events') void attempt(loadEvents); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
   useEffect(() => { if (settings.autoSave && dirtyCount) { const timer = setTimeout(() => void attempt(() => saveAll(false)), 1100); return () => clearTimeout(timer); } }, [tabs, settings.autoSave]);
-  useEffect(() => { setSnapshot(null); }, [activePath]);
+  useEffect(() => { setSnapshot(null); setPreview(null); }, [activePath, workspace?.root]);
 
   async function savePaths(paths: string[], includeBlocked = true) {
     const task = saveQueue.current.then(async () => {
@@ -208,6 +216,27 @@ export default function App() {
     catch (e) { setBusy(false); setPhase(''); throw e; }
   }
   function changeContent(value: string) { setTabs(previous => previous.map(t => t.path === activePath ? { ...t, content: value } : t)); setEvidenceStale(true); }
+  function showEdit(edit: ProposedEdit) {
+    if (edit.file !== activePath || edit.base !== editor.current?.text()) {
+      notify('代码已变更，请重新生成修改建议。', true);
+      return;
+    }
+    setSnapshot(null);
+    setPreview(edit);
+    if (matchMedia('(max-width: 1050px)').matches) setTutorOpen(false);
+  }
+  async function applyEdit() {
+    if (!activePreview || proposedCode === undefined || proposedCode === null || !active) return;
+    const targetEditor = editor.current;
+    const disk = unwrap(await api.readFile(active.path));
+    if (editor.current !== targetEditor || !targetEditor) throw new Error('当前编辑器已切换，请重新打开修改预览。');
+    if (disk.hash !== tabsRef.current.find(tab => tab.path === active.path)?.hash) {
+      throw new Error('文件已在外部修改，请重新载入后再生成建议。');
+    }
+    if (!targetEditor.apply(activePreview.base, proposedCode)) throw new Error('代码已变更，请重新生成修改建议。');
+    setPreview(null);
+    notify('修改已应用到编辑器，可用 Ctrl+Z 撤销。');
+  }
   async function jump(d: Diagnostic) { if(!d.file||d.line<1)return;await openFile(d.file); setSnapshot(null); setTimeout(() => editor.current?.reveal(d.line, d.column), 80); }
   const commandRef = useRef<(name: string) => void>(() => {});
   commandRef.current = name => void attempt(async () => {
@@ -224,7 +253,8 @@ export default function App() {
     else if(name==='zoom-reset')await updateSettings({uiZoom:100});
     else if(name==='font-in')await updateSettings({fontSize:Math.min(32,settings.fontSize+1)});
     else if(name==='font-out')await updateSettings({fontSize:Math.max(11,settings.fontSize-1)});
-    else if (name === 'learning') setRightOpen(p => !p);
+    else if (name === 'learning') { if (tutorOpen) { setTutorOpen(false); setRightOpen(true); } else setRightOpen(p => !p); }
+    else if (name === 'tutor') setTutorOpen(open => !open);
     else if (name === 'events') setSidebar('events');
     else if (name === 'save-and-quit') { await saveAll(); api.setDirty(false); unwrap(await api.quit()); }
     else editor.current?.command(name);
@@ -238,6 +268,7 @@ export default function App() {
       <div className="brand-mark"><Code2 size={20} strokeWidth={2.5} /></div><span className="brand">CodeMentor <span>STUDIO</span></span>
       <span className="header-separator" /><span className="header-project">{workspace?.name ?? '你的编程学习工作台'}</span>
       <span className="spacer" /><div className="zoom-controls"><button aria-label="缩小界面" title="Ctrl+-" disabled={settings.uiZoom<=75} onClick={()=>commandRef.current('zoom-out')}>−</button><button aria-label="重置界面缩放" title="Ctrl+0" onClick={()=>commandRef.current('zoom-reset')}>{settings.uiZoom}%</button><button aria-label="放大界面" title="Ctrl++" disabled={settings.uiZoom>=150} onClick={()=>commandRef.current('zoom-in')}>+</button></div><span className="local-badge"><span /> 本地工作区</span><button className="icon-button" aria-label="打开设置" title="设置 Ctrl+," onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
+      <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
     </header>
     <div className="toolbar">
       <button className="tool" onClick={() => void attempt(() => openWorkspace())} disabled={busy}><FolderOpen size={16} />打开工程</button>
@@ -249,7 +280,7 @@ export default function App() {
       {busy && <button className="stop-button" aria-label="停止运行" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={14} fill="currentColor" />停止</button>}
       <span className="spacer" /><span className="save-status">{saving ? '正在保存…' : dirtyCount ? `${dirtyCount} 个文件未保存` : active ? '所有更改已保存' : ''}</span>
       <div className="font-controls"><button aria-label="减小编辑器字号" disabled={settings.fontSize<=11} onClick={()=>commandRef.current('font-out')}>A−</button><span>{settings.fontSize}</span><button aria-label="增大编辑器字号" disabled={settings.fontSize>=32} onClick={()=>commandRef.current('font-in')}>A+</button></div>
-      <button className={`icon-button ${rightOpen ? 'on' : ''}`} aria-label="切换学习面板" onClick={() => setRightOpen(v => !v)}>{rightOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
+      <button className={`icon-button ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
     </div>
     <div className="workspace-layout">
       <nav className="activity-rail" aria-label="工作区导航">
@@ -280,7 +311,8 @@ export default function App() {
             <div className="breadcrumbs"><Folder size={12} /><span>{workspace?.name}</span><ChevronRight size={12} /><span>{active.path}</span><span className="spacer" /><button title="从磁盘重新载入" aria-label="重新载入当前文件" onClick={() => void attempt(reload)}><RefreshCw size={12} /></button><button title="另存为" aria-label="另存为" onClick={() => newModal('save-as')}><Copy size={12} /></button></div>
             {active.blocked && <div className="conflict-banner"><CircleAlert size={14} />保存被阻止：磁盘内容已改变。请另存修改，关闭此标签后重新打开。<button onClick={() => newModal('save-as')}>另存为</button></div>}
             {snapshot && <div className="diff-banner"><History size={14} /><span>左：{new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码</span><span className="spacer" /><button onClick={() => setModal({ type: 'restore', content: snapshot.content })}>还原到编辑器</button><button aria-label="关闭版本对比" onClick={() => setSnapshot(null)}><X size={14} /></button></div>}
-            <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={diagnostics} original={snapshot?.content} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
+            {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
+            <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={diagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
           </> : <div className="welcome">
             <div className="welcome-eyebrow"><span /> 从一次运行开始</div><h1>把想法，<br />写成能运行的代码<span>。</span></h1><p>一个专注 C / C++ 的编程工作台。<br />编辑、运行、理解错误，再前进一步。</p>
             <div className="welcome-actions"><button className="primary" onClick={() => void attempt(() => openWorkspace())}><FolderOpen size={17} />打开本地工程<ArrowRight size={15} /></button>{workspace && <button className="secondary" onClick={() => newModal('new')}><Plus size={15} />新建文件</button>}<span>Ctrl + O</span></div>
@@ -324,7 +356,7 @@ export default function App() {
           </div>}
         </section>
       </main>
-      {rightOpen && <aside className="learning-panel">
+      {rightOpen && !tutorOpen && <aside className="learning-panel">
         <div className="panel-heading"><span><BookOpen size={15} />学习工作台</span><span className="small muted">本地</span></div>
         <div className="learning-scroll">
           <div className="learning-label">当前练习</div>
@@ -335,10 +367,16 @@ export default function App() {
           <div className="learning-label">运行证据 <span className="label-dot" /></div>
           {result ? <div className="evidence-card"><span className={`evidence-result ${result.verdict && ['finished','built','passed'].includes(result.verdict) ? 'success' : 'warning'}`}>{result.verdict && verdictText[result.verdict]}</span><div><span>退出码</span><code>{result.exitCode ?? '—'}</code></div><div><span>总用时（含编译）</span><code>{result.durationMs} ms</code></div><div><span>诊断条目</span><code>{diagnostics.length}</code></div>{evidenceStale && <p className="stale-evidence">代码已修改，请重新运行以更新证据。</p>}</div> : <div className="evidence-empty"><TerminalSquare size={22} /><p>运行一次，让代码给出反馈。</p><small>这里显示真实的编译与执行结果。</small></div>}
           <div className="learning-label next-step">下一步</div><p className="next-step-text">{busy ? '程序正在执行。普通运行请在弹出的独立控制台中输入和查看输出；也可以随时停止。' : evidenceStale && result ? '当前反馈对应上一次运行。先保存并重新运行，再判断修改是否有效。' : result?.verdict === 'compile-error' ? '先处理第一条编译错误。点击下方编译结果跳到对应行，检查它和上一行的语法。' : result?.verdict === 'wrong-answer' ? '对照实际输出与预期输出，检查边界条件和输出格式。此结果只针对当前公开样例。' : result?.verdict === 'timeout' ? '检查循环条件是否推进，以及程序是否仍在等待输入。可在“样例测试”中提供完整数据。' : result?.verdict === 'passed' ? '当前样例通过了。再试试空边界、极值或不同结构的数据，验证程序的适用范围。' : 'F5 编译后打开独立控制台，在新窗口直接输入；F7 只编译。点击下方错误可定位源码。'}</p>
-          <div className="agent-placeholder"><div><span className="agent-symbol">✦</span><strong>教学 Agent</strong><span>待接入</span></div><p>此阶段提供本地运行反馈。智能辅导与云端判题将在后续服务阶段接入。</p></div>
+          <button className="secondary" onClick={() => setTutorOpen(true)}><Bot size={15} />打开教学 AI</button>
         </div>
         <div className="learning-footnote">公开样例自测 · 非在线判题成绩</div>
       </aside>}
+      <TutorPanel key={workspace?.root ?? ''} api={api} open={tutorOpen} file={sourceFile}
+        exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && result !== null}
+        canExplain={!busy && !evidenceStale && diagnostics.length > 0}
+        getSource={() => sourceFile ? editor.current?.text() : undefined}
+        getSelection={() => sourceFile ? editor.current?.selection() : undefined}
+        onClose={() => setTutorOpen(false)} onPreview={showEdit} />
     </div>
     <footer className="status-bar"><span><span className={`status-dot ${busy ? 'working' : ''}`} />{busy ? phase : '就绪'}</span><span>{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span><span className="spacer" />{active && <><span>行 {position[0]}，列 {position[1]}</span><span>UTF-8</span><span>{active.path.endsWith('.c') ? 'C' : /\.(cpp|cc|cxx|h|hpp)$/.test(active.path) ? 'C++' : '文本'}</span></>}<span>v{version}</span></footer>
     {toast && <div role="alert" className={`toast ${toast.error ? 'error-toast' : ''}`}>{toast.error ? <CircleAlert size={17} /> : <Check size={17} />}<span>{toast.message}</span><button aria-label="关闭通知" onClick={() => setToast(null)}><X size={16} /></button></div>}

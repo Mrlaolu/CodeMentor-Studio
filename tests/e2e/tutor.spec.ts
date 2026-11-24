@@ -1,0 +1,177 @@
+import { test, expect, _electron } from '@playwright/test';
+import { promises as fs } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+interface ModelRequest {
+  model: string;
+  stream: boolean;
+  messages: { role: string; content: string }[];
+  tools?: { function: { name: string } }[];
+}
+
+test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through Monaco', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-tutor-'));
+  const profile = path.join(temp, 'profile');
+  const project = path.join(temp, 'C++ 练习');
+  await fs.mkdir(project);
+  const file = path.join(project, 'main.cpp');
+  const original = 'int main(){return 0}\n';
+  await fs.writeFile(file, original);
+  const requests: { body: ModelRequest; auth?: string; url?: string }[] = [];
+  const held = new Map<string, ServerResponse>();
+  function chunk(res: ServerResponse, delta: object, reason: string | null = null) {
+    res.write('data: ' + JSON.stringify({
+      id: 'test-chat', object: 'chat.completion.chunk', created: 1, model: 'tutor-test',
+      choices: [{ index: 0, delta, finish_reason: reason }],
+    }) + '\n\n');
+  }
+  function finish(res: ServerResponse, reason = 'stop') {
+    chunk(res, {}, reason);
+    res.end('data: [DONE]\n\n');
+  }
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    for await (const part of req) raw += part;
+    const wire = JSON.parse(raw) as Omit<ModelRequest, 'messages'> & {
+      messages: { role: string; content: string | { type: string; text?: string }[] }[];
+    };
+    const body: ModelRequest = {
+      ...wire,
+      messages: wire.messages.map(({ role, content }) => ({
+        role, content: typeof content === 'string' ? content : content.map(part => part.text ?? '').join(''),
+      })),
+    };
+    requests.push({ body, auth: req.headers.authorization, url: req.url });
+    const context = JSON.parse(body.messages.at(-1)!.content);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    if (body.tools?.length) {
+      chunk(res, { tool_calls: [{ index: 0, type: 'function', id: 'edit_1', function: {
+        name: 'propose_edit',
+        arguments: JSON.stringify({ before: 'return 0', replacement: 'return 0;', explanation: '返回语句末尾需要分号。' }),
+      } }] });
+      finish(res, 'tool_calls');
+    } else if (['流式测试', '取消测试'].includes(context.question)) {
+      chunk(res, { content: context.question === '流式测试' ? '第一段回复' : '取消前的回复' });
+      held.set(context.question, res);
+      res.on('close', () => held.delete(context.question));
+    } else {
+      chunk(res, { content: context.selection ? '选区讲解结果' : context.latestRun ? '来自编译器的诊断' : '教学提示结果' });
+      finish(res);
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = (server.address() as { port: number }).port;
+  const endpoint = 'http://127.0.0.1:' + port + '/v1';
+  const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && name !== 'ELECTRON_RUN_AS_NODE') env[name] = value;
+  }
+  let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+  try {
+    app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), '--user-data-dir=' + profile], env });
+    const page = await app.firstWindow();
+    const rendererErrors: string[] = [];
+    page.on('pageerror', error => rendererErrors.push(error.message));
+    await app.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [directory] })) as typeof dialog.showOpenDialog;
+      dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as typeof dialog.showMessageBox;
+    }, project);
+    await page.getByRole('button', { name: '打开工程', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'main.cpp' })).toBeVisible();
+    await page.getByRole('button', { name: '教学 AI', exact: true }).click();
+    await page.getByRole('button', { name: '配置模型', exact: true }).click();
+    await page.getByLabel('API 基础地址').fill(endpoint);
+    await page.getByLabel('模型名称').fill('tutor-test');
+    await page.getByLabel('API Key', { exact: true }).fill('test-secret');
+    await page.getByRole('button', { name: '保存模型配置' }).click();
+    await expect(page.getByText('问题和所选上下文发往', { exact: false })).toBeVisible();
+    expect(await fs.readFile(path.join(profile, 'tutor-config.json'), 'utf8')).not.toContain('test-secret');
+    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', hasKey: true } });
+
+    const ask = page.getByRole('textbox', { name: '向教学 AI 提问' });
+    await ask.fill('流式测试');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(page.getByText('第一段回复', { exact: true })).toBeVisible();
+    expect(requests[0]).toMatchObject({ auth: 'Bearer test-secret', url: '/v1/chat/completions', body: { model: 'tutor-test', stream: true } });
+    expect(requests[0].body.tools).toBeUndefined();
+    expect(JSON.parse(requests[0].body.messages.at(-1)!.content)).not.toHaveProperty('code');
+    chunk(held.get('流式测试')!, { content: '，已完成' });
+    finish(held.get('流式测试')!);
+    await expect(page.getByText('第一段回复，已完成', { exact: true })).toBeVisible();
+
+    await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('Shift+End');
+    await page.getByRole('button', { name: '讲解选区' }).click();
+    await expect(page.getByText('选区讲解结果', { exact: true })).toBeVisible();
+    const selected = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content);
+    expect(selected.selection).toEqual({ text: original.trimEnd(), line: 1 });
+    expect(selected).not.toHaveProperty('code');
+    expect(requests.at(-1)!.body.messages.some(message => message.role === 'assistant' && message.content === '第一段回复，已完成')).toBe(true);
+
+    await page.getByRole('button', { name: '编译', exact: true }).click();
+    await expect(page.locator('.execution-state')).toContainText('编译失败', { timeout: 45000 });
+    await page.getByRole('button', { name: '解释报错', exact: true }).click();
+    await expect(page.getByText('来自编译器的诊断', { exact: true })).toBeVisible();
+    const evidence = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content).latestRun;
+    expect(evidence).toMatchObject({ verdict: 'compile-error', file: 'main.cpp' });
+    expect(evidence.diagnostics[0]).toMatchObject({ line: 1, severity: 'error' });
+    expect(evidence.diagnostics[0].message).toContain('expected');
+
+    for (const level of ['1', '2', '3']) {
+      const count = requests.length;
+      await page.getByRole('combobox', { name: '提示等级' }).selectOption(level);
+      await page.getByRole('button', { name: '获取提示' }).click();
+      await expect(page.getByRole('button', { name: '获取提示' })).toBeEnabled();
+      expect(requests).toHaveLength(count + 1);
+      expect(requests.at(-1)!.body.messages[0].content).toContain(['一级', '二级', '三级'][Number(level) - 1]);
+    }
+
+    await ask.fill('补上缺失的分号');
+    await page.getByRole('button', { name: '生成修改建议' }).click();
+    const preview = page.getByRole('button', { name: '预览修改' });
+    await expect(preview).toBeVisible();
+    expect(requests.at(-1)!.body.tools?.map(tool => tool.function.name)).toEqual(['propose_edit']);
+    await preview.click();
+    await expect(page.locator('.monaco-diff-editor')).toBeVisible();
+    await page.screenshot({ path: 'artifacts/tutor-preview.png' });
+    expect(await fs.readFile(file, 'utf8')).toBe(original);
+    await page.getByRole('button', { name: '取消预览' }).click();
+    expect(await fs.readFile(file, 'utf8')).toBe(original);
+    await preview.click();
+    await page.getByRole('button', { name: '应用到编辑器' }).click();
+    await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original.replace('return 0', 'return 0;'));
+    await preview.click();
+    await expect(page.getByRole('alert').filter({ hasText: '代码已变更' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '解释报错' })).toBeDisabled();
+    await page.getByRole('button', { name: '获取提示' }).click();
+    await expect(page.getByText('教学提示结果', { exact: true })).toBeVisible();
+    expect(JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content)).not.toHaveProperty('latestRun');
+
+    await ask.fill('取消测试');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(page.getByText('取消前的回复', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '停止生成' }).click();
+    await expect(page.getByText('已停止生成')).toBeVisible();
+    await expect.poll(() => held.has('取消测试')).toBe(false);
+    await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original);
+    await page.reload();
+    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', hasKey: true } });
+    expect(rendererErrors).toEqual([]);
+  } finally {
+    if (app) await app.close().catch(() => {});
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    if (!path.resolve(temp).startsWith(path.resolve(os.tmpdir()) + path.sep + 'codementor-tutor-')) throw new Error('Unsafe test cleanup');
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

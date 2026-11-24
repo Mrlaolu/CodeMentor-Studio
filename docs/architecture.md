@@ -1,4 +1,4 @@
-# IDE 第一阶段架构
+# 桌面 IDE 架构
 
 ## 范围与需求映射
 
@@ -50,6 +50,12 @@ Electron Main
 ## 桌面安全
 
 `contextIsolation=true`、`nodeIntegration=false`、`sandbox=true`、`webSecurity=true`。preload 仅暴露命名方法，不开放任意 IPC/channel 或 shell。IPC 检查 sender 与主 frame URL；阻止新窗口、导航、webview、权限申请。生产只加载打包 HTML；CSP 禁止外部脚本和网络服务。开发 URL 仅允许未打包模式的固定 loopback 地址。
+
+## 教学 AI
+
+v0.2.0 在桌面侧栏加入教学问答。Electron 主进程通过 Pi AI 和 Pi Agent Core 读取流式 Chat Completions 响应，preload 仅传递配置状态、提问、取消和响应事件。API Key 由 Windows 加密存储。代码与选区按用户选择发送，最近编译诊断来自本机 Runner，已编辑的代码会使旧运行证据失效。
+
+教学提示由用户选择引导提问、概念提示或局部线索。修改建议工具只返回可唯一定位的替换文本；Monaco 用只读对比展示建议，确认应用前再检查编辑器与磁盘版本。当前是本地桌面教学交互，独立教师端与自适应教学评估仍是后续模块。
 
 ## 后续接入点
 

@@ -1,6 +1,6 @@
 # 第三方组件声明
 
-CodeMentor Studio 0.1.2 将成熟编辑器与桌面运行时集成为本地 C/C++ IDE。以下组件均未修改上游源码，不能计为本项目的原创实现。自主实现部分为工程授权、文件操作与冲突检测、历史快照、编译进程管理、诊断映射、补全协议集成、IDE 交互、公开样例自测及测试。
+CodeMentor Studio 将成熟编辑器与桌面运行时集成为 C/C++ 教学 IDE。以下组件均未修改上游源码。工程授权、文件操作与冲突检测、历史快照、编译进程管理、诊断映射、补全与教学 AI 集成、IDE 交互、公开样例自测及测试由本项目实现。
 
 | 组件 | 固定版本 | License | 实际作用 / 上游 |
 |---|---|---|---|
@@ -8,6 +8,7 @@ CodeMentor Studio 0.1.2 将成熟编辑器与桌面运行时集成为本地 C/C+
 | React / React DOM | 19.3.1 | MIT | 界面状态与渲染；https://github.com/facebook/react |
 | Monaco Editor | 0.57.0 | MIT | 编辑器、基础 C/C++ 高亮、补全扩展 API、查找替换、Diff；https://github.com/microsoft/monaco-editor |
 | LLVM clangd | 23.1.0 | Apache-2.0 WITH LLVM-exception | 本机 C/C++ 语义补全；官方 Windows 预编译程序和内建头文件；https://github.com/clangd/clangd/releases/tag/23.1.0 |
+| Pi AI / Pi Agent Core | 1.6.0 | MIT | 模型流式通信、会话事件与修改建议工具调用；https://github.com/earendil-works/pi/releases/tag/v1.6.0 |
 | Lucide React | 1.62.0 | ISC | 界面图标；https://github.com/lucide-icons/lucide |
 | DOMPurify | 3.4.17 | Apache-2.0 OR MPL-2.0 | Monaco 间接依赖，采用 Apache-2.0 许可；https://github.com/cure53/DOMPurify |
 | Marked | 14.0.0 | MIT | Monaco 间接依赖的 Markdown 处理；https://github.com/markedjs/marked |
@@ -24,6 +25,8 @@ CodeMentor Studio 0.1.2 将成熟编辑器与桌面运行时集成为本地 C/C+
 GCC / G++ / MinGW-w64 是用户自行安装的外部工具链，本安装包不分发编译器。自研 console-runner.c 用 MinGW GCC 构建；其所链接的 GCC Runtime Exception 和 MinGW-w64 运行时声明已保存在 docs/licenses/ 并随安装包分发。开发机验证使用 MinGW GCC/G++ 11.4.0；实际许可应查阅所安装工具链的发行说明。此阶段未集成或复制 Judge0、EduPlanner、MHPO、Theia、LangGraph 的实现。
 
 项目根目录的 `license: UNLICENSED` 表示尚未由项目所有者选择自研代码的开放源码许可，并不改变以上第三方组件的许可义务。
+
+Pi 的上游许可保存在 docs/licenses/Pi-LICENSE.txt。教学提示的等级、IDE 上下文选择、运行证据验证和修改预览由本项目实现。
 
 v0.1.1 已移除 xterm.js 与 addon-fit。独立控制台运行器由本项目通过 Windows API 实现，并不调用 cmd.exe 或 PowerShell。
 
