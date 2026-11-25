@@ -6,7 +6,7 @@
 
 ## 使用安装版
 
-1. 运行 `release/v0.2.1/CodeMentor-Studio-0.2.1-Setup.exe`，选择安装位置。安装后从开始菜单或桌面启动 CodeMentor Studio。
+1. 运行 `release/v0.2.2/CodeMentor-Studio-0.2.2-Setup.exe`，选择安装位置。安装后从开始菜单或桌面启动 CodeMentor Studio。
 2. 在设置中确认 GCC/G++ 检测结果。默认查找系统 PATH，可手动选择已安装的 MinGW-w64 中的 `gcc.exe` 和 `g++.exe`。安装包不含编译器。
 3. 打开已有工程，或选择一个空文件夹，再点击“新建文件”。
 4. 用 F5 编译运行，自动弹出独立 Windows 控制台，在新窗口中直接输入。F7 仅编译。多文件工程可在编译范围中选择“整个工程”。
@@ -21,7 +21,7 @@
 
 ## 使用教学 AI
 
-点击 IDE 右上角“教学 AI”，配置支持流式 Chat Completions 的 API 基础地址、模型 ID 和 API Key。例如基础地址可以是已部署的本机模型服务的 `http://127.0.0.1:端口/v1`。本机服务可以留空密钥。保存的 API Key 使用 Windows 加密存储，当前对话保留在面板内存，切换工程时重开会话。
+点击 IDE 右上角“教学 AI”，选择服务支持的 API 类型（Chat Completions 或 Responses API），再填写 API 基础地址、模型 ID 和 API Key。本机服务可以使用 `http://127.0.0.1:端口/v1` 这样的地址，密钥按服务要求填写。Windows 会加密存储 API Key。当前对话保留在面板内存，切换工程时重开会话。
 
 - 输入问题后点击“发送”或按 Ctrl+Enter。可按需附上当前 C/C++ 文件。
 - 在编辑器选中代码后点击“讲解选区”。实际编译产生错误或警告后，可点击“解释报错”。

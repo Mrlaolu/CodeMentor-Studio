@@ -1,7 +1,8 @@
 import { Agent, type AgentMessage, type AgentTool } from '@earendil-works/pi-agent-core';
-import { stream } from '@earendil-works/pi-ai/api/openai-completions';
-import type { Model } from '@earendil-works/pi-ai';
-import type { Diagnostic, RunEvent, TutorEvent, TutorRequest, TutorSuggestion } from '../../shared/types.js';
+import { stream as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions';
+import { stream as streamResponses } from '@earendil-works/pi-ai/api/openai-responses';
+import type { Model, StreamOptions } from '@earendil-works/pi-ai';
+import type { Diagnostic, RunEvent, TutorEvent, TutorProtocol, TutorRequest, TutorSuggestion } from '../../shared/types.js';
 import { examples } from '../../shared/examples.js';
 import { maxTutorSource, normalizeLines, uniqueEdit } from '../../shared/tutor.js';
 import { hashText, type Workspace } from './workspace.js';
@@ -85,7 +86,7 @@ async function prepare(request: TutorRequest, workspace: Workspace | null, evide
   return { system, prompt };
 }
 
-interface Connection { endpoint: string; model: string; key: string }
+interface Connection { endpoint: string; model: string; protocol: TutorProtocol; key: string }
 export class Tutor {
   private active?: { id: string; controller: AbortController };
 
@@ -103,13 +104,18 @@ export class Tutor {
     try {
       const { system, prompt } = await prepare(request, workspace, evidence);
       if (controller.signal.aborted) return emit({ id: task.id, kind: 'cancelled' });
-      const model: Model<'openai-completions'> = {
+      const base: Omit<Model<TutorProtocol>, 'api' | 'compat'> = {
         id: connection.model, name: connection.model, provider: 'codementor',
-        baseUrl: connection.endpoint, api: 'openai-completions',
+        baseUrl: connection.endpoint,
         reasoning: false, input: ['text'], contextWindow: 32_768, maxTokens: 4096,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        compat: { supportsStore: false, supportsDeveloperRole: false, supportsUsageInStreaming: false, maxTokensField: 'max_tokens' },
       };
+      const model: Model<'openai-responses'> | Model<'openai-completions'> = connection.protocol === 'openai-responses'
+        ? { ...base, api: 'openai-responses' }
+        : {
+          ...base, api: 'openai-completions',
+          compat: { supportsStore: false, supportsDeveloperRole: false, supportsUsageInStreaming: false, maxTokensField: 'max_tokens' },
+        };
       const history: AgentMessage[] = request.history.map(message => message.role === 'user'
         ? { role: 'user', content: message.text, timestamp: Date.now() }
         : {
@@ -147,12 +153,17 @@ export class Tutor {
         identity: { attribution: null },
         toolExecution: 'sequential',
         finishTurn: () => ({ action: 'end' }),
-        streamFn: (_model, context, options) => stream(model, context, {
-          ...options, apiKey: connection.key, maxTokens: request.mode === 'revision' ? 4096 : 2048,
-          maxRetries: 0, cacheRetention: 'none',
-          onResponse: response => { status = response.status; },
-          fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
-        }),
+        streamFn: (_model, context, options) => {
+          const settings: StreamOptions = {
+            ...options, apiKey: connection.key, maxTokens: request.mode === 'revision' ? 4096 : 2048,
+            maxRetries: 0, cacheRetention: 'none',
+            onResponse: response => { status = response.status; },
+            fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
+          };
+          return model.api === 'openai-responses'
+            ? streamResponses(model, context, settings)
+            : streamCompletions(model, context, settings);
+        },
         transformContext: async messages => [messages[0], ...history, ...messages.slice(1)],
       });
       let received = 0;

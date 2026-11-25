@@ -20,6 +20,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
   const original = 'int main(){return 0}\n';
   await fs.writeFile(file, original);
   const requests: { body: ModelRequest; auth?: string; url?: string }[] = [];
+  const responsesRequests: { auth?: string; body: { model: string; stream: boolean; store: boolean; input: unknown[] } }[] = [];
   const held = new Map<string, ServerResponse>();
   function chunk(res: ServerResponse, delta: object, reason: string | null = null) {
     res.write('data: ' + JSON.stringify({
@@ -35,6 +36,22 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     let raw = '';
     req.setEncoding('utf8');
     for await (const part of req) raw += part;
+    if (req.url === '/v1/responses') {
+      responsesRequests.push({ auth: req.headers.authorization, body: JSON.parse(raw) });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const text = 'Responses 流式回复';
+      const item = { type: 'message', role: 'assistant', id: 'msg_test', content: [] };
+      function emit(type: string, data: object) {
+        res.write('event: ' + type + '\n' + 'data: ' + JSON.stringify({ type, ...data }) + '\n\n');
+      }
+      emit('response.output_item.added', { output_index: 0, item });
+      emit('response.output_text.delta', { output_index: 0, content_index: 0, delta: text });
+      const output = { ...item, content: [{ type: 'output_text', text, annotations: [] }] };
+      emit('response.output_item.done', { output_index: 0, item: output });
+      emit('response.completed', { response: { id: 'resp_test', status: 'completed', output: [output] } });
+      res.end();
+      return;
+    }
     const wire = JSON.parse(raw) as Omit<ModelRequest, 'messages'> & {
       messages: { role: string; content: string | { type: string; text?: string }[] }[];
     };
@@ -93,7 +110,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.getByRole('button', { name: '保存模型配置' }).click();
     await expect(page.getByText('tutor-test', { exact: true })).toBeVisible();
     expect(await fs.readFile(path.join(profile, 'tutor-config.json'), 'utf8')).not.toContain('test-secret');
-    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', hasKey: true } });
+    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-completions', hasKey: true } });
 
     const ask = page.getByRole('textbox', { name: '向教学 AI 提问' });
     await ask.fill('流式测试');
@@ -165,7 +182,20 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.keyboard.press('Control+z');
     await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original);
     await page.reload();
-    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', hasKey: true } });
+    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-completions', hasKey: true } });
+    await page.getByRole('button', { name: '教学 AI', exact: true }).click();
+    await page.getByRole('button', { name: '配置 AI 模型' }).click();
+    await page.getByLabel('API 类型').selectOption('openai-responses');
+    await page.getByRole('button', { name: '保存模型配置' }).click();
+    await ask.fill('Responses 接口测试');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(page.getByText('Responses 流式回复', { exact: true })).toBeVisible();
+    expect(responsesRequests).toHaveLength(1);
+    expect(responsesRequests[0]).toMatchObject({
+      auth: 'Bearer test-secret', body: { model: 'tutor-test', stream: true, store: false },
+    });
+    expect(JSON.stringify(responsesRequests[0].body.input)).toContain('Responses 接口测试');
+    expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-responses', hasKey: true } });
     expect(rendererErrors).toEqual([]);
   } finally {
     if (app) await app.close().catch(() => {});

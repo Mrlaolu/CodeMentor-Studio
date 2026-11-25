@@ -1,10 +1,10 @@
 import { safeStorage } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { TutorConfig, TutorConfigUpdate } from '../../shared/types';
+import type { TutorConfig, TutorConfigUpdate, TutorProtocol } from '../../shared/types';
 
-interface StoredConfig { endpoint: string; model: string; encryptedKey?: string }
-const defaults = { endpoint: 'https://api.openai.com/v1', model: '' };
+interface StoredConfig { endpoint: string; model: string; protocol: TutorProtocol; encryptedKey?: string }
+const defaults: StoredConfig = { endpoint: 'https://api.openai.com/v1', model: '', protocol: 'openai-completions' };
 export const isLoopback = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 
 function validateEndpoint(value: string) {
@@ -15,7 +15,7 @@ function validateEndpoint(value: string) {
       (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname)))) {
     throw new Error('请使用 HTTPS 地址。本机服务可以使用 HTTP，地址中不能包含凭据或查询参数。');
   }
-  if (/\/chat\/completions\/?$/.test(url.pathname)) throw new Error('请输入基础地址，例如 https://服务地址/v1。');
+  if (/\/(?:chat\/completions|responses)\/?$/.test(url.pathname)) throw new Error('请输入基础地址，例如 https://服务地址/v1。');
   return url.toString().replace(/\/+$/, '');
 }
 
@@ -31,13 +31,15 @@ export class TutorConfigStore {
       this.value = {
         endpoint: validateEndpoint(saved.endpoint),
         model: saved.model,
+        protocol: saved.protocol === 'openai-responses' ? saved.protocol : defaults.protocol,
         encryptedKey: typeof saved.encryptedKey === 'string' ? saved.encryptedKey : undefined,
       };
     } catch { /* A missing or unreadable config does not prevent the IDE from opening. */ }
   }
 
   status(): TutorConfig {
-    return { endpoint: this.value.endpoint, model: this.value.model, hasKey: Boolean(this.value.encryptedKey) };
+    const { endpoint, model, protocol, encryptedKey } = this.value;
+    return { endpoint, model, protocol, hasKey: Boolean(encryptedKey) };
   }
 
   update(input: TutorConfigUpdate) {
@@ -49,12 +51,14 @@ export class TutorConfigStore {
       }
       const endpoint = validateEndpoint(input.endpoint);
       const model = input.model.trim();
+      const protocol = input.protocol ?? this.value.protocol;
+      if (protocol !== 'openai-completions' && protocol !== 'openai-responses') throw new Error('请选择受支持的 API 类型。');
       let encryptedKey = endpoint === this.value.endpoint && !input.clearKey ? this.value.encryptedKey : undefined;
       if (input.key?.trim()) {
         if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows 凭据加密不可用，无法保存 API Key。');
         encryptedKey = safeStorage.encryptString(input.key.trim()).toString('base64');
       }
-      const next = { endpoint, model, encryptedKey };
+      const next = { endpoint, model, protocol, encryptedKey };
       const temporary = path.join(path.dirname(this.file), 'tutor-config.tmp');
       await fs.writeFile(temporary, JSON.stringify(next, null, 2));
       await fs.rename(temporary, this.file);
@@ -66,7 +70,7 @@ export class TutorConfigStore {
   }
 
   connection() {
-    const { endpoint, model, encryptedKey } = this.value;
+    const { endpoint, model, protocol, encryptedKey } = this.value;
     if (!model) throw new Error('请先在教学 AI 面板配置模型。');
     if (!encryptedKey && !isLoopback(new URL(endpoint).hostname)) throw new Error('请先为远程模型服务填写 API Key。');
     let key = 'local';
@@ -74,6 +78,6 @@ export class TutorConfigStore {
       try { key = safeStorage.decryptString(Buffer.from(encryptedKey, 'base64')); }
       catch { throw new Error('无法读取已保存的 API Key，请重新填写。'); }
     }
-    return { endpoint, model, key };
+    return { endpoint, model, protocol, key };
   }
 }

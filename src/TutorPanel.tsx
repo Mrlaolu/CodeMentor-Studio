@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, CodeXml, CornerDownLeft, Diff, Settings2, Square, X } from 'lucide-react';
-import type { DesktopAPI, HintLevel, TutorConfig, TutorMode, TutorRequest, TutorSuggestion } from '../shared/types';
+import type { DesktopAPI, HintLevel, TutorConfig, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion } from '../shared/types';
 import { maxTutorSource } from '../shared/tutor';
 
 const modeLabel: Record<TutorMode, string> = {
@@ -33,6 +33,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
   const [configOpen, setConfigOpen] = useState(false);
   const [keyInput, setKeyInput] = useState('');
   const [endpoint, setEndpoint] = useState('');
+  const [protocol, setProtocol] = useState<TutorProtocol>('openai-completions');
   const [model, setModel] = useState('');
   const [clearKey, setClearKey] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -87,6 +88,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
 
   const openConfig = () => {
     setEndpoint(config?.endpoint ?? 'https://api.openai.com/v1');
+    setProtocol(config?.protocol ?? 'openai-completions');
     setModel(config?.model ?? '');
     setKeyInput('');
     setClearKey(false);
@@ -98,7 +100,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
     setSavingConfig(true);
     setError('');
     try {
-      const result = await api.tutorConfig({ endpoint, model, key: keyInput || undefined, clearKey });
+      const result = await api.tutorConfig({ endpoint, model, protocol, key: keyInput || undefined, clearKey });
       if (!result.ok) throw new Error(result.error);
       setConfig(result.value);
       setKeyInput('');
@@ -164,7 +166,11 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
       <button className="icon-button" aria-label="关闭 AI 侧栏" onClick={onClose}><X size={16} /></button>
     </div>
     {configOpen ? <form className="tutor-config" onSubmit={event => { event.preventDefault(); void saveConfig(); }}>
-      <label>API 基础地址<input value={endpoint} onChange={event => setEndpoint(event.target.value)} maxLength={500} title="兼容 Chat Completions。问题与选中的上下文会发送到此地址。" required /></label>
+      <label>API 类型<select value={protocol} onChange={event => setProtocol(event.target.value as TutorProtocol)}>
+        <option value="openai-completions">Chat Completions</option>
+        <option value="openai-responses">Responses API</option>
+      </select></label>
+      <label>API 基础地址<input value={endpoint} onChange={event => setEndpoint(event.target.value)} maxLength={500} title="问题与选中的上下文会发送到此地址。" required /></label>
       <label>模型名称<input value={model} onChange={event => setModel(event.target.value)} placeholder="服务商提供的模型 ID" maxLength={160} required /></label>
       <label>API Key<input autoComplete="off" type="password" value={keyInput} onChange={event => setKeyInput(event.target.value)} maxLength={2000} placeholder={config?.hasKey && endpoint === config.endpoint ? '留空保留现有密钥' : '本机服务可留空'} /></label>
       {config?.hasKey && <label className="tutor-check"><input type="checkbox" checked={clearKey} onChange={event => setClearKey(event.target.checked)} />移除已保存的密钥</label>}

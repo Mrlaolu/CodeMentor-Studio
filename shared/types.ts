@@ -25,8 +25,9 @@ export interface LearningEvent { time: string; type: string; file?: string; deta
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
 export type TutorMode = 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
 export type HintLevel = 1 | 2 | 3;
-export interface TutorConfig { endpoint: string; model: string; hasKey: boolean }
-export interface TutorConfigUpdate { endpoint: string; model: string; key?: string; clearKey?: boolean }
+export type TutorProtocol = 'openai-completions' | 'openai-responses';
+export interface TutorConfig { endpoint: string; model: string; protocol: TutorProtocol; hasKey: boolean }
+export interface TutorConfigUpdate { endpoint: string; model: string; protocol?: TutorProtocol; key?: string; clearKey?: boolean }
 export interface TutorMessage { role: 'user' | 'assistant'; text: string }
 export interface TutorRequest {
   id: string;
