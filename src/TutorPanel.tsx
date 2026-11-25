@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Bot, CodeXml, CornerDownLeft, Diff, Settings2, Square, X } from 'lucide-react';
 import type { DesktopAPI, HintLevel, TutorConfig, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion } from '../shared/types';
 import { maxTutorSource } from '../shared/tutor';
+
+const TutorReply = lazy(() => import('./TutorReply'));
 
 const modeLabel: Record<TutorMode, string> = {
   chat: '提问', selection: '讲解选区', diagnostics: '解释报错', hint: '教学提示', revision: '生成修改建议',
@@ -184,7 +186,9 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
         </div>}
         {turns.map(turn => <div className="tutor-turn" key={turn.id}>
           <div className="tutor-question">{turn.question}</div>
-          {turn.reply && <div className="tutor-reply">{turn.reply}</div>}
+          {turn.reply && <Suspense fallback={<div className="tutor-reply">{turn.reply}</div>}>
+            <TutorReply text={turn.reply} />
+          </Suspense>}
           {turn.state === 'streaming' && <small role="status">{turn.reply ? '正在接收…' : '等待模型回复…'}</small>}
           {turn.state === 'cancelled' && <small>已停止生成</small>}
           {turn.error && <div className="tutor-error" role="alert">{turn.error}</div>}

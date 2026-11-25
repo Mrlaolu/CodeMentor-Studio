@@ -22,6 +22,18 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
   const requests: { body: ModelRequest; auth?: string; url?: string }[] = [];
   const responsesRequests: { auth?: string; body: { model: string; stream: boolean; store: boolean; input: unknown[] } }[] = [];
   const held = new Map<string, ServerResponse>();
+  const mathStart = 'Responses 流式回复\n\n行内 $x^2$ 和 \\(\\frac{';
+  const mathEnd = [
+    '1}{2}\\)。', '',
+    '\\[', '\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}', '\\]', '',
+    '$$', 'E = mc^2', '$$', '',
+    '```cpp', '// 保留 \\(x\\) 和 $y$ 的原文', '```', '',
+    '| 变量 | 值 |', '| --- | --- |', '| n | 4 |',
+  ].join('\n');
+  const messageItem = { type: 'message', role: 'assistant', id: 'msg_test', content: [] };
+  function responsesEvent(res: ServerResponse, type: string, data: object) {
+    res.write('event: ' + type + '\n' + 'data: ' + JSON.stringify({ type, ...data }) + '\n\n');
+  }
   function chunk(res: ServerResponse, delta: object, reason: string | null = null) {
     res.write('data: ' + JSON.stringify({
       id: 'test-chat', object: 'chat.completion.chunk', created: 1, model: 'tutor-test',
@@ -39,17 +51,10 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     if (req.url === '/v1/responses') {
       responsesRequests.push({ auth: req.headers.authorization, body: JSON.parse(raw) });
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      const text = 'Responses 流式回复';
-      const item = { type: 'message', role: 'assistant', id: 'msg_test', content: [] };
-      function emit(type: string, data: object) {
-        res.write('event: ' + type + '\n' + 'data: ' + JSON.stringify({ type, ...data }) + '\n\n');
-      }
-      emit('response.output_item.added', { output_index: 0, item });
-      emit('response.output_text.delta', { output_index: 0, content_index: 0, delta: text });
-      const output = { ...item, content: [{ type: 'output_text', text, annotations: [] }] };
-      emit('response.output_item.done', { output_index: 0, item: output });
-      emit('response.completed', { response: { id: 'resp_test', status: 'completed', output: [output] } });
-      res.end();
+      responsesEvent(res, 'response.output_item.added', { output_index: 0, item: messageItem });
+      responsesEvent(res, 'response.output_text.delta', { output_index: 0, content_index: 0, delta: mathStart });
+      held.set('math', res);
+      res.on('close', () => held.delete('math'));
       return;
     }
     const wire = JSON.parse(raw) as Omit<ModelRequest, 'messages'> & {
@@ -190,6 +195,21 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await ask.fill('Responses 接口测试');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.getByText('Responses 流式回复', { exact: true })).toBeVisible();
+    const renderedMath = page.locator('.tutor-markdown');
+    await expect(renderedMath.locator('.katex')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '停止生成' })).toBeVisible();
+    const mathResponse = held.get('math')!;
+    responsesEvent(mathResponse, 'response.output_text.delta', { output_index: 0, content_index: 0, delta: mathEnd });
+    const output = { ...messageItem, content: [{ type: 'output_text', text: mathStart + mathEnd, annotations: [] }] };
+    responsesEvent(mathResponse, 'response.output_item.done', { output_index: 0, item: output });
+    responsesEvent(mathResponse, 'response.completed', { response: { id: 'resp_test', status: 'completed', output: [output] } });
+    mathResponse.end();
+    await expect(renderedMath.locator('.katex')).toHaveCount(4);
+    await expect(renderedMath.locator('.katex-display')).toHaveCount(2);
+    await expect(renderedMath.locator('pre code')).toHaveText('// 保留 \\(x\\) 和 $y$ 的原文');
+    await expect(renderedMath.getByRole('table')).toBeVisible();
+    await expect(page.getByRole('button', { name: '停止生成' })).toHaveCount(0);
+    await page.screenshot({ path: 'artifacts/tutor-math.png' });
     expect(responsesRequests).toHaveLength(1);
     expect(responsesRequests[0]).toMatchObject({
       auth: 'Bearer test-secret', body: { model: 'tutor-test', stream: true, store: false },

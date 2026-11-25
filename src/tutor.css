@@ -46,6 +46,20 @@
   background: var(--accent-bg);
 }
 .tutor-reply { padding: 4px 0; }
+.tutor-markdown { min-width: 0; overflow-x: auto; white-space: normal; }
+.tutor-markdown > :first-child { margin-top: 0; }
+.tutor-markdown > :last-child { margin-bottom: 0; }
+.tutor-markdown :is(p, ul, ol, blockquote, pre) { margin: 0 0 0.75em; }
+.tutor-markdown :is(ul, ol) { padding-inline-start: 1.6em; }
+.tutor-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1.15em; margin: 0.75em 0 0.4em; }
+.tutor-markdown blockquote { border-inline-start: 2px solid var(--line); padding-inline-start: 0.8em; }
+.tutor-markdown code { font-family: var(--code-font); background: var(--panel-alt); padding: 0.1em 0.25em; border-radius: 3px; }
+.tutor-markdown pre { overflow: auto; padding: 0.65em; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+.tutor-markdown pre code { padding: 0; background: transparent; }
+.tutor-markdown table { border-collapse: collapse; }
+.tutor-markdown :is(th, td) { border: 1px solid var(--line); padding: 0.2em 0.5em; text-align: start; }
+.tutor-markdown .katex { overflow-wrap: normal; }
+.tutor-markdown .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 0.15em; }
 .tutor-turn small { color: var(--muted); }
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }

@@ -9,6 +9,8 @@ CodeMentor Studio 将成熟编辑器与桌面运行时集成为 C/C++ 教学 IDE
 | Monaco Editor | 0.57.0 | MIT | 编辑器、基础 C/C++ 高亮、补全扩展 API、查找替换、Diff；https://github.com/microsoft/monaco-editor |
 | LLVM clangd | 23.1.0 | Apache-2.0 WITH LLVM-exception | 本机 C/C++ 语义补全；官方 Windows 预编译程序和内建头文件；https://github.com/clangd/clangd/releases/tag/23.1.0 |
 | Pi AI / Pi Agent Core | 1.6.0 | MIT | 模型流式通信、会话事件与修改建议工具调用；https://github.com/earendil-works/pi/releases/tag/v1.6.0 |
+| react-markdown / remark-gfm | 10.1.0 / 4.0.1 | MIT | 教学 AI 的 Markdown、列表和表格；https://github.com/remarkjs/react-markdown / https://github.com/remarkjs/remark-gfm |
+| remark-math-extended / rehype-katex / KaTeX | 6.1.1 / 7.0.1 / 0.16.47 | MIT；KaTeX 字体为 OFL-1.1 | 聊天公式解析与本地排版；https://github.com/duz52/remark-math-extended / https://github.com/remarkjs/remark-math / https://github.com/KaTeX/KaTeX |
 | Lucide React | 1.62.0 | ISC | 界面图标；https://github.com/lucide-icons/lucide |
 | DOMPurify | 3.4.17 | Apache-2.0 OR MPL-2.0 | Monaco 间接依赖，采用 Apache-2.0 许可；https://github.com/cure53/DOMPurify |
 | Marked | 14.0.0 | MIT | Monaco 间接依赖的 Markdown 处理；https://github.com/markedjs/marked |
@@ -27,6 +29,8 @@ GCC / G++ / MinGW-w64 是用户自行安装的外部工具链，本安装包不�
 项目根目录的 `license: UNLICENSED` 表示尚未由项目所有者选择自研代码的开放源码许可，并不改变以上第三方组件的许可义务。
 
 Pi 的上游许可保存在 docs/licenses/Pi-LICENSE.txt。教学提示的等级、IDE 上下文选择、运行证据验证和修改预览由本项目实现。
+
+随包的 KaTeX 字体版权声明及 SIL Open Font License 1.1 保存在 docs/licenses/KaTeX-fonts-OFL.txt。
 
 v0.1.1 已移除 xterm.js 与 addon-fit。独立控制台运行器由本项目通过 Windows API 实现，并不调用 cmd.exe 或 PowerShell。
 
