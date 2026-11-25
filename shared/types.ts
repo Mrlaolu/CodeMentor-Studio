@@ -5,20 +5,33 @@ export interface WorkspaceInfo { root: string; name: string; tree: FileEntry[]; 
 export interface Snapshot { id: string; time: string; hash: string; content: string }
 export interface Settings {
   compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
+  gdbPath: string;
   uiZoom: number; uiFontSize: number; completionEnabled: boolean; clangdPath: string;
   theme: 'dark' | 'light'; timeoutMs: number; standard: 'c++17' | 'c++20' | 'c++23';
   recentWorkspaces: string[]; lastWorkspace?: string;
 }
 export interface Diagnostic { file: string; line: number; column: number; severity: 'error' | 'warning' | 'note'; message: string }
-export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test'; stdin: string; expected?: string; execution?: 'console' | 'capture'; closeInput?:boolean }
+export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test' | 'debug'; stdin: string; expected?: string; execution?: 'console' | 'capture'; closeInput?:boolean }
+export interface RuntimeFrame { functionName: string; file?: string; line?: number; column?: number }
+export interface RuntimeFailure {
+  source: 'gdb' | 'process';
+  kind: 'signal' | 'exit-code' | 'launch-error';
+  message: string;
+  signal?: string;
+  exitCode: number | null;
+  stack: RuntimeFrame[];
+}
 export interface RunEvent {
   kind: 'output' | 'phase' | 'console' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
   consolePid?: number; consoleTitle?: string;
   phase?: 'compiling' | 'starting' | 'running'; diagnostics?: Diagnostic[]; exitCode?: number | null;
+  runtimeFailure?: RuntimeFailure;
   durationMs?: number; verdict?: 'built' | 'passed' | 'wrong-answer' | 'finished' | 'compile-error' | 'runtime-error' | 'timeout' | 'stopped' | 'output-limit';
 }
-export interface CompilerInfo { cpp: { path: string; version: string } | null; c: { path: string; version: string } | null }
+export interface ToolInfo { path: string; version: string }
+export interface CompilerInfo { cpp: ToolInfo | null; c: ToolInfo | null }
 export interface CompletionRequest { file: string; content: string; line: number; column: number }
+export interface LiveDiagnostic extends Diagnostic { endLine: number; endColumn: number }
 export interface CompletionItem { label: string; insertText: string; detail?: string; kind?: number; snippet?: boolean; sortText?: string; range?: {startLineNumber:number;startColumn:number;endLineNumber:number;endColumn:number} }
 export interface CompletionStatus { state: 'disabled'|'ready'|'starting'|'missing'|'error'; path: string; message: string }
 export interface LearningEvent { time: string; type: string; file?: string; detail: string }
@@ -62,13 +75,17 @@ export interface DesktopAPI {
   compiler(): Promise<Result<CompilerInfo>>;
   completion(request: CompletionRequest): Promise<Result<CompletionItem[]>>;
   completionStatus(): Promise<Result<CompletionStatus>>;
+  liveDiagnostics(request: Pick<CompletionRequest, 'file' | 'content'>): Promise<Result<LiveDiagnostic[]>>;
   browseClangd(): Promise<Result<string|null>>;
   tutorConfig(value?: TutorConfigUpdate): Promise<Result<TutorConfig>>;
   tutorAsk(request: TutorRequest): Promise<Result<void>>;
   tutorCancel(id: string): Promise<Result<void>>;
   onTutor(listener: (event: TutorEvent) => void): () => void;
   browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;
+  debuggerInfo(): Promise<Result<ToolInfo | null>>;
+  browseDebugger(): Promise<Result<string | null>>;
   run(request: RunRequest): Promise<Result<void>>;
+  locateCrash(frameIndex?: number): Promise<Result<{ frame: RuntimeFrame; failure: RuntimeFailure }>>;
   stdin(text: string, end?: boolean): Promise<Result<void>>;
   stop(): Promise<Result<void>>;
   events(): Promise<Result<LearningEvent[]>>;

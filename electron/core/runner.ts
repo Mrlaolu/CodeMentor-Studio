@@ -2,7 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams, type ChildProcess } from 'n
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { CompilerInfo, Diagnostic, RunEvent, RunRequest, Settings } from '../../shared/types';
+import type { CompilerInfo, Diagnostic, RunEvent, RunRequest, RuntimeFailure, Settings } from '../../shared/types';
+import { processFailure } from './runtime';
 import type { Workspace } from './workspace';
 
 export function parseDiagnostics(text: string, root: string): Diagnostic[] {
@@ -46,6 +47,22 @@ export async function detectCompilers(settings: Pick<Settings, 'compilerCpp' | '
   const [cpp, c] = await Promise.all([compiler(settings.compilerCpp, 'g++'), compiler(settings.compilerC, 'gcc')]);
   return { cpp, c };
 }
+export async function detectDebugger(settings: Pick<Settings, 'gdbPath' | 'compilerCpp' | 'compilerC'>, compilerPath?: string) {
+  const probe = async (file: string) => {
+    const candidate = await compiler(file, 'gdb');
+    return candidate && /\bgdb\b/i.test(candidate.version) ? candidate : null;
+  };
+  if (settings.gdbPath) return probe(settings.gdbPath);
+  const selected = compilerPath || settings.compilerCpp || settings.compilerC;
+  if (selected) {
+    const sibling = path.join(path.dirname(selected), 'gdb.exe');
+    if (await fs.stat(sibling).then(stat => stat.isFile(), () => false)) {
+      const result = await probe(sibling);
+      if (result) return result;
+    }
+  }
+  return probe('');
+}
 export function normalizeOutput(text: string) { return text.replace(/\r\n/g, '\n').split('\n').map(s => s.trimEnd()).join('\n').trimEnd(); }
 export function decodeCompilerOutput(buffer: Buffer) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
@@ -62,10 +79,11 @@ export class Runner {
   get busy() { return this.active; }
   async start(workspace: Workspace, request: RunRequest, settings: Settings) {
     if (this.active) throw new Error('已有编译或运行任务，请先停止。');
-    if (!['file', 'project'].includes(request.mode) || !['build', 'run', 'test'].includes(request.action) || typeof request.stdin !== 'string' || request.stdin.length > 65536 || (request.expected !== undefined && (typeof request.expected !== 'string' || request.expected.length > 65536))) throw new Error('无效的运行参数（输入上限 64 KB）。');
+    if (!['file', 'project'].includes(request.mode) || !['build', 'run', 'test', 'debug'].includes(request.action) || typeof request.stdin !== 'string' || request.stdin.length > 65536 || (request.expected !== undefined && (typeof request.expected !== 'string' || request.expected.length > 65536))) throw new Error('无效的运行参数（输入上限 64 KB）。');
     if(request.execution!==undefined&&!['console','capture'].includes(request.execution))throw new Error('未知的运行方式。');
     if(request.closeInput!==undefined&&typeof request.closeInput!=='boolean')throw new Error('输入流设置无效。');
-    if(request.execution==='console'&&request.action!=='run')throw new Error('独立控制台只用于普通运行，样例测试使用输入与预期输出。');
+    if (request.execution === 'console' && request.action !== 'run' && request.action !== 'debug') throw new Error('样例测试使用独立的输入和输出面板。');
+    if (request.action === 'debug' && (process.platform !== 'win32' || request.execution === 'capture')) throw new Error('GDB 调试运行使用 Windows 独立控制台。');
     this.active = true;
     this.stopReason = undefined;
     this.stopPromise = undefined;
@@ -76,7 +94,11 @@ export class Runner {
       const isCpp = sources.some(s => /\.(cpp|cc|cxx)$/i.test(s));
       const selected = isCpp ? compilers.cpp : compilers.c;
       if (!selected) throw new Error(`未找到 ${isCpp ? 'G++' : 'GCC'}。请在设置中选择编译器。`);
-      if(request.execution==='console') {
+      let gdb: string | undefined;
+      if (request.action === 'debug') {
+        gdb = (await detectDebugger(settings, selected.path))?.path;
+        if (!gdb) throw new Error('未找到 GDB。请在设置中选择 gdb.exe，或将其加入 PATH。');
+      } else if(request.execution==='console') {
         if(process.platform!=='win32'||!this.consoleRunner)throw new Error('当前环境不支持独立控制台运行。');
         await fs.access(this.consoleRunner).catch(()=>{throw new Error('缺少独立控制台运行器，请重新构建或安装 IDE。');});
       }
@@ -84,14 +106,15 @@ export class Runner {
       await fs.mkdir(this.buildRoot, { recursive: true });
       const build = await fs.mkdtemp(path.join(this.buildRoot, 'run-'));
       const executable = path.join(build, process.platform === 'win32' ? 'program.exe' : 'program');
-      void this.execute(workspace, request, settings, selected.path, sources, executable, isCpp).finally(async () => { await fs.rm(build, { force: true, recursive: true }).catch(() => {}); });
+      void this.execute(workspace, request, settings, selected.path, sources, executable, isCpp, gdb).finally(async () => { await fs.rm(build, { force: true, recursive: true }).catch(() => {}); });
     } catch (error) { this.active = false; throw error; }
   }
-  private async execute(workspace: Workspace, request: RunRequest, settings: Settings, compilerPath: string, sources: string[], executable: string, cpp: boolean) {
+  private async execute(workspace: Workspace, request: RunRequest, settings: Settings, compilerPath: string, sources: string[], executable: string, cpp: boolean, gdb?: string) {
     const start = Date.now();
     let diagnostics: Diagnostic[] = [];
     let verdict: RunEvent['verdict'] = 'runtime-error';
     let exitCode: number | null = null;
+    let runtimeFailure: RuntimeFailure | undefined;
     try {
       this.emit({ kind: 'phase', phase: 'compiling' });
       this.emit({ kind: 'output', stream: 'system', text: `[编译] ${path.basename(compilerPath)} · ${sources.length} 个源文件 · ${cpp ? settings.standard : 'c17'}\n` });
@@ -105,25 +128,43 @@ export class Runner {
       else if (compiled.code !== 0) verdict = 'compile-error';
       else if (request.action === 'build') verdict = 'built';
       else {
+        exitCode = null;
         this.emit({ kind: 'phase', phase: 'starting', diagnostics });
         this.emit({ kind: 'output', stream: 'system', text: '[启动] 正在等待本地进程准备就绪…\n' });
-        const result = request.execution==='console'
-          ? await this.externalConsole(executable,workspace.root,env,request.file)
-          : await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.closeInput===true || request.action === 'test' || request.stdin.length > 0);
-        exitCode = result.code;
-        if (this.stopReason) verdict = this.stopReason;
-        else if (result.code !== 0) verdict = 'runtime-error';
-        else if (request.action === 'test') verdict = normalizeOutput(result.stdout) === normalizeOutput(request.expected ?? '') ? 'passed' : 'wrong-answer';
-        else verdict = 'finished';
+        if (gdb) {
+          const { debugProgram } = await import('./gdb.js');
+          const run = await debugProgram(workspace, executable, gdb, env, pid => {
+            const title = `GDB · ${path.basename(request.file)}`;
+            this.emit({ kind: 'phase', phase: 'running' });
+            this.emit({ kind: 'console', consolePid: pid, consoleTitle: title });
+            this.emit({ kind: 'output', stream: 'system', text: '[GDB] 程序已在独立控制台启动，请在弹出窗口中输入。\n' });
+          });
+          exitCode = run.code;
+          runtimeFailure = run.runtimeFailure;
+          verdict = this.stopReason ?? (runtimeFailure ? 'runtime-error' : 'finished');
+        } else {
+          const result = request.execution === 'console'
+            ? await this.externalConsole(executable, workspace.root, env, request.file)
+            : await this.process(executable, [], workspace.root, env, settings.timeoutMs, request.stdin, request.closeInput === true || request.action === 'test' || request.stdin.length > 0);
+          exitCode = result.code;
+          if (this.stopReason) verdict = this.stopReason;
+          else if (result.code !== 0) {
+            verdict = 'runtime-error';
+            runtimeFailure = processFailure(result.code, 'process');
+          } else if (request.action === 'test') verdict = normalizeOutput(result.stdout) === normalizeOutput(request.expected ?? '') ? 'passed' : 'wrong-answer';
+          else verdict = 'finished';
+        }
       }
     } catch (e) {
-      this.emit({ kind: 'output', stream: 'stderr', text: `${(e as Error).message}\n` });
+      const message = (e as Error).message;
+      this.emit({ kind: 'output', stream: 'stderr', text: message + '\n' });
       verdict = this.stopReason ?? 'runtime-error';
+      if (!this.stopReason) runtimeFailure = { source: gdb ? 'gdb' : 'process', kind: 'launch-error', message: message.slice(0, 1500), exitCode, stack: [] };
     } finally {
       this.active = false;
       this.child = null;
       this.consoleChild = null;
-      this.emit({ kind: 'done', verdict, exitCode, diagnostics, durationMs: Date.now() - start });
+      this.emit({ kind: 'done', verdict, exitCode, diagnostics, runtimeFailure, durationMs: Date.now() - start });
     }
   }
   private externalConsole(executable:string,cwd:string,env:NodeJS.ProcessEnv,file:string):Promise<{code:number|null;stdout:string;stderr:string}> {

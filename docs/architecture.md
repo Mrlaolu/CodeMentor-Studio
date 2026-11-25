@@ -15,8 +15,8 @@ Electron Main
   ├─ 原生目录选择/信任确认/回收站/菜单
   ├─ Workspace：限定根目录、UTF-8、冲突检测、原子替换、快照
   ├─ Store：偏好、信任、最近工程、本地学习元数据
-  ├─ ClangdService → 本地 clangd：受限 JSON-RPC，C/C++ 补全
-  └─ RunnerHost → 独立进程 Runner：spawn GCC/G++ → 临时二进制 → Windows 原生运行器 → 用户信任的本地程序
+  ├─ ClangdService → 本地 clangd：受限 JSON-RPC，C/C++ 补全与实时诊断
+  └─ RunnerHost → 独立进程 Runner：GCC/G++ → 临时二进制 → Windows 原生运行器或 CDT GDB 适配器
 ```
 
 `electron/core` 不依赖 Electron GUI，可直接用真实文件系统和编译器测试。`shared` 定义 DTO 与三个示例。`src` 负责视图状态，不直接调用 Node 或 shell。构建输出为 `dist` 和 `dist-electron`，由 electron-builder 打包为 Windows NSIS 安装程序。
@@ -31,7 +31,7 @@ Electron Main
 
 编译器从 PATH 或用户选择的绝对路径探测，使用 `spawn(..., { shell: false })` 和独立参数，避免把文件名拼入 shell。临时产物在 userData/builds 中，任务结束清理。运行时 PATH 添加编译器目录以寻找 MinGW 运行库。
 
-默认编译限时 30 秒，启动等待 45 秒。普通 F5 运行通过自研的 native/console-runner.c 打开独立 Windows 控制台（AllocConsole、CONIN$/CONOUT$、CreateProcessW），不限制等待输入时间。结束后先向 IDE 报告真实退出码，再保留窗口等待按键关闭；帮助进程与执行 Worker 的生命周期分离。关闭控制台用 Job Object 清理程序后代，IDE 主动停止也会终止执行进程树。
+默认编译限时 30 秒，启动等待 45 秒。Ctrl+F5 通过自研的 native/console-runner.c 打开独立 Windows 控制台，等待输入不限时。结束后先向 IDE 报告退出码，再等待按键关闭。F5 通过 Eclipse CDT GDB Debug Adapter 启动本机 GDB，调试程序在独立控制台中运行。Runner 在进程暂停时采集实际信号和调用栈。Shift+F5 根据工作区内的栈帧与源码版本定位。IDE 主动停止会终止执行进程树。
 
 样例面板右侧“编译运行”使用受控管道，默认 10 秒（设置 1—60 秒），输出总量最多 1 MiB；空输入也发送 EOF，stdout/stderr 分别显示在专用输出区域，可选比较预期答案。它与 F5 人工输入分开，F5 不会注入练习的预置样例，也不会覆盖上次样例输出。普通程序的输出显示在其独立控制台。诊断优先 UTF-8，对中文 Windows 旧 MinGW 输出回退 GB18030；没有行号的驱动/链接器错误也作为诊断显示。
 
@@ -41,7 +41,7 @@ Electron Main
 
 内置官方 LLVM clangd 23.1.0（Apache-2.0 WITH LLVM-exception）。固定下载 URL 与 SHA-256 保存在 scripts/fetch-clangd.ps1；安装包包含程序、内建头文件与许可，不包含 GCC 编译器。Monaco 注册 C/C++ CompletionItemProvider，通过受限 preload 发送授权相对路径、当前内容和 UTF-16 位置；主进程使用 Content-Length JSON-RPC 帧与 clangd 通信。
 
-服务按工程启动，使用 IDE 已选 GCC/G++、语言标准与工程 include 路径生成 compilationDatabaseChanges。仅允许所检测的驱动参与系统头文件查询，禁用工程 clangd 配置与后台索引；未保存的变更通过 didChange 同步。请求最多返回 150 个补全项，处理取消、版本变化、超时、进程异常与模块关闭。关闭应用、切换工程或更改补全设置时结束服务。此阶段只接入补全；编译诊断仍来自实际 GCC/G++，不宣称实现全部 LSP 功能。
+服务按工程启动，使用 IDE 已选 GCC/G++、语言标准与工程 include 路径生成 compilationDatabaseChanges。仅允许所检测的驱动参与系统头文件查询。未保存的代码通过 didChange 同步，publishDiagnostics 按文档版本匹配后送入 Monaco 标记与“实时问题”面板。显式编译的诊断来自实际 GCC/G++。
 
 官方资料：https://clangd.llvm.org/installation 、https://clangd.llvm.org/extensions 、https://github.com/clangd/clangd/releases/tag/23.1.0 。
 
@@ -53,7 +53,7 @@ Electron Main
 
 ## 教学 AI
 
-v0.2.0 在桌面侧栏加入教学问答。Electron 主进程通过 Pi AI 和 Pi Agent Core 读取流式 Chat Completions 响应，preload 仅传递配置状态、提问、取消和响应事件。API Key 由 Windows 加密存储。代码与选区按用户选择发送，最近编译诊断来自本机 Runner，已编辑的代码会使旧运行证据失效。
+v0.2.0 在桌面侧栏加入教学问答。Electron 主进程通过 Pi AI 和 Pi Agent Core 读取流式响应。API Key 由 Windows 加密存储。代码与选区按用户选择发送。调用模型时，运行上下文可包含真实编译诊断、运行类型、异常、项目调用栈和定位操作。主进程验证源码版本后提供证据。
 
 修改建议工具返回可唯一定位的替换文本。Monaco 用只读对比展示建议，确认应用前再检查编辑器与磁盘版本。独立教师端与自适应教学评估仍是后续模块。
 

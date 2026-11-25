@@ -6,7 +6,7 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import { Workspace } from '../electron/core/workspace';
-import { detectCompilers, normalizeOutput, parseDiagnostics } from '../electron/core/runner';
+import { detectCompilers, detectDebugger, normalizeOutput, parseDiagnostics } from '../electron/core/runner';
 import { RunnerHost as Runner } from '../electron/core/runner-host';
 import { defaults } from '../electron/core/store';
 import { examples } from '../shared/examples';
@@ -45,6 +45,49 @@ test('compile failure supplies a real source position and never starts the execu
   const result=await f.done; assert.equal(result.verdict,'compile-error'); assert.equal(result.diagnostics?.[0].file,'main.cpp'); assert.equal(result.diagnostics?.[0].line,2); assert.equal(f.events.some(e=>e.phase==='running'),false);
 });
 test('runtime nonzero exit is preserved', {timeout:90000}, async t => { const f=await fixture(t,{'main.cpp':'int main(){return 7;}'}); await f.runner.start(f.ws,request,defaults); const result=await f.done; assert.equal(result.verdict,'runtime-error'); assert.equal(result.exitCode,7); });
+test('GDB accepts console input and returns a project-relative crash stack', { timeout: 90000 }, async t => {
+  const gdb = await detectDebugger(defaults);
+  if (!gdb) return t.skip('GDB is not installed');
+  const source = '#include <stdio.h>\nint main(void) {\n  int n;\n  if (scanf("%d", &n) != 1 || n != 42) return 7;\n  volatile int *pointer = 0;\n  return *pointer;\n}\n';
+  const f = await fixture(t, { 'main.c': source });
+  const driver = path.resolve('native/bin/console-input-test.exe');
+  const console = new Promise<number>(resolve => {
+    const check = setInterval(() => {
+      const pid = f.events.find(event => event.kind === 'console')?.consolePid;
+      if (pid) { clearInterval(check); resolve(pid); }
+    }, 50);
+    t.after(() => clearInterval(check));
+  });
+  await f.runner.start(f.ws, { ...request, file: 'main.c', action: 'debug', execution: 'console' }, { ...defaults, gdbPath: gdb.path });
+  const pid = await Promise.race([console, f.done.then(event => { throw new Error(JSON.stringify(event)); })]);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await execute(driver, [String(pid), 'send', path.join(f.root, 'unused.txt'), '42\n'], { windowsHide: true, timeout: 5000 });
+      break;
+    } catch (error) {
+      if ((error as { code?: number }).code !== 4 || attempt === 14) throw new Error(JSON.stringify(f.events), { cause: error });
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
+  const result = await f.done;
+  assert.equal(result.verdict, 'runtime-error');
+  assert.equal(result.runtimeFailure?.signal, 'SIGSEGV');
+  assert.equal(result.runtimeFailure?.source, 'gdb');
+  assert.ok(result.runtimeFailure?.stack.some(frame => frame.file === 'main.c' && frame.line === 6), JSON.stringify(result));
+});
+
+test('GDB distinguishes a normal exit from a nonzero exit', { timeout: 90000 }, async t => {
+  const gdb = await detectDebugger(defaults);
+  if (!gdb) return t.skip('GDB is not installed');
+  for (const code of [0, 13]) {
+    const f = await fixture(t, { 'main.c': `int main(void) { return ${code}; }` });
+    await f.runner.start(f.ws, { ...request, file: 'main.c', action: 'debug' }, { ...defaults, gdbPath: gdb.path });
+    const result = await f.done;
+    assert.equal(result.exitCode, code, JSON.stringify(result));
+    assert.equal(result.verdict, code === 0 ? 'finished' : 'runtime-error');
+    if (code !== 0) assert.equal(result.runtimeFailure?.exitCode, code);
+  }
+});
 test('incorrect output is a wrong answer, not a successful sample', {timeout:90000}, async t => { const f=await fixture(t,examples[0].files); await f.runner.start(f.ws,{...request,action:'test',stdin:'1 2\n',expected:'4\n'},defaults); assert.equal((await f.done).verdict,'wrong-answer'); });
 test('build-only action does not execute the program', {timeout:90000}, async t => { const f=await fixture(t,{'main.cpp':'int main(){return 7;}'}); await f.runner.start(f.ws,{...request,action:'build'},defaults); assert.equal((await f.done).verdict,'built'); assert.equal(f.events.some(e=>e.phase==='running'),false); });
 test('stdin can be supplied after the process starts', {timeout:90000}, async t => {

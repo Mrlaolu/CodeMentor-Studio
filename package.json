@@ -1,6 +1,6 @@
 {
   "name": "codementor-studio",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "面向 C/C++ 编程学习的桌面 IDE",
   "author": "CodeMentor Studio contributors",
@@ -24,6 +24,7 @@
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.0",
     "@earendil-works/pi-ai": "1.6.0",
+    "cdt-gdb-adapter": "2.0.0",
     "katex": "0.16.47",
     "lucide-react": "1.62.0",
     "monaco-editor": "0.57.0",
@@ -43,6 +44,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
+    "@vscode/debugprotocol": "1.68.0",
     "electron": "45.0.0",
     "electron-builder": "26.18.0",
     "tsx": "4.23.15",
@@ -53,7 +55,7 @@
     "appId": "cn.codementor.studio",
     "productName": "CodeMentor Studio",
     "directories": {
-      "output": "release/v0.2.6"
+      "output": "release/v0.2.7"
     },
     "files": [
       "dist/**/*",
@@ -80,6 +82,7 @@
       }
     ],
     "asar": true,
+    "npmRebuild": false,
     "win": {
       "target": [
         "nsis"

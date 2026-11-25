@@ -62,7 +62,7 @@ test('compile errors jump to the real source line and external changes cannot be
   await openProject();
   await page.getByRole('button', { name: '折叠编译面板' }).click();
   await expect(page.getByTestId('compile-summary')).toHaveCount(0);
-  await page.getByRole('button',{name:/^编译运行/}).click();
+  await page.getByRole('button',{name:'普通运行',exact:true}).click();
   await expect(page.locator('.execution-state')).toContainText('编译失败',{timeout:90000}); await page.locator('.diagnostic').first().click(); await expect(page.locator('.status-bar')).toContainText('行 2');
   for(const name of ['文件','行','列','类型','信息'])await expect(page.getByRole('columnheader',{name,exact:true})).toBeVisible();
   await expect(page.getByTestId('compile-summary')).toContainText('1 个错误');
@@ -170,7 +170,7 @@ test('auto-save, replace, save-as and snapshot restore preserve actual file cont
 test('normal run opens an external console, removes the embedded terminal and remains stoppable', async () => {
   await openProject(); await expect(page.locator('.terminal-host')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'终端',exact:true})).toHaveCount(0);
-  await page.getByRole('button',{name:/^编译运行/}).click();
+  await page.getByRole('button',{name:'普通运行',exact:true}).click();
   await expect(page.locator('.execution-state')).toContainText('正在运行',{timeout:45000});
   await expect(page.getByTestId('compile-summary')).toContainText('独立控制台');
   await page.getByRole('button',{name:'停止运行',exact:true}).click();
@@ -180,7 +180,7 @@ test('normal run opens an external console, removes the embedded terminal and re
 test('untrusted project run cancellation and window-close cancellation are respected', async () => {
   await openProject();
   await app.evaluate(({dialog})=>{dialog.showMessageBox=(async()=>({response:0,checkboxChecked:false})) as typeof dialog.showMessageBox;});
-  const runButton = page.getByRole('button', { name: /^编译运行/ });
+  const runButton = page.getByRole('button', { name: '普通运行', exact: true });
   await runButton.click();
   await expect(page.locator('.toast')).toContainText('已取消运行');
   await expect(runButton).toBeEnabled();
@@ -223,7 +223,7 @@ test('sample panel runs only its own input and displays stdout and stderr in ded
   await expect(page.getByRole('textbox',{name:'程序输出'})).toHaveAttribute('readonly','');
   await page.screenshot({path:'artifacts/sample-output-v0.1.2.png'});
   await page.getByRole('textbox',{name:'标准输入',exact:true}).fill('100 200\n');
-  await page.getByRole('button',{name:/^编译运行/}).click();
+  await page.getByRole('button',{name:'普通运行',exact:true}).click();
   await expect(page.locator('.execution-state')).toContainText('正在运行',{timeout:45000});
   await page.getByRole('button',{name:'样例测试',exact:true}).click();
   await expect(page.getByRole('textbox',{name:'程序输出'})).toHaveValue(/42\r?\n/);
@@ -253,8 +253,8 @@ test('whole UI zoom, interface font and editor font can be changed and persist a
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(900,600));
   const high=await page.evaluate(()=>window.desktop.settings({uiZoom:150}));expect(high.ok).toBe(true);
   await expect(page.getByRole('button',{name:'打开设置',exact:true})).toBeInViewport();
-  await expect(page.getByRole('button',{name:/^编译运行/})).toBeInViewport();
-  for(const name of ['打开设置','增大编辑器字号','编译运行 F5']){const box=await page.getByRole('button',{name,exact:true}).boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));}
+  await expect(page.getByRole('button',{name:'调试运行 F5'})).toBeInViewport();
+  for(const name of ['打开设置','增大编辑器字号','调试运行 F5']){const box=await page.getByRole('button',{name,exact:true}).boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));}
   await fs.writeFile('artifacts/display-narrow-v0.1.2.png',Buffer.from(await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')),'base64'));
 });
 test('bundled clangd supplies real member completion and can be disabled',async()=>{
@@ -268,4 +268,19 @@ test('bundled clangd supplies real member completion and can be disabled',async(
   await page.getByRole('button',{name:'打开设置',exact:true}).click();await page.getByRole('checkbox',{name:'启用代码补全'}).uncheck();
   await expect(page.getByTestId('completion-status')).toContainText('已关闭');await page.getByRole('button',{name:'完成',exact:true}).click();
   const empty=await page.evaluate(()=>window.desktop.completion({file:'main.cpp',content:'int main(){}',line:1,column:5}));expect(empty).toEqual({ok:true,value:[]});
+});
+
+test('live diagnostics mark unsaved code and clear when it is fixed', async () => {
+  await openProject();
+  await page.getByRole('button', { name: '打开设置' }).click();
+  await page.getByRole('checkbox', { name: '自动保存' }).uncheck();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
+  await edit('int main() { return unresolved_name; }');
+  await page.getByRole('button', { name: /^实时问题/ }).click();
+  await expect(page.locator('.diagnostic-table')).toContainText('unresolved_name');
+  await expect(page.locator('.monaco-editor .squiggly-error').first()).toBeVisible();
+  await edit('int main() { return 0; }');
+  await expect(page.locator('.monaco-editor .squiggly-error')).toHaveCount(0);
+  await expect(page.getByTestId('live-summary')).toContainText('0 个错误');
+  expect(await fs.readFile(path.join(project, 'main.cpp'), 'utf8')).toBe(examples[0].files['main.cpp']);
 });

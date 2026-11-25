@@ -43,7 +43,7 @@ try {
   await fs.writeFile(path.join(interactive,'main.c'),'#include <stdio.h>\nint main(){int a,b;if(scanf("%d%d",&a,&b)!=2)return 7;printf("<answer>%d</answer>\\n",a+b);return 0;}');
   await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},interactive);
   await page.getByRole('button',{name:'打开工程',exact:true}).click();await expect(page.getByRole('tab',{name:'main.c'})).toBeVisible();
-  await page.getByRole('button',{name:/^编译运行/}).click();await expect(page.locator('.execution-state')).toContainText('正在运行',{timeout:45000});
+  await page.getByRole('button',{name:'普通运行',exact:true}).click();await expect(page.locator('.execution-state')).toContainText('正在运行',{timeout:45000});
   await expect.poll(()=>page.evaluate(()=>globalThis.consoleEvents.length)).toBe(1);
   consolePid=await page.evaluate(()=>globalThis.consoleEvents[0].consolePid);
   const driver=path.resolve('native/bin/console-input-test.exe');

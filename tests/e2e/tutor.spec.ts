@@ -80,7 +80,8 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       held.set(context.question, res);
       res.on('close', () => held.delete(context.question));
     } else {
-      chunk(res, { content: context.selection ? '选区讲解结果' : context.latestRun ? '来自编译器的诊断' : '普通问答结果' });
+      const answer = context.latestRun?.runtimeFailure ? '来自 GDB 的崩溃' : context.latestRun ? '来自编译器的诊断' : '普通问答结果';
+      chunk(res, { content: context.selection ? '选区讲解结果' : answer });
       finish(res);
     }
   });
@@ -177,6 +178,29 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
     await page.keyboard.press('Control+z');
     await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original);
+
+    const gdb = await page.evaluate(() => window.desktop.debuggerInfo());
+    if (gdb.ok && gdb.value) {
+      const crashing = 'int main() {\n  volatile int *pointer = nullptr;\n  return *pointer;\n}\n';
+      await fs.writeFile(file, crashing);
+      await page.getByRole('button', { name: '重新载入当前文件' }).click();
+      await expect(page.locator('.monaco-editor .view-lines').first()).toContainText('nullptr');
+      await page.keyboard.press('F5');
+      await expect(page.getByLabel('运行异常详情')).toContainText('SIGSEGV', { timeout: 45000 });
+      await expect(page.getByLabel('调用栈')).toContainText('main.cpp:3');
+      await page.bringToFront();
+      await page.keyboard.press('Shift+F5');
+      await expect(page.locator('.status-bar')).toContainText('行 3');
+      await page.getByRole('button', { name: '解释崩溃' }).click();
+      await expect(page.getByText('来自 GDB 的崩溃', { exact: true })).toBeVisible();
+      const crash = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content);
+      expect(crash.latestRun).toMatchObject({
+        action: 'debug', lastOperation: 'locate-crash', locatedFrame: { file: 'main.cpp', line: 3 },
+        verdict: 'runtime-error', runtimeFailure: { source: 'gdb', signal: 'SIGSEGV', stack: expect.arrayContaining([expect.objectContaining({ file: 'main.cpp', line: 3 })]) },
+      });
+      expect(crash).not.toHaveProperty('code');
+    }
+
     await page.reload();
     expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-completions', hasKey: true } });
     await page.getByRole('button', { name: '教学 AI', exact: true }).click();

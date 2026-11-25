@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { BookOpen, Bot, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
+import { BookOpen, Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
 import TutorPanel, { type ProposedEdit } from './TutorPanel';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
-import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, Result, RunEvent, Settings, Snapshot, WorkspaceInfo } from '../shared/types';
+import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, WorkspaceInfo } from '../shared/types';
 
 const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
-const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', gdbPath: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 type Tab = FileData & { saved: string; blocked?: boolean };
-type CompilerTab = 'log' | 'input' | 'diagnostics';
+type CompilerTab = 'log' | 'input' | 'diagnostics' | 'live' | 'runtime';
 type Modal = { type: 'new' | 'folder' | 'rename' | 'save-as'; value: string; path?: string } | { type: 'close'; path: string } | { type: 'restore'; content: string } | null;
 const verdictText: Record<NonNullable<RunEvent['verdict']>, string> = { built: '编译成功', passed: '样例通过', 'wrong-answer': '输出不符', finished: '运行完成', 'compile-error': '编译失败', 'runtime-error': '运行异常', timeout: '已超时停止', stopped: '已停止', 'output-limit': '输出超过上限' };
 const flatten = (entries: FileEntry[]): FileEntry[] => entries.flatMap(e => e.directory ? [e, ...flatten(e.children ?? [])] : [e]);
@@ -66,6 +66,8 @@ export default function App() {
   const [sampleResult,setSampleResult]=useState<RunEvent|null>(null);
   const [compareExpected,setCompareExpected]=useState(false);
   const runTarget=useRef<'sample'|'toolbar'>('toolbar');
+  const runAction = useRef<RunRequest['action']>('run');
+  const startingRun = useRef(false);
   const executionPhase=useRef('');
   const [sampleId, setSampleId] = useState('');
   const [output, setOutput] = useState('');
@@ -74,6 +76,8 @@ export default function App() {
   const [externalRun, setExternalRun] = useState(false);
   const [consoleTitle, setConsoleTitle] = useState('');
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
+  const [liveDiagnostics, setLiveDiagnostics] = useState<LiveDiagnostic[]>([]);
+  const [runtimeFailure, setRuntimeFailure] = useState<RuntimeFailure | null>(null);
   const [result, setResult] = useState<RunEvent | null>(null);
   const [evidenceStale, setEvidenceStale] = useState(false);
   const [position, setPosition] = useState([1, 1]);
@@ -82,6 +86,7 @@ export default function App() {
   const [modalError, setModalError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [compilers, setCompilers] = useState<CompilerInfo | null>(null);
+  const [debuggerInfo, setDebuggerInfo] = useState<ToolInfo | null>(null);
   const [compilerChecking, setCompilerChecking] = useState(false);
   const [completionInfo,setCompletionInfo]=useState<CompletionStatus>({state:'starting',path:'',message:'正在检查 clangd'});
   const [history, setHistory] = useState<Snapshot[]>([]);
@@ -112,7 +117,14 @@ export default function App() {
     setWorkspace(current => current && current.root === root ? { ...current, tree } : current);
   };
   const loadEvents = async () => setEvents(unwrap(await api.events()));
-  const detect = async () => { setCompilerChecking(true); try { setCompilers(unwrap(await api.compiler())); } finally { setCompilerChecking(false); } };
+  const detect = async () => {
+    setCompilerChecking(true);
+    try {
+      const [compilerInfo, gdb] = await Promise.all([api.compiler(), api.debuggerInfo()]);
+      setCompilers(unwrap(compilerInfo));
+      setDebuggerInfo(unwrap(gdb));
+    } finally { setCompilerChecking(false); }
+  };
   const refreshCompletion=async()=>setCompletionInfo(unwrap(await api.completionStatus()));
 
   useEffect(() => {
@@ -130,9 +142,12 @@ export default function App() {
       if (event.kind === 'phase') { executionPhase.current=event.phase??'';setPhase(event.phase === 'compiling' ? '正在编译' : event.phase === 'starting' ? '正在启动' : '正在运行'); if (event.diagnostics) setDiagnostics(event.diagnostics); }
       if (event.kind === 'done') {
         setBusy(false); setPhase(''); setResult(event); setDiagnostics(event.diagnostics ?? []);
+        setRuntimeFailure(event.runtimeFailure ?? null);
         if(runTarget.current==='sample')setSampleResult(event);
-        setOutput(previous => previous + `\n[${event.verdict ? verdictText[event.verdict] : '结束'}] 退出码 ${event.exitCode ?? '—'} · ${event.durationMs ?? 0} ms\n`);
+        setOutput(previous => previous + `\n[${event.verdict ? verdictText[event.verdict] : '结束'}] 退出码 ${event.exitCode ?? '—'} · ${event.durationMs ?? 0} ms\n` +
+          (event.runtimeFailure ? event.runtimeFailure.message + '\n' : ''));
         if (event.verdict === 'compile-error') showCompilerTab('diagnostics');
+        if (event.runtimeFailure && runTarget.current !== 'sample') showCompilerTab('runtime');
       }
     });
   }, []);
@@ -143,6 +158,18 @@ export default function App() {
     if(!activePath||!settings.completionEnabled)return;
     const timer=setInterval(()=>void refreshCompletion().catch(()=>{}),2500);return()=>clearInterval(timer);
   },[activePath,settings.completionEnabled,settings.clangdPath]);
+  useEffect(() => {
+    setLiveDiagnostics([]);
+    if (!api || !sourceFile || !settings.completionEnabled || active?.content === undefined) return;
+    const content = active.content;
+    let current = true;
+    const timer = setTimeout(() => {
+      void api.liveDiagnostics({ file: sourceFile, content }).then(response => {
+        if (current && response.ok) setLiveDiagnostics(response.value);
+      }).catch(() => {});
+    }, 300);
+    return () => { current = false; clearTimeout(timer); };
+  }, [sourceFile, active?.content, workspace?.root, settings.completionEnabled, settings.clangdPath, settings.standard, settings.compilerCpp, settings.compilerC]);
   useEffect(() => { api?.setDirty(dirtyCount > 0); }, [dirtyCount]);
   useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); if (sidebar === 'events') void attempt(loadEvents); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
@@ -177,6 +204,8 @@ export default function App() {
     if (!w) return;
     setWorkspace(w); setTabs([]); setActivePath(''); setSelected(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file');
     setFileMenu(null); setCopiedPath(null);
+    setRuntimeFailure(null);
+    showCompilerTab('diagnostics');
     setSampleStdout('');setSampleStderr('');setSampleResult(null);setCompareExpected(false);
     // Dispose old editor models after React unmounts the previous editor.
     setTimeout(() => disposeModels(flatten(w.tree).filter(e => !e.directory).map(e => w.root + '/' + e.path)), 0);
@@ -264,16 +293,28 @@ export default function App() {
     if (active.content !== active.saved) throw new Error('请先将当前修改另存为或关闭标签，再重新打开，避免丢失内容。');
     const file = unwrap(await api.readFile(active.path)); setTabs(previous => previous.map(t => t.path === file.path ? { ...file, saved: file.content } : t)); notify('已从磁盘重新载入');
   }
-  async function run(action: 'run' | 'build' | 'test',target:'sample'|'toolbar'='toolbar') {
-    if (busy) return;
+  async function run(action: RunRequest['action'], target: 'sample' | 'toolbar' = 'toolbar') {
+    if (busy || startingRun.current) return;
     if (!active) throw new Error('请先打开 C/C++ 源文件。');
-    await saveAll();
-    const sampleRun=target==='sample';runTarget.current=target;executionPhase.current='';
-    if(sampleRun){setSampleStdout('');setSampleStderr('');setSampleResult(null);}
-    showCompilerTab(sampleRun ? 'input' : 'diagnostics');
-    setOutput(''); setDiagnostics([]); setResult(null); setEvidenceStale(false); setBusy(true); setPhase('准备运行');setExternalRun(action==='run'&&!sampleRun);setConsoleTitle('');
-    try { unwrap(await api.run({ file: activePath, action, mode, stdin: sampleRun?input:'', expected:sampleRun?expected:undefined, execution:action==='run'&&!sampleRun?'console':'capture',closeInput:sampleRun })); setWorkspace(w => w ? { ...w, trusted: true } : w); }
-    catch (e) { setBusy(false); setPhase(''); throw e; }
+    startingRun.current = true;
+    try {
+      await saveAll();
+      const sampleRun = target === 'sample';
+      const consoleRun = !sampleRun && (action === 'run' || action === 'debug');
+      runTarget.current = target;
+      runAction.current = action;
+      executionPhase.current = '';
+      if (sampleRun) { setSampleStdout(''); setSampleStderr(''); setSampleResult(null); }
+      showCompilerTab(sampleRun ? 'input' : 'diagnostics');
+      setOutput(''); setDiagnostics([]); setResult(null); setRuntimeFailure(null); setEvidenceStale(false);
+      setBusy(true); setPhase('准备运行'); setExternalRun(consoleRun); setConsoleTitle('');
+      unwrap(await api.run({
+        file: activePath, action, mode, stdin: sampleRun ? input : '', expected: sampleRun ? expected : undefined,
+        execution: consoleRun ? 'console' : 'capture', closeInput: sampleRun,
+      }));
+      setWorkspace(current => current ? { ...current, trusted: true } : current);
+    } catch (e) { setBusy(false); setPhase(''); throw e; }
+    finally { startingRun.current = false; }
   }
   function changeContent(value: string) { setTabs(previous => previous.map(t => t.path === activePath ? { ...t, content: value } : t)); setEvidenceStale(true); }
   function showEdit(edit: ProposedEdit) {
@@ -297,7 +338,22 @@ export default function App() {
     setPreview(null);
     notify('修改已应用到编辑器，可用 Ctrl+Z 撤销。');
   }
-  async function jump(d: Diagnostic) { if(!d.file||d.line<1)return;await openFile(d.file); setSnapshot(null); setTimeout(() => editor.current?.reveal(d.line, d.column), 80); }
+  async function jump(d: { file?: string; line?: number; column?: number }) {
+    if (!d.file || !d.line || d.line < 1) return;
+    const { line, column = 1 } = d;
+    await openFile(d.file);
+    setSnapshot(null);
+    setPreview(null);
+    setTimeout(() => { editor.current?.reveal(line, column); setPosition([line, column]); }, 80);
+  }
+  async function locateCrash(frameIndex?: number) {
+    if (dirtyCount > 0) throw new Error('请先保存修改，再定位崩溃。');
+    const { frame, failure } = unwrap(await api.locateCrash(frameIndex));
+    setRuntimeFailure(failure);
+    setEvidenceStale(false);
+    showCompilerTab('runtime');
+    await jump(frame);
+  }
   const commandRef = useRef<(name: string) => void>(() => {});
   commandRef.current = name => void attempt(async () => {
     if (name === 'open') await openWorkspace();
@@ -305,7 +361,8 @@ export default function App() {
     else if (name === 'save') await savePaths([activePath]);
     else if (name === 'save-all') await saveAll();
     else if (name === 'save-as') { if (active) newModal('save-as'); }
-    else if (['run','build','test'].includes(name)) await run(name as 'run' | 'build' | 'test');
+    else if (name === 'run' || name === 'build' || name === 'test' || name === 'debug') await run(name);
+    else if (name === 'locate-crash') await locateCrash();
     else if (name === 'stop') unwrap(await api.stop());
     else if (name === 'settings') { setSettingsOpen(true); await detect(); }
     else if(name==='zoom-in')await updateSettings({uiZoom:Math.min(150,settings.uiZoom+10)});
@@ -320,9 +377,22 @@ export default function App() {
     else editor.current?.command(name);
   });
   useEffect(() => api?.onCommand(name => commandRef.current(name)), []);
+  useEffect(() => {
+    const handleRunShortcut = (event: KeyboardEvent) => {
+      if (event.key !== 'F5' || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      const command = event.ctrlKey ? (event.shiftKey ? 'stop' : 'run') : (event.shiftKey ? 'locate-crash' : 'debug');
+      commandRef.current(command);
+    };
+    window.addEventListener('keydown', handleRunShortcut, true);
+    return () => window.removeEventListener('keydown', handleRunShortcut, true);
+  }, []);
   useEffect(() => { const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') { setModal(null); setSettingsOpen(false); setToast(null); } }; window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler); }, []);
   const treeEntries = !filter ? workspace?.tree ?? [] : flatten(workspace?.tree ?? []).filter(e => !e.directory && e.path.toLowerCase().includes(filter.toLowerCase())).map(e => ({ ...e, name: e.path }));
   const menuEntry = fileMenu?.entry;
+  const listedDiagnostics = bottomTab === 'live' ? liveDiagnostics : diagnostics;
 
   return <div className="app-shell">
     <header className="app-header">
@@ -340,8 +410,9 @@ export default function App() {
       <div className="header-group run-tools">
         <select aria-label="编译范围" value={mode} onChange={e => setMode(e.target.value as 'file' | 'project')} disabled={busy}><option value="file">当前文件</option><option value="project">整个工程</option></select>
         <button className="tool" aria-label="编译" title="编译 (F7)" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} /><span>编译</span></button>
-        <button className="run-button" aria-label="编译运行 F5" title="编译运行 (F5)" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={13} fill="currentColor" />编译运行<kbd>F5</kbd></button>
-        {busy && <button className="icon-button stop-button" aria-label="停止运行" title="停止运行 (Shift+F5)" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={13} fill="currentColor" /></button>}
+        <button className="icon-button" aria-label="普通运行" title="普通运行 (Ctrl+F5)" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={16} /></button>
+        <button className="run-button" aria-label="调试运行 F5" title="调试运行 (F5)" disabled={!active || busy} onClick={() => void attempt(() => run('debug'))}><Bug size={15} />调试运行<kbd>F5</kbd></button>
+        {busy && <button className="icon-button stop-button" aria-label="停止运行" title="停止运行 (Ctrl+Shift+F5)" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={13} fill="currentColor" /></button>}
       </div>
       <div className="header-group panel-tools">
         <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" title="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
@@ -380,7 +451,7 @@ export default function App() {
             {active.blocked && <div className="conflict-banner"><CircleAlert size={14} />保存被阻止：磁盘内容已改变。请另存修改，关闭此标签后重新打开。<button onClick={() => newModal('save-as')}>另存为</button></div>}
             {snapshot && <div className="diff-banner"><History size={14} /><span>左：{new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码</span><span className="spacer" /><button onClick={() => setModal({ type: 'restore', content: snapshot.content })}>还原到编辑器</button><button aria-label="关闭版本对比" onClick={() => setSnapshot(null)}><X size={14} /></button></div>}
             {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
-            <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={diagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
+            <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={evidenceStale ? [] : diagnostics} liveDiagnostics={liveDiagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
           </> : <div className="welcome">
             <div className="welcome-action">
               <div className="welcome-icon" aria-hidden="true"><Code2 size={38} strokeWidth={1.4} /></div>
@@ -394,6 +465,8 @@ export default function App() {
         {workspace && <section className={`compiler-panel ${bottomOpen ? '' : 'collapsed'}`} aria-label="编译信息">
           <div className="bottom-heading">
             <button className={bottomOpen && bottomTab==='diagnostics'?'active':''} onClick={() => showCompilerTab('diagnostics')}>编译结果{diagnostics.length > 0 && <span className={`count ${diagnostics.some(d=>d.severity==='error')?'error':''}`}>{diagnostics.length}</span>}</button>
+            <button className={bottomOpen && bottomTab === 'live' ? 'active' : ''} onClick={() => showCompilerTab('live')}>实时问题{liveDiagnostics.length > 0 && <span className={`count ${liveDiagnostics.some(issue => issue.severity === 'error') ? 'error' : ''}`}>{liveDiagnostics.length}</span>}</button>
+            {runtimeFailure && <button className={bottomOpen && bottomTab === 'runtime' ? 'active' : ''} onClick={() => showCompilerTab('runtime')}>运行异常</button>}
             <button className={bottomOpen && bottomTab==='log'?'active':''} onClick={() => showCompilerTab('log')}>编译日志</button>
             <button className={bottomOpen && bottomTab==='input'?'active':''} onClick={() => showCompilerTab('input')}>样例测试</button>
             <span className="spacer"/>
@@ -401,24 +474,40 @@ export default function App() {
             {bottomOpen && bottomTab === 'log' && <button className="icon-button" aria-label="清空编译日志" title="清空编译日志" disabled={!output} onClick={()=>setOutput('')}><Trash2 size={13}/></button>}
             <button className="icon-button" aria-expanded={bottomOpen} aria-label={bottomOpen ? '折叠编译面板' : '展开编译面板'} title={bottomOpen ? '折叠编译面板' : '展开编译面板'} onClick={() => setBottomOpen(open => !open)}>{bottomOpen ? <PanelBottomClose size={15} /> : <PanelBottomOpen size={15} />}</button>
           </div>
-          {bottomOpen&&bottomTab==='diagnostics'&&<>
-            <div className="compile-summary" data-testid="compile-summary">
-              <span className={diagnostics.some(d=>d.severity==='error')?'text-error':''}>{diagnostics.filter(d=>d.severity==='error').length} 个错误</span>
-              <span className={diagnostics.some(d=>d.severity==='warning')?'text-warning':''}>{diagnostics.filter(d=>d.severity==='warning').length} 个警告</span>
+          {bottomOpen && (bottomTab === 'diagnostics' || bottomTab === 'live') && <>
+            <div className="compile-summary" data-testid={bottomTab === 'live' ? 'live-summary' : 'compile-summary'}>
+              <span className={listedDiagnostics.some(d=>d.severity==='error')?'text-error':''}>{listedDiagnostics.filter(d=>d.severity==='error').length} 个错误</span>
+              <span className={listedDiagnostics.some(d=>d.severity==='warning')?'text-warning':''}>{listedDiagnostics.filter(d=>d.severity==='warning').length} 个警告</span>
               <span className="spacer"/>
-              {externalRun && consoleTitle && <span>{busy ? '请在独立控制台中输入' : '独立控制台保留输出，按任意键关闭'}</span>}
+              {bottomTab === 'live' && !settings.completionEnabled && <span>实时诊断已关闭</span>}
+              {bottomTab === 'diagnostics' && externalRun && consoleTitle && <span>
+                {busy ? '请在独立控制台中输入' : runAction.current !== 'debug' ? '独立控制台保留输出，按任意键关闭' : ''}
+              </span>}
             </div>
             <div className="diagnostic-list">
               <table className="diagnostic-table"><colgroup><col style={{width:'22%'}}/><col style={{width:46}}/><col style={{width:46}}/><col style={{width:66}}/><col/></colgroup>
                 <thead><tr><th>文件</th><th>行</th><th>列</th><th>类型</th><th>信息</th></tr></thead>
-                <tbody>{diagnostics.map((d,i)=><tr key={i} className={`diagnostic ${d.severity}`} tabIndex={0} onClick={()=>void attempt(()=>jump(d))} onKeyDown={e=>{if(e.key==='Enter')void attempt(()=>jump(d));}}>
+                <tbody>{listedDiagnostics.map((d,i)=><tr key={i} className={`diagnostic ${d.severity}`} tabIndex={0} onClick={()=>void attempt(()=>jump(d))} onKeyDown={e=>{if(e.key==='Enter')void attempt(()=>jump(d));}}>
                   <td title={d.file}>{d.file||'编译器 / 链接器'}</td><td>{d.line||'—'}</td><td>{d.column||'—'}</td>
                   <td><span className={`severity-badge ${d.severity}`}>{d.severity==='error'?'错误':d.severity==='warning'?'警告':'提示'}</span></td><td>{d.message}</td>
                 </tr>)}</tbody>
               </table>
-              {!diagnostics.length && !busy && result?.verdict === 'compile-error' && <div className="empty-diagnostics">请查看编译日志。</div>}
+              {bottomTab === 'diagnostics' && !diagnostics.length && !busy && result?.verdict === 'compile-error' && <div className="empty-diagnostics">请查看编译日志。</div>}
             </div>
           </>}
+          {bottomOpen && bottomTab === 'runtime' && runtimeFailure && <section className="runtime-report" aria-label="运行异常详情">
+            <div className="runtime-summary">
+              <CircleAlert size={15} /><strong>{runtimeFailure.message}</strong>
+              {runtimeFailure.stack.some(frame => frame.file && frame.line) && <button className="secondary" title="Shift+F5" onClick={() => void attempt(locateCrash)}>定位崩溃</button>}
+            </div>
+            {evidenceStale && <div className="empty-diagnostics">代码已修改，请重新调试。</div>}
+            {runtimeFailure.stack.length > 0 && <ol className="runtime-stack" aria-label="调用栈">
+              {runtimeFailure.stack.map((frame, index) => <li key={index}>
+                {frame.file && frame.line ? <button disabled={evidenceStale} onClick={() => void attempt(() => locateCrash(index))}><code>{frame.functionName}</code><span>{frame.file}:{frame.line}</span></button>
+                  : <span><code>{frame.functionName}</code></span>}
+              </li>)}
+            </ol>}
+          </section>}
           {bottomOpen&&bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
           {bottomOpen&&bottomTab==='input'&&<div className="sample-panel">
             <div className="sample-input-group">
@@ -442,8 +531,9 @@ export default function App() {
         </div>
       </aside>}
       <TutorPanel key={workspace?.root ?? ''} api={api} open={tutorOpen} file={sourceFile}
-        exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && result !== null}
-        canExplain={!busy && !evidenceStale && diagnostics.length > 0}
+        exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
+        canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
+        diagnosticLabel={runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
         getSource={() => sourceFile ? editor.current?.text() : undefined}
         getSelection={() => sourceFile ? editor.current?.selection() : undefined}
         onClose={() => setTutorOpen(false)} onPreview={showEdit} />
@@ -471,7 +561,15 @@ export default function App() {
       {modal.type === 'close' ? <><p>“{modal.path}”包含未保存的修改。</p><div className="modal-actions"><button className="secondary" onClick={() => setModal(null)}>取消</button><button className="secondary danger" onClick={() => discardTab(modal.path)}>放弃修改</button><button className="primary" onClick={() => void attempt(async () => { await savePaths([modal.path]); discardTab(modal.path); })}>保存并关闭</button></div></> : modal.type === 'restore' ? <><p>将历史内容放回当前编辑器。自动保存开启时会写入磁盘，并保留修改前的历史。</p><div className="modal-actions"><button className="secondary" onClick={() => setModal(null)}>取消</button><button className="primary" onClick={() => { changeContent(modal.content); setSnapshot(null); setModal(null); }}>确认还原</button></div></> : <form onSubmit={e => { e.preventDefault(); void submitModal(); }}><label>相对于工程根目录的路径<input autoFocus aria-label="文件路径" value={modal.value} onChange={e => { setModal({ ...modal, value: e.target.value }); setModalError(''); }} onFocus={e => e.target.select()} /></label><p className="muted small">父目录需已存在，例如 src/main.cpp。已有文件不会被覆盖。</p>{modalError && <p role="alert" className="form-error">{modalError}</p>}<div className="modal-actions"><button type="button" className="secondary" onClick={() => setModal(null)}>取消</button><button className="primary" type="submit">确定</button></div></form>}
     </div></div>}
     {settingsOpen && <div className="modal-backdrop"><div className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-heading"><h2 id="settings-title"><Settings2 size={19} />工作台设置</h2><button aria-label="关闭设置" onClick={() => setSettingsOpen(false)}><X size={18} /></button></div>
-      <div className="settings-section">{(['cpp','c'] as const).map(kind => <div className="compiler-setting" key={kind}><label>{kind === 'cpp' ? 'C++ · g++.exe' : 'C · gcc.exe'}<span title={compilers?.[kind]?.version}>{compilers?.[kind]?.path ?? '未检测到编译器'}</span></label><button className="secondary" onClick={() => void attempt(async () => { unwrap(await api.browseCompiler(kind)); setSettings(unwrap(await api.settings())); await detect(); })}>选择…</button></div>)}<button className="text-button" onClick={() => void attempt(detect)}>{compilerChecking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}重新检测</button></div>
+      <div className="settings-section">{(['cpp','c'] as const).map(kind => <div className="compiler-setting" key={kind}><label>{kind === 'cpp' ? 'C++ · g++.exe' : 'C · gcc.exe'}<span title={compilers?.[kind]?.version}>{compilers?.[kind]?.path ?? '未检测到编译器'}</span></label><button className="secondary" onClick={() => void attempt(async () => { unwrap(await api.browseCompiler(kind)); setSettings(unwrap(await api.settings())); await detect(); })}>选择…</button></div>)}
+        <div className="compiler-setting"><label>GDB · gdb.exe<span title={debuggerInfo?.version}>{debuggerInfo?.path ?? '未检测到 GDB'}</span></label><button className="secondary" aria-label="选择 GDB" onClick={() => void attempt(async () => {
+          if (unwrap(await api.browseDebugger())) {
+            setSettings(unwrap(await api.settings()));
+            await detect();
+          }
+        })}>选择…</button>{settings.gdbPath && <button className="secondary" onClick={() => void attempt(async () => { await updateSettings({ gdbPath: '' }); await detect(); })}>自动检测</button>}</div>
+        <button className="text-button" onClick={() => void attempt(detect)}>{compilerChecking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}重新检测</button>
+      </div>
       <div className="settings-grid"><label>C++ 标准<select value={settings.standard} onChange={e => void attempt(() => updateSettings({ standard: e.target.value as Settings['standard'] }))}><option value="c++17">C++17</option><option value="c++20">C++20</option><option value="c++23">C++23（需编译器支持）</option></select></label><label>样例测试时限<select value={settings.timeoutMs} onChange={e => void attempt(() => updateSettings({ timeoutMs: Number(e.target.value) }))}>{[1000,5000,10000,30000,60000].map(v => <option key={v} value={v}>{v / 1000} 秒</option>)}</select></label><label>编辑器字号<select value={settings.fontSize} onChange={e => void attempt(() => updateSettings({ fontSize: Number(e.target.value) }))}>{Array.from({length:22},(_,i)=>i+11).map(v => <option key={v}>{v}</option>)}</select></label><label>界面主题<select value={settings.theme} onChange={e => void attempt(() => updateSettings({ theme: e.target.value as Settings['theme'] }))}><option value="dark">深色</option><option value="light">浅色</option></select></label></div>
       <div className="settings-grid display-settings"><label>界面缩放 · {settings.uiZoom}%<input aria-label="界面缩放" type="range" min="75" max="150" step="5" value={settings.uiZoom} onChange={e=>void attempt(()=>updateSettings({uiZoom:Number(e.target.value)}))}/></label><label>界面字号<select aria-label="界面字号" value={settings.uiFontSize} onChange={e=>void attempt(()=>updateSettings({uiFontSize:Number(e.target.value)}))}>{[11,12,13,14,15,16,17,18].map(v=><option key={v}>{v}</option>)}</select></label></div>
       <section className="completion-settings"><div className="completion-heading"><strong>代码补全模块</strong><span className={`plugin-state ${completionInfo.state}`} data-testid="completion-status">{completionInfo.state==='ready'?'就绪':completionInfo.state==='disabled'?'已关闭':completionInfo.state==='missing'?'缺少程序':completionInfo.state==='error'?'异常':'按需启动'}</span></div><label className="checkbox-setting"><input type="checkbox" aria-label="启用代码补全" checked={settings.completionEnabled} onChange={e=>void attempt(()=>updateSettings({completionEnabled:e.target.checked}))}/><span title="Ctrl+Space">启用 clangd 补全</span></label>{(completionInfo.state === 'error' || completionInfo.state === 'missing') && <p>{completionInfo.message}</p>}<code title={completionInfo.path}>{completionInfo.path}</code><div className="completion-actions"><button className="secondary" onClick={()=>void attempt(async()=>{unwrap(await api.browseClangd());setSettings(unwrap(await api.settings()));await refreshCompletion();})}>选择 clangd…</button><button onClick={()=>void attempt(async()=>{await updateSettings({clangdPath:''});await refreshCompletion();})}>使用内置版本</button></div></section>

@@ -32,3 +32,14 @@ test('C completion, unsaved edits and UTF-16 cursor positions work',{timeout:300
   assert.deepEqual(await f.service.complete(f.workspace,{...defaults,completionEnabled:false},request),[]);
   await assert.rejects(()=>f.service.complete(f.workspace,defaults,{...request,file:'../outside.c'}));
 });
+
+test('real clangd marks and clears diagnostics for unsaved C++ code', { timeout: 30000 }, async t => {
+  const valid = 'int main() { return 0; }';
+  const file = 'main.cpp';
+  const f = await fixture(t, file, valid);
+  const invalid = 'int main() { return unknown_value; }';
+  const diagnostics = await f.service.diagnose(f.workspace, defaults, { file, content: invalid });
+  assert.ok(diagnostics.some(issue => issue.severity === 'error' && issue.line === 1 && issue.endColumn > issue.column && issue.message.includes('unknown_value')));
+  assert.deepEqual(await f.service.diagnose(f.workspace, defaults, { file, content: valid }), []);
+  assert.equal(await fs.readFile(path.join(f.root, file), 'utf8'), valid);
+});

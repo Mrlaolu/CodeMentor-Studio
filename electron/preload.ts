@@ -5,6 +5,7 @@ const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(chann
 const api: DesktopAPI = {
   bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
   completion: request=>invoke('completion:request',request), completionStatus:()=>invoke('completion:status'), browseClangd:()=>invoke('completion:browse'),
+  liveDiagnostics: request => invoke('completion:diagnostics', request),
   tutorConfig: value => invoke('tutor:config', value),
   tutorAsk: request => invoke('tutor:ask', request),
   tutorCancel: id => invoke('tutor:cancel', id),
@@ -20,6 +21,8 @@ const api: DesktopAPI = {
   trashEntry: p => invoke('file:trash', p), history: p => invoke('file:history', p),
   settings: value => invoke('settings', value), compiler: () => invoke('compiler:detect'),
   browseCompiler: kind => invoke('compiler:browse', kind), run: request => invoke('run:start', request),
+  debuggerInfo: () => invoke('debugger:detect'), browseDebugger: () => invoke('debugger:browse'),
+  locateCrash: frameIndex => invoke('run:locate-crash', frameIndex),
   stdin: (text,end) => invoke('run:stdin', text,end), stop: () => invoke('run:stop'),
   events: () => invoke('events:list'), exportEvents: () => invoke('events:export'), clearEvents: () => invoke('events:clear'),
   quit: () => invoke('app:quit'),

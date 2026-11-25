@@ -23,6 +23,7 @@ export class RunnerHost {
     this.active = true; this.inputReady = false; this.stopping = undefined; this.diagnostics = []; this.started = Date.now();
     const runRoot = path.join(this.buildRoot, 'session-' + randomUUID());
     try { await fs.mkdir(runRoot,{recursive:true}); } catch (e) { this.active=false; throw e; }
+    const externalConsole = request.execution === 'console' || request.action === 'debug';
     return new Promise<void>((resolve,reject) => {
       let settled = false, completed = false;
       const options: ForkOptions & { windowsHide: boolean } = { execArgv: [], env: {...process.env, ELECTRON_RUN_AS_NODE:'1'}, windowsHide: true, stdio:['ignore','ignore','pipe','ipc'] };
@@ -49,8 +50,8 @@ export class RunnerHost {
           const event=message.event;
           if(event.diagnostics)this.diagnostics=event.diagnostics;
           if(event.kind==='phase'){
-            this.inputReady=event.phase==='running'&&request.execution!=='console';
-            if(event.phase==='running'&&request.execution==='console')clearTimeout(this.watchdog);
+            this.inputReady = event.phase === 'running' && !externalConsole;
+            if (event.phase === 'running' && externalConsole) clearTimeout(this.watchdog);
             else arm(event.phase==='running'?settings.timeoutMs+500:event.phase==='starting'?45000:30000);
           }
           if(event.kind==='done')finish(event);else this.emit(event);

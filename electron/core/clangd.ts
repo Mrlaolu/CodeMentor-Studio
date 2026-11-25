@@ -4,16 +4,24 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import type {Workspace} from './workspace';
 import {detectCompilers} from './runner';
-import type {CompletionItem,CompletionRequest,CompletionStatus,Settings} from '../../shared/types';
+import type { CompletionItem, CompletionRequest, CompletionStatus, LiveDiagnostic, Settings } from '../../shared/types';
 
 type Pending={resolve:(result:any)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout};
+type SourceText = Pick<CompletionRequest, 'file' | 'content'>;
+type OpenDocument = SourceText & {
+  uri: string;
+  version: number;
+  diagnostics?: LiveDiagnostic[];
+  listeners: Set<(value: LiveDiagnostic[]) => void>;
+};
+const isSourceFile = (file: string) => /\.(c|cpp|cc|cxx|h|hpp)$/i.test(file);
 /** A narrowly scoped LSP client; renderer cannot issue arbitrary server methods/commands. */
 export class ClangdService {
   private child:ChildProcessWithoutNullStreams|null=null;
   private buffer=Buffer.alloc(0);
   private sequence=0;
   private pending=new Map<number,Pending>();
-  private documents=new Map<string,{content:string;version:number}>();
+  private documents = new Map<string, OpenDocument>();
   private initialized:Promise<void>|null=null;
   private root='';
   private generation=0;
@@ -28,6 +36,7 @@ export class ClangdService {
   }
   stop(){
     this.generation++;
+    for (const document of this.documents.values()) this.publish(document, []);
     const child=this.child;this.child=null;this.initialized=null;this.documents.clear();this.root='';this.buffer=Buffer.alloc(0);
     for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error('补全服务已重启'));}this.pending.clear();
     if(child){child.stdin.destroy();child.kill();}
@@ -58,6 +67,25 @@ export class ClangdService {
       let message:any;try{message=JSON.parse(raw.toString('utf8'));}catch{continue;}
       if(message.method&&message.id!==undefined){this.send({jsonrpc:'2.0',id:message.id,result:message.method==='workspace/configuration'?(message.params?.items??[]).map(()=>null):null});}
       else if(message.id!==undefined){const p=this.pending.get(message.id);if(p){this.pending.delete(message.id);clearTimeout(p.timer);if(message.error)p.reject(new Error(message.error.message));else p.resolve(message.result);}}
+      else if (message.method === 'textDocument/publishDiagnostics') {
+        const report = message.params;
+        const document = this.documents.get(report?.uri);
+        if (document && report.version === document.version && Array.isArray(report.diagnostics)) {
+          const diagnostics: LiveDiagnostic[] = [];
+          for (const issue of report.diagnostics.slice(0, 200)) {
+            const { start, end } = issue.range ?? {};
+            if (!Number.isInteger(start?.line) || !Number.isInteger(start?.character) ||
+                !Number.isInteger(end?.line) || !Number.isInteger(end?.character) || typeof issue.message !== 'string') continue;
+            diagnostics.push({
+              file: document.file, line: start.line + 1, column: start.character + 1,
+              endLine: end.line + 1, endColumn: end.character + 1,
+              severity: issue.severity === 1 ? 'error' : issue.severity === 2 ? 'warning' : 'note',
+              message: issue.message.slice(0, 1500),
+            });
+          }
+          this.publish(document, diagnostics);
+        }
+      }
     }
   }
   private async start(workspace:Workspace,settings:Settings){
@@ -75,26 +103,72 @@ export class ClangdService {
       child.stdout.on('data',(data:Buffer)=>{if(this.child===child)this.accept(data);});child.stderr.on('data',data=>{if(process.env.CODEMENTOR_CLANGD_DEBUG==='1')process.stderr.write(data);});child.stdin.on('error',()=>{});
       const failed=(error:Error)=>{if(this.child!==child)return;this.stop();this.status={state:'error',path:executable,message:error.message};};
       child.on('error',failed);child.on('exit',()=>failed(new Error('clangd 已退出，可重新启用补全模块')));
-      const init=await this.request('initialize',{processId:process.pid,rootUri:pathToFileURL(workspace.root).href,capabilities:{general:{positionEncodings:['utf-16']},textDocument:{completion:{completionItem:{snippetSupport:true,insertReplaceSupport:true}},synchronization:{didSave:false}}},initializationOptions:{fallbackFlags:['-I'+workspace.root]}});
+      const init=await this.request('initialize',{processId:process.pid,rootUri:pathToFileURL(workspace.root).href,capabilities:{general:{positionEncodings:['utf-16']},textDocument:{completion:{completionItem:{snippetSupport:true,insertReplaceSupport:true}},synchronization:{didSave:false},publishDiagnostics:{versionSupport:true}}},initializationOptions:{fallbackFlags:['-I'+workspace.root]}});
       if(init?.capabilities?.positionEncoding&&init.capabilities.positionEncoding!=='utf-16')throw new Error('clangd 未协商 UTF-16 位置编码');
       this.notify('initialized',{});this.status={state:'ready',path:executable,message:'clangd 语义补全已就绪'};
     })().catch(error=>{if(generation===this.generation){this.stop();this.status={state:'error',path:settings.clangdPath||this.bundledPath,message:(error as Error).message};}throw error;});
     return this.initialized;
   }
+  private publish(document: OpenDocument, diagnostics: LiveDiagnostic[]) {
+    document.diagnostics = diagnostics;
+    for (const notify of document.listeners) notify(diagnostics);
+    document.listeners.clear();
+  }
+
+  private validateSource(input: SourceText) {
+    if (!input || typeof input.file !== 'string' || typeof input.content !== 'string' || Buffer.byteLength(input.content) > 2 * 1024 * 1024) {
+      throw new Error('无效的 C/C++ 文档。');
+    }
+  }
+
+  private async syncDocument(workspace: Workspace, settings: Settings, input: SourceText, wantDiagnostics: boolean) {
+    const absolute = await workspace.resolve(input.file);
+    await this.start(workspace, settings);
+    const uri = pathToFileURL(absolute).href;
+    const previous = this.documents.get(uri);
+    if (previous?.content === input.content) return previous;
+
+    const version = (previous?.version ?? 0) + 1;
+    const document: OpenDocument = { file: input.file, content: input.content, uri, version, listeners: new Set() };
+    this.documents.set(uri, document);
+    if (previous) {
+      this.publish(previous, []);
+      this.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text: input.content }], ...(wantDiagnostics ? { wantDiagnostics: true } : {}) });
+    } else {
+      const c = /\.c$/i.test(input.file);
+      const command = [c ? this.compilerPaths.c : this.compilerPaths.cpp, '-x', c ? 'c' : 'c++', '-std=' + (c ? 'c17' : settings.standard), '-Wall', '-Wextra', '-I', workspace.root, absolute];
+      this.notify('workspace/didChangeConfiguration', { settings: { compilationDatabaseChanges: {
+        [absolute.replace(/\\/g, '/')]: { workingDirectory: workspace.root.replace(/\\/g, '/'), compilationCommand: command.map(value => value.replace(/\\/g, '/')) },
+      } } });
+      this.notify('textDocument/didOpen', { textDocument: { uri, languageId: c ? 'c' : 'cpp', version, text: input.content } });
+    }
+    return document;
+  }
+
+  async diagnose(workspace: Workspace, settings: Settings, input: SourceText): Promise<LiveDiagnostic[]> {
+    if (!settings.completionEnabled) return [];
+    this.validateSource(input);
+    if (!isSourceFile(input.file)) return [];
+    const document = await this.syncDocument(workspace, settings, input, true);
+    if (document.diagnostics) return document.diagnostics;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        document.listeners.delete(done);
+        resolve([]);
+      }, 8000);
+      const done = (diagnostics: LiveDiagnostic[]) => { clearTimeout(timer); resolve(diagnostics); };
+      document.listeners.add(done);
+    });
+  }
+
   async complete(workspace:Workspace,settings:Settings,input:CompletionRequest):Promise<CompletionItem[]>{
-    if(!settings.completionEnabled)return [];
-    if(!input||typeof input.content!=='string'||Buffer.byteLength(input.content)>2*1024*1024||!Number.isInteger(input.line)||!Number.isInteger(input.column)||input.line<1||input.column<1)throw new Error('无效的补全请求');
-    if(!/\.(c|cpp|cc|cxx|h|hpp)$/i.test(input.file))return [];
-    const absolute=await workspace.resolve(input.file);
-    const lines=input.content.split(/\r?\n/);if(input.line>lines.length||input.column>lines[input.line-1].length+1)throw new Error('补全位置超出文档');
-    await this.start(workspace,settings);
-    const uri=pathToFileURL(absolute).href;
-    const previous=this.documents.get(uri);
-    if(!previous){
-      const c=/\.c$/i.test(input.file);const command=[c?this.compilerPaths.c:this.compilerPaths.cpp,'-x',c?'c':'c++','-std='+(c?'c17':settings.standard),'-I',workspace.root,absolute];
-      this.notify('workspace/didChangeConfiguration',{settings:{compilationDatabaseChanges:{[absolute.replace(/\\/g,'/')]:{workingDirectory:workspace.root.replace(/\\/g,'/'),compilationCommand:command.map(s=>s.replace(/\\/g,'/'))}}}});
-      this.notify('textDocument/didOpen',{textDocument:{uri,languageId:c?'c':'cpp',version:1,text:input.content}});this.documents.set(uri,{version:1,content:input.content});
-    }else if(previous.content!==input.content){const version=previous.version+1;this.notify('textDocument/didChange',{textDocument:{uri,version},contentChanges:[{text:input.content}]});this.documents.set(uri,{version,content:input.content});}
+    if (!settings.completionEnabled) return [];
+    this.validateSource(input);
+    if (!isSourceFile(input.file)) return [];
+    const lines = input.content.split(/\r?\n/);
+    if (!Number.isInteger(input.line) || !Number.isInteger(input.column) || input.line < 1 || input.column < 1 ||
+        input.line > lines.length || input.column > lines[input.line - 1].length + 1) throw new Error('补全位置超出文档');
+    const { uri } = await this.syncDocument(workspace, settings, input, false);
     const response=await this.request('textDocument/completion',{textDocument:{uri},position:{line:input.line-1,character:input.column-1},context:{triggerKind:1}},8000);
     const items=Array.isArray(response)?response:response?.items??[];
     return items.slice(0,150).map((item:any)=>{

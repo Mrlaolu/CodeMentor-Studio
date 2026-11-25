@@ -14,7 +14,7 @@ import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js';
 import 'monaco-editor/editor/contrib/multicursor/browser/multicursor.js';
 import 'monaco-editor/editor/contrib/dropOrPasteInto/browser/copyPasteContribution.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
-import type { Diagnostic, Settings } from '../shared/types';
+import type { Diagnostic, LiveDiagnostic, Settings } from '../shared/types';
 import {configureCompletion} from './completion';
 
 (globalThis as typeof globalThis & { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -64,8 +64,8 @@ export type EditorHandle = {
   selection: () => { text: string; line: number } | undefined;
   apply: (expected: string, replacement: string) => boolean;
 };
-export default function Editor({ id, path, value, settings, diagnostics, original, proposal, onChange, onPosition, handle }: {
-  id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; original?: string; proposal?: string;
+export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onPosition, handle }: {
+  id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; liveDiagnostics: LiveDiagnostic[]; original?: string; proposal?: string;
   onChange: (value: string) => void; onPosition: (line: number, column: number) => void; handle: React.RefObject<EditorHandle | null>;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -156,5 +156,21 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     const model = models.get(id); if (!model) return;
     monaco.editor.setModelMarkers(model, 'compiler', diagnostics.filter(d => d.file.toLowerCase() === path.toLowerCase()).map(d => ({ startLineNumber: d.line, endLineNumber: d.line, startColumn: d.column, endColumn: d.column + 1, message: d.message, severity: d.severity === 'error' ? monaco.MarkerSeverity.Error : d.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info })));
   }, [id, diagnostics, path, original]);
+  useEffect(() => {
+    const model = models.get(id);
+    if (!model) return;
+    monaco.editor.setModelMarkers(model, 'clangd', liveDiagnostics.filter(issue => issue.file === path).map(issue => ({
+      startLineNumber: issue.line,
+      startColumn: issue.column,
+      endLineNumber: issue.endLine,
+      endColumn: issue.endColumn,
+      message: issue.message,
+      source: 'clangd',
+      severity: issue.severity === 'error' ? monaco.MarkerSeverity.Error : issue.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info,
+    })));
+    return () => {
+      if (!model.isDisposed()) monaco.editor.setModelMarkers(model, 'clangd', []);
+    };
+  }, [id, liveDiagnostics, path, original]);
   return <div className="monaco-host" ref={container} data-testid="code-editor" />;
 }

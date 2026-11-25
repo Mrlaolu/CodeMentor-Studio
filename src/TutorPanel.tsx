@@ -6,8 +6,8 @@ import { maxTutorSource } from '../shared/tutor';
 const TutorReply = lazy(() => import('./TutorReply'));
 
 type PanelMode = Exclude<TutorMode, 'hint'>;
-const modeLabel: Record<Exclude<PanelMode, 'chat'>, string> = {
-  selection: '讲解选区', diagnostics: '解释报错', revision: '生成修改建议',
+const modeLabel: Record<Exclude<PanelMode, 'chat' | 'diagnostics'>, string> = {
+  selection: '讲解选区', revision: '生成修改建议',
 };
 export interface ProposedEdit { file: string; base: string; suggestion: TutorSuggestion }
 interface Turn {
@@ -24,6 +24,7 @@ interface Props {
   file?: string;
   exampleId?: string;
   canExplain: boolean;
+  diagnosticLabel: string;
   hasCurrentRun: boolean;
   getSource: () => string | undefined;
   getSelection: () => TutorRequest['selection'];
@@ -31,7 +32,7 @@ interface Props {
   onPreview: (edit: ProposedEdit) => void;
 }
 
-export default function TutorPanel({ api, open, file, exampleId, canExplain, hasCurrentRun, getSource, getSelection, onClose, onPreview }: Props) {
+export default function TutorPanel({ api, open, file, exampleId, canExplain, diagnosticLabel, hasCurrentRun, getSource, getSelection, onClose, onPreview }: Props) {
   const [config, setConfig] = useState<TutorConfig>();
   const [configOpen, setConfigOpen] = useState(false);
   const [keyInput, setKeyInput] = useState('');
@@ -143,7 +144,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
     };
     pending.current = { id, file: request.file, source };
     setRunning(true);
-    const label = mode === 'chat' ? draft : [modeLabel[mode], draft].filter(Boolean).join(' · ');
+    const label = mode === 'chat' ? draft : [mode === 'diagnostics' ? diagnosticLabel : modeLabel[mode], draft].filter(Boolean).join(' · ');
     setTurns(previous => [...previous.slice(-39), { id, question: label, reply: '', state: 'streaming' }]);
     setQuestion('');
     const markFailed = (message: string) => {
@@ -198,7 +199,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
       <div className="tutor-compose">
         <div className="tutor-shortcuts">
           <button disabled={!file || running} onClick={() => void send('selection')}><CodeXml size={14} />讲解选区</button>
-          <button disabled={!canExplain || running} onClick={() => void send('diagnostics')}>解释报错</button>
+          <button disabled={!canExplain || running} onClick={() => void send('diagnostics')}>{diagnosticLabel}</button>
           <button disabled={!file || running} onClick={() => void send('revision')}><Diff size={14} />生成修改建议</button>
         </div>
         {error && <div className="tutor-error" role="alert">{error}</div>}

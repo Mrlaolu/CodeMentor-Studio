@@ -7,7 +7,8 @@ CodeMentor Studio 将成熟编辑器与桌面运行时集成为 C/C++ 教学 IDE
 | Electron | 45.0.0 | MIT；内含 Chromium/Node 的第三方许可 | 桌面窗口、原生对话框、受限 IPC；https://github.com/electron/electron |
 | React / React DOM | 19.3.1 | MIT | 界面状态与渲染；https://github.com/facebook/react |
 | Monaco Editor | 0.57.0 | MIT | 编辑器、基础 C/C++ 高亮、补全扩展 API、查找替换、Diff；https://github.com/microsoft/monaco-editor |
-| LLVM clangd | 23.1.0 | Apache-2.0 WITH LLVM-exception | 本机 C/C++ 语义补全；官方 Windows 预编译程序和内建头文件；https://github.com/clangd/clangd/releases/tag/23.1.0 |
+| LLVM clangd | 23.1.0 | Apache-2.0 WITH LLVM-exception | 本机 C/C++ 语义补全和实时诊断。https://github.com/clangd/clangd/releases/tag/23.1.0 |
+| Eclipse CDT GDB Debug Adapter | 2.0.0 | EPL-2.0 | 通过已安装的 GNU GDB 获取运行事件和调用栈。https://github.com/eclipse-cdt-cloud/cdt-gdb-adapter |
 | Pi AI / Pi Agent Core | 1.6.0 | MIT | 模型流式通信、会话事件与修改建议工具调用；https://github.com/earendil-works/pi/releases/tag/v1.6.0 |
 | react-markdown / remark-gfm | 10.1.0 / 4.0.1 | MIT | 教学 AI 的 Markdown、列表和表格；https://github.com/remarkjs/react-markdown / https://github.com/remarkjs/remark-gfm |
 | remark-math-extended / rehype-katex / KaTeX | 6.1.1 / 7.0.1 / 0.16.47 | MIT；KaTeX 字体为 OFL-1.1 | 聊天公式解析与本地排版；https://github.com/duz52/remark-math-extended / https://github.com/remarkjs/remark-math / https://github.com/KaTeX/KaTeX |
