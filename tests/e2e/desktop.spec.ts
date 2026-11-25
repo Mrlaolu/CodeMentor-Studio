@@ -55,7 +55,10 @@ test('desktop opens real files, edits with Monaco, saves, runs a public sample a
 });
 test('compile errors jump to the real source line and external changes cannot be overwritten', async () => {
   await fs.writeFile(path.join(project,'main.cpp'),'int main() {\n  missing_symbol;\n}\n');
-  await openProject(); await page.getByRole('button',{name:/^编译运行/}).click();
+  await openProject();
+  await page.getByRole('button', { name: '折叠编译面板' }).click();
+  await expect(page.getByTestId('compile-summary')).toHaveCount(0);
+  await page.getByRole('button',{name:/^编译运行/}).click();
   await expect(page.locator('.execution-state')).toContainText('编译失败',{timeout:90000}); await page.locator('.diagnostic').first().click(); await expect(page.locator('.status-bar')).toContainText('行 2');
   for(const name of ['文件','行','列','类型','信息'])await expect(page.getByRole('columnheader',{name,exact:true})).toBeVisible();
   await expect(page.getByTestId('compile-summary')).toContainText('1 个错误');
@@ -98,7 +101,16 @@ test('renderer is isolated, rejects unauthorized paths, and exports real learnin
   const destination=path.join(temp,'export.json'); await app.evaluate(({dialog},target)=>{dialog.showSaveDialog=(async()=>({canceled:false,filePath:target})) as typeof dialog.showSaveDialog;},destination);
   await page.getByRole('button',{name:'导出 JSON'}).click(); await expect.poll(async()=>fs.readFile(destination,'utf8').catch(()=>'' )).toContain('workspace.open');
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await expect(page.locator('.compiler-setting').first()).toContainText('g++');
-  await page.locator('.settings-grid label').filter({hasText:'界面主题'}).locator('select').selectOption('light'); await page.getByRole('button',{name:'完成',exact:true}).click(); await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+  const theme = page.getByRole('combobox', { name: '界面主题' });
+  const editorBackground = page.locator('.monaco-editor .monaco-editor-background').first();
+  await expect(theme).toHaveValue('light');
+  await expect(editorBackground).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await theme.selectOption('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(editorBackground).toHaveCSS('background-color', 'rgb(25, 28, 35)');
+  await theme.selectOption('light');
+  await page.getByRole('button',{name:'完成',exact:true}).click();
+  await expect(editorBackground).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await page.screenshot({path:'artifacts/desktop-light.png'});
 });
 test('auto-save, replace, save-as and snapshot restore preserve actual file content', async () => {
@@ -134,7 +146,11 @@ test('normal run opens an external console, removes the embedded terminal and re
 test('untrusted project run cancellation and window-close cancellation are respected', async () => {
   await openProject();
   await app.evaluate(({dialog})=>{dialog.showMessageBox=(async()=>({response:0,checkboxChecked:false})) as typeof dialog.showMessageBox;});
-  await page.getByRole('button',{name:/^编译运行/}).click(); await expect(page.locator('.toast')).toContainText('已取消运行'); await expect(page.getByText('等待编译',{exact:true})).toBeVisible();
+  const runButton = page.getByRole('button', { name: /^编译运行/ });
+  await runButton.click();
+  await expect(page.locator('.toast')).toContainText('已取消运行');
+  await expect(runButton).toBeEnabled();
+  await expect(page.getByRole('button', { name: '停止运行' })).toHaveCount(0);
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox',{name:'自动保存',exact:true}).uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
   await edit('// unsaved'); await expect(page.locator('.save-status')).toContainText('未保存');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close()); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible();

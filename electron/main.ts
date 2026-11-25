@@ -27,6 +27,7 @@ const devURL = !app.isPackaged && process.env.CODEMENTOR_DEV_URL === 'http://127
 const pagePath = path.resolve(__dirname, '../../dist/index.html');
 const profilePath = app.commandLine.getSwitchValue('user-data-dir') || (!app.isPackaged ? process.env.CODEMENTOR_DATA_DIR : undefined);
 if (profilePath) app.setPath('userData', path.resolve(profilePath));
+const workbenchBackground = { light: '#ffffff', dark: '#191c23' };
 function validSender(event: IpcMainInvokeEvent) {
   if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
   try { return devURL ? new URL(event.senderFrame.url).origin === devURL : fileURLToPath(event.senderFrame.url) === pagePath; } catch { return false; }
@@ -76,6 +77,7 @@ function setupIPC() {
     if(!s)return store.value;
     const previous=store.value;const value=await store.update(s);
     window.webContents.setZoomFactor(value.uiZoom/100);
+    if (previous.theme !== value.theme) window.setBackgroundColor(workbenchBackground[value.theme]);
     if(previous.clangdPath!==value.clangdPath||previous.completionEnabled!==value.completionEnabled||previous.standard!==value.standard||previous.compilerCpp!==value.compilerCpp||previous.compilerC!==value.compilerC)completion.stop();
     return value;
   });
@@ -160,7 +162,7 @@ app.whenReady().then(async () => {
   tutorConfig = new TutorConfigStore(path.join(store.root, 'tutor-config.json'));
   await tutorConfig.load();
   completion=new ClangdService(app.isPackaged?path.join(process.resourcesPath,'clangd/bin/clangd.exe'):path.resolve(__dirname,'../../vendor/clangd_23.1.0/bin/clangd.exe'));
-  window = new BrowserWindow({ width: 1450, height: 950, minWidth: 900, minHeight: 600, title: 'CodeMentor Studio', icon: path.resolve(__dirname, '../../assets/icon.png'), backgroundColor: '#111318', show: false, webPreferences: { zoomFactor:store.value.uiZoom/100,preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
+  window = new BrowserWindow({ width: 1450, height: 950, minWidth: 900, minHeight: 600, title: 'CodeMentor Studio', icon: path.resolve(__dirname, '../../assets/icon.png'), backgroundColor: workbenchBackground[store.value.theme], show: false, webPreferences: { zoomFactor:store.value.uiZoom/100,preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
     if (!window.isDestroyed()) window.webContents.send('run:event', event);
     if (event.kind === 'done') {

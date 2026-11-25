@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
+import { BookOpen, Bot, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import TutorPanel, { type ProposedEdit } from './TutorPanel';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
@@ -8,8 +8,9 @@ import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, 
 
 const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
-const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'dark', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 type Tab = FileData & { saved: string; blocked?: boolean };
+type CompilerTab = 'log' | 'input' | 'diagnostics';
 type Modal = { type: 'new' | 'folder' | 'rename' | 'save-as'; value: string; path?: string } | { type: 'close'; path: string } | { type: 'restore'; content: string } | null;
 const verdictText: Record<NonNullable<RunEvent['verdict']>, string> = { built: '编译成功', passed: '样例通过', 'wrong-answer': '输出不符', finished: '运行完成', 'compile-error': '编译失败', 'runtime-error': '运行异常', timeout: '已超时停止', stopped: '已停止', 'output-limit': '输出超过上限' };
 const flatten = (entries: FileEntry[]): FileEntry[] => entries.flatMap(e => e.directory ? [e, ...flatten(e.children ?? [])] : [e]);
@@ -38,7 +39,8 @@ export default function App() {
   const [rightOpen, setRightOpen] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
-  const [bottomTab, setBottomTab] = useState<'log' | 'input' | 'diagnostics'>('diagnostics');
+  const [bottomOpen, setBottomOpen] = useState(true);
+  const [bottomTab, setBottomTab] = useState<CompilerTab>('diagnostics');
   const [mode, setMode] = useState<'file' | 'project'>('file');
   const [input, setInput] = useState('');
   const [expected, setExpected] = useState('');
@@ -79,6 +81,7 @@ export default function App() {
   const proposedCode = activePreview && uniqueEdit(activePreview.base, activePreview.suggestion.before, activePreview.suggestion.replacement);
   const dirtyCount = tabs.filter(t => t.content !== t.saved).length;
   const sample = examples.find(e => e.id === sampleId);
+  const showCompilerTab = (tab: CompilerTab) => { setBottomTab(tab); setBottomOpen(true); };
   const notify = (message: string, error = false) => setToast({ message, error });
   const attempt = async (task: () => Promise<unknown>) => { try { await task(); } catch (e) { notify((e as Error).message, true); } };
   const updateSettings = async (value: Partial<Settings>) => {
@@ -108,7 +111,7 @@ export default function App() {
         setBusy(false); setPhase(''); setResult(event); setDiagnostics(event.diagnostics ?? []);
         if(runTarget.current==='sample')setSampleResult(event);
         setOutput(previous => previous + `\n[${event.verdict ? verdictText[event.verdict] : '结束'}] 退出码 ${event.exitCode ?? '—'} · ${event.durationMs ?? 0} ms\n`);
-        if (event.verdict === 'compile-error') setBottomTab('diagnostics');
+        if (event.verdict === 'compile-error') showCompilerTab('diagnostics');
       }
     });
   }, []);
@@ -209,7 +212,8 @@ export default function App() {
     await saveAll();
     const sampleRun=target==='sample';runTarget.current=target;executionPhase.current='';
     if(sampleRun){setSampleStdout('');setSampleStderr('');setSampleResult(null);}
-    setOutput(''); setDiagnostics([]); setResult(null); setEvidenceStale(false); setBottomTab(sampleRun?'input':'diagnostics'); setBusy(true); setPhase('准备运行');setExternalRun(action==='run'&&!sampleRun);setConsoleTitle('');
+    showCompilerTab(sampleRun ? 'input' : 'diagnostics');
+    setOutput(''); setDiagnostics([]); setResult(null); setEvidenceStale(false); setBusy(true); setPhase('准备运行');setExternalRun(action==='run'&&!sampleRun);setConsoleTitle('');
     try { unwrap(await api.run({ file: activePath, action, mode, stdin: sampleRun?input:'', expected:sampleRun?expected:undefined, execution:action==='run'&&!sampleRun?'console':'capture',closeInput:sampleRun })); setWorkspace(w => w ? { ...w, trusted: true } : w); }
     catch (e) { setBusy(false); setPhase(''); throw e; }
   }
@@ -263,29 +267,34 @@ export default function App() {
 
   return <div className="app-shell">
     <header className="app-header">
-      <div className="brand-mark"><Code2 size={20} strokeWidth={2.5} /></div><span className="brand">CodeMentor Studio</span>
-      {workspace && <><span className="header-separator" /><span className="header-project" title={workspace.root}>{workspace.name}</span></>}
-      <span className="spacer" /><div className="zoom-controls"><button aria-label="缩小界面" title="Ctrl+-" disabled={settings.uiZoom<=75} onClick={()=>commandRef.current('zoom-out')}>−</button><button aria-label="重置界面缩放" title="Ctrl+0" onClick={()=>commandRef.current('zoom-reset')}>{settings.uiZoom}%</button><button aria-label="放大界面" title="Ctrl++" disabled={settings.uiZoom>=150} onClick={()=>commandRef.current('zoom-in')}>+</button></div><button className="icon-button" aria-label="打开设置" title="设置 Ctrl+," onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
-      <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
+      <div className="header-brand" title="CodeMentor Studio">
+        <span className="brand-mark" aria-hidden="true"><Code2 size={16} strokeWidth={2.25} /></span>
+        <span className="brand">CodeMentor Studio</span>
+      </div>
+      <div className="header-group file-tools">
+        <button className="tool" aria-label="打开工程" title="打开工程 (Ctrl+O)" onClick={() => void attempt(() => openWorkspace())} disabled={busy}><FolderOpen size={16} /><span>打开工程</span></button>
+        <button className="tool" aria-label="保存" title="保存 (Ctrl+S)" disabled={!active || saving} onClick={() => void attempt(() => savePaths([activePath]))}><Save size={16} /><span>保存</span></button>
+      </div>
+      <div className="header-context">
+        {workspace && <span className="header-project" title={workspace.root}>{workspace.name}</span>}
+      </div>
+      <div className="header-group run-tools">
+        <select aria-label="编译范围" value={mode} onChange={e => setMode(e.target.value as 'file' | 'project')} disabled={busy}><option value="file">当前文件</option><option value="project">整个工程</option></select>
+        <button className="tool" aria-label="编译" title="编译 (F7)" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} /><span>编译</span></button>
+        <button className="run-button" aria-label="编译运行 F5" title="编译运行 (F5)" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={13} fill="currentColor" />编译运行<kbd>F5</kbd></button>
+        {busy && <button className="icon-button stop-button" aria-label="停止运行" title="停止运行 (Shift+F5)" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={13} fill="currentColor" /></button>}
+      </div>
+      <div className="header-group panel-tools">
+        <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" title="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
+        <button className={`icon-button ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" title="运行详情" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
+        <button className="icon-button" aria-label="打开设置" title="设置 (Ctrl+,)" onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
+      </div>
     </header>
-    <div className="toolbar">
-      <button className="tool" onClick={() => void attempt(() => openWorkspace())} disabled={busy}><FolderOpen size={16} />打开工程</button>
-      <button className="tool" title="Ctrl+S" disabled={!active || saving} onClick={() => void attempt(() => savePaths([activePath]))}><Save size={16} />保存</button>
-      <span className="toolbar-divider" />
-      <select aria-label="编译范围" value={mode} onChange={e => setMode(e.target.value as 'file' | 'project')} disabled={busy}><option value="file">当前文件</option><option value="project">整个工程</option></select>
-      <button className="tool" aria-label="编译" title="F7" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} />编译</button>
-      <button className="run-button" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={14} fill="currentColor" />编译运行<span>F5</span></button>
-      {busy && <button className="stop-button" aria-label="停止运行" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={14} fill="currentColor" />停止</button>}
-      <span className="spacer" />{(saving || dirtyCount > 0) && <span className="save-status">{saving ? '正在保存…' : `${dirtyCount} 个文件未保存`}</span>}
-      <div className="font-controls"><button aria-label="减小编辑器字号" disabled={settings.fontSize<=11} onClick={()=>commandRef.current('font-out')}>A−</button><span>{settings.fontSize}</span><button aria-label="增大编辑器字号" disabled={settings.fontSize>=32} onClick={()=>commandRef.current('font-in')}>A+</button></div>
-      <button className={`icon-button ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
-    </div>
     <div className="workspace-layout">
       <nav className="activity-rail" aria-label="工作区导航">
         <button className={sidebar === 'files' ? 'active' : ''} aria-label="工程文件" title="工程文件" onClick={() => setSidebar('files')}><Files size={21} /></button>
         <button className={sidebar === 'history' ? 'active' : ''} aria-label="版本历史" title="版本历史" onClick={() => setSidebar('history')}><History size={21} /></button>
         <button className={sidebar === 'events' ? 'active' : ''} aria-label="学习记录" title="学习记录" onClick={() => setSidebar('events')}><ListChecks size={21} /></button>
-        <span className="spacer" /><button aria-label="设置" onClick={() => commandRef.current('settings')}><Settings2 size={20} /></button>
       </nav>
       <aside className="explorer">
         <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>
@@ -312,21 +321,26 @@ export default function App() {
             {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
             <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={diagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
           </> : <div className="welcome">
-            {workspace
-              ? <button className="primary" onClick={() => newModal('new')}><Plus size={17} />新建文件</button>
-              : <button className="primary" title="Ctrl+O" onClick={() => void attempt(() => openWorkspace())}><FolderOpen size={17} />打开本地工程</button>}
+            <div className="welcome-action">
+              <div className="welcome-icon" aria-hidden="true"><Code2 size={38} strokeWidth={1.4} /></div>
+              {workspace
+                ? <button className="primary" onClick={() => newModal('new')}><Plus size={17} />新建文件</button>
+                : <button className="primary" title="Ctrl+O" onClick={() => void attempt(() => openWorkspace())}><FolderOpen size={17} />打开本地工程</button>}
+              <kbd>{workspace ? 'Ctrl+N' : 'Ctrl+O'}</kbd>
+            </div>
           </div>}
         </div>
-        {workspace && <section className="bottom-panel compiler-panel" aria-label="编译信息">
+        {workspace && <section className={`compiler-panel ${bottomOpen ? '' : 'collapsed'}`} aria-label="编译信息">
           <div className="bottom-heading">
-            <button className={bottomTab==='diagnostics'?'active':''} onClick={()=>setBottomTab('diagnostics')}><ListChecks size={14}/>编译结果<span className={`count ${diagnostics.some(d=>d.severity==='error')?'error':''}`}>{diagnostics.length}</span></button>
-            <button className={bottomTab==='log'?'active':''} onClick={()=>setBottomTab('log')}>编译日志</button>
-            <button className={bottomTab==='input'?'active':''} onClick={()=>setBottomTab('input')}>样例测试</button>
+            <button className={bottomOpen && bottomTab==='diagnostics'?'active':''} onClick={() => showCompilerTab('diagnostics')}>编译结果{diagnostics.length > 0 && <span className={`count ${diagnostics.some(d=>d.severity==='error')?'error':''}`}>{diagnostics.length}</span>}</button>
+            <button className={bottomOpen && bottomTab==='log'?'active':''} onClick={() => showCompilerTab('log')}>编译日志</button>
+            <button className={bottomOpen && bottomTab==='input'?'active':''} onClick={() => showCompilerTab('input')}>样例测试</button>
             <span className="spacer"/>
-            {busy?<span className="execution-state"><LoaderCircle className="spin" size={13}/>{phase}</span>:result?.verdict?<span className={`execution-state ${['finished','built','passed'].includes(result.verdict)?'success':'warning'}`}>{verdictText[result.verdict]} · {result.durationMs} ms</span>:<span className="muted small">等待编译</span>}
-            <button className="icon-button" aria-label="清空编译日志" title="清空编译日志" onClick={()=>setOutput('')}><Trash2 size={13}/></button>
+            {busy?<span className="execution-state"><LoaderCircle className="spin" size={13}/>{phase}</span>:result?.verdict?<span className={`execution-state ${['finished','built','passed'].includes(result.verdict)?'success':'warning'}`}>{verdictText[result.verdict]} · {result.durationMs} ms</span>:null}
+            {bottomOpen && bottomTab === 'log' && <button className="icon-button" aria-label="清空编译日志" title="清空编译日志" disabled={!output} onClick={()=>setOutput('')}><Trash2 size={13}/></button>}
+            <button className="icon-button" aria-expanded={bottomOpen} aria-label={bottomOpen ? '折叠编译面板' : '展开编译面板'} title={bottomOpen ? '折叠编译面板' : '展开编译面板'} onClick={() => setBottomOpen(open => !open)}>{bottomOpen ? <PanelBottomClose size={15} /> : <PanelBottomOpen size={15} />}</button>
           </div>
-          {bottomTab==='diagnostics'&&<>
+          {bottomOpen&&bottomTab==='diagnostics'&&<>
             <div className="compile-summary" data-testid="compile-summary">
               <span className={diagnostics.some(d=>d.severity==='error')?'text-error':''}>{diagnostics.filter(d=>d.severity==='error').length} 个错误</span>
               <span className={diagnostics.some(d=>d.severity==='warning')?'text-warning':''}>{diagnostics.filter(d=>d.severity==='warning').length} 个警告</span>
@@ -344,8 +358,8 @@ export default function App() {
               {!diagnostics.length && !busy && result?.verdict === 'compile-error' && <div className="empty-diagnostics">请查看编译日志。</div>}
             </div>
           </>}
-          {bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
-          {bottomTab==='input'&&<div className="sample-panel">
+          {bottomOpen&&bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
+          {bottomOpen&&bottomTab==='input'&&<div className="sample-panel">
             <div className="sample-input-group">
               <label title="使用面板右侧的编译运行提交样例输入">样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
               {compareExpected && <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>}
@@ -362,7 +376,7 @@ export default function App() {
         <div className="panel-heading"><span><BookOpen size={15} />运行详情</span></div>
         <div className="learning-scroll">
           {sample && <p className="practice-description">{sample.statement}</p>}
-          {sample && workspace && <button className="secondary" onClick={() => setBottomTab('input')}>查看测试样例</button>}
+          {sample && workspace && <button className="secondary" onClick={() => showCompilerTab('input')}>查看测试样例</button>}
           {result && <div className="evidence-card"><div><span>退出码</span><code>{result.exitCode ?? '—'}</code></div><div><span>用时</span><code>{result.durationMs} ms</code></div>{evidenceStale && <p className="stale-evidence">代码已修改，请重新运行。</p>}</div>}
         </div>
       </aside>}
@@ -373,7 +387,15 @@ export default function App() {
         getSelection={() => sourceFile ? editor.current?.selection() : undefined}
         onClose={() => setTutorOpen(false)} onPreview={showEdit} />
     </div>
-    <footer className="status-bar"><span><span className={`status-dot ${busy ? 'working' : ''}`} />{busy ? phase : '就绪'}</span><span>{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span><span className="spacer" />{active && <><span>行 {position[0]}，列 {position[1]}</span><span>UTF-8</span><span>{active.path.endsWith('.c') ? 'C' : /\.(cpp|cc|cxx|h|hpp)$/.test(active.path) ? 'C++' : '文本'}</span></>}<span>v{version}</span></footer>
+    <footer className="status-bar">
+      <span className="workbench-state"><span className={`status-dot ${busy ? 'working' : ''}`} />{busy ? phase : '就绪'}</span>
+      <span className="compiler-state">{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span>
+      {(saving || dirtyCount > 0) && <span className="save-status">{saving ? '正在保存…' : `${dirtyCount} 个文件未保存`}</span>}
+      <span className="spacer" />
+      {active && <><span>行 {position[0]}，列 {position[1]}</span><span className="status-encoding">UTF-8</span><span>{active.path.endsWith('.c') ? 'C' : /\.(cpp|cc|cxx|h|hpp)$/.test(active.path) ? 'C++' : '文本'}</span></>}
+      <div className="font-controls"><button aria-label="减小编辑器字号" title="减小编辑器字号" disabled={settings.fontSize<=11} onClick={()=>commandRef.current('font-out')}>A−</button><span>{settings.fontSize}</span><button aria-label="增大编辑器字号" title="增大编辑器字号" disabled={settings.fontSize>=32} onClick={()=>commandRef.current('font-in')}>A+</button></div>
+      <div className="zoom-controls"><button aria-label="缩小界面" title="缩小界面 (Ctrl+-)" disabled={settings.uiZoom<=75} onClick={()=>commandRef.current('zoom-out')}>−</button><button aria-label="重置界面缩放" title="重置界面缩放 (Ctrl+0)" onClick={()=>commandRef.current('zoom-reset')}>{settings.uiZoom}%</button><button aria-label="放大界面" title="放大界面 (Ctrl++)" disabled={settings.uiZoom>=150} onClick={()=>commandRef.current('zoom-in')}>+</button></div>
+    </footer>
     {toast && <div role="alert" className={`toast ${toast.error ? 'error-toast' : ''}`}>{toast.error ? <CircleAlert size={17} /> : <Check size={17} />}<span>{toast.message}</span><button aria-label="关闭通知" onClick={() => setToast(null)}><X size={16} /></button></div>}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div className="modal-heading"><h2 id="modal-title">{modal.type === 'new' ? '新建文件' : modal.type === 'folder' ? '新建文件夹' : modal.type === 'rename' ? '重命名' : modal.type === 'save-as' ? '另存为工程文件' : modal.type === 'restore' ? '还原历史版本' : '保存修改？'}</h2><button aria-label="关闭对话框" onClick={() => setModal(null)}><X size={18} /></button></div>

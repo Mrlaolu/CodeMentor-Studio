@@ -21,7 +21,38 @@ import {configureCompletion} from './completion';
 monaco.editor.defineTheme('codementor-dark', {
   base: 'vs-dark', inherit: true,
   rules: [{ token: 'comment', foreground: '788794', fontStyle: 'italic' }, { token: 'keyword', foreground: 'C8A6E8' }, { token: 'string', foreground: 'C0D392' }, { token: 'number', foreground: 'E0B980' }],
-  colors: { 'editor.background': '#171A20', 'editor.foreground': '#D9E0E8', 'editorLineNumber.foreground': '#56606F', 'editorLineNumber.activeForeground': '#A9B7CA', 'editor.lineHighlightBackground': '#1D222A', 'editor.selectionBackground': '#304B57', 'editorCursor.foreground': '#8ED9C5', 'editorIndentGuide.background1': '#29303A' },
+  colors: { 'editor.background': '#191C23', 'editor.foreground': '#D9E0E8', 'editorLineNumber.foreground': '#8693A6', 'editorLineNumber.activeForeground': '#DFE7F4', 'editor.lineHighlightBackground': '#232935', 'editor.selectionBackground': '#365381', 'editorCursor.foreground': '#9CBFFF', 'editorIndentGuide.background1': '#353D4A' },
+});
+monaco.editor.defineTheme('codementor-light', {
+  base: 'vs',
+  inherit: true,
+  rules: [
+    { token: 'comment', foreground: '476C57' },
+    { token: 'keyword', foreground: '1D52AA' },
+    { token: 'keyword.directive', foreground: '754598' },
+    { token: 'string', foreground: 'A3304B' },
+    { token: 'number', foreground: '2A715D' },
+  ],
+  colors: {
+    'editor.background': '#FFFFFF',
+    'editor.foreground': '#242934',
+    'editorLineNumber.foreground': '#687688',
+    'editorLineNumber.activeForeground': '#30466C',
+    'editor.lineHighlightBackground': '#F2F6FC',
+    'editor.lineHighlightBorder': '#F2F6FC',
+    'editor.selectionBackground': '#CDE0FF',
+    'editor.inactiveSelectionBackground': '#E1EBFB',
+    'editorCursor.foreground': '#1D5FCF',
+    'editorIndentGuide.background1': '#DFE4EB',
+    'editorIndentGuide.activeBackground1': '#A8B8CE',
+    'editorWidget.background': '#F7F8FA',
+    'editorWidget.border': '#CBD3DF',
+    'editorSuggestWidget.selectedBackground': '#E6EFFF',
+    'editorError.foreground': '#A82738',
+    'editorWarning.foreground': '#835318',
+    'diffEditor.insertedTextBackground': '#5DB98440',
+    'diffEditor.removedTextBackground': '#D775803A',
+  },
 });
 const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
@@ -47,7 +78,27 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
     const language = /\.(c|cpp|cc|cxx|h|hpp)$/i.test(path) ? 'cpp' : path.endsWith('.md') ? 'markdown' : 'plaintext';
     let model = models.get(id);
     if (!model) { model = monaco.editor.createModel(value, language, monaco.Uri.from({scheme:'inmemory',authority:'project',path:'/'+id,query:new URLSearchParams({file:path}).toString()})); models.set(id, model); }
-    const options: monaco.editor.IStandaloneEditorConstructionOptions = { model, automaticLayout: true, fontFamily: 'Consolas, "Courier New", monospace', fontSize: settings.fontSize, wordBasedSuggestions:settings.completionEnabled?'currentDocument':'off',quickSuggestions:settings.completionEnabled, suggestOnTriggerCharacters:settings.completionEnabled,minimap: { enabled: false }, padding: { top: 20, bottom: 20 }, scrollBeyondLastLine: false, smoothScrolling: true, tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', bracketPairColorization: { enabled: true }, wordWrap: 'off', ariaLabel: `代码编辑器 ${path}`, fixedOverflowWidgets: true };
+    const options: monaco.editor.IStandaloneEditorConstructionOptions = {
+      model,
+      automaticLayout: true,
+      theme: `codementor-${settings.theme}`,
+      fontFamily: getComputedStyle(container.current).getPropertyValue('--code-font').trim(),
+      fontSize: settings.fontSize,
+      wordBasedSuggestions: settings.completionEnabled ? 'currentDocument' : 'off',
+      quickSuggestions: settings.completionEnabled,
+      suggestOnTriggerCharacters: settings.completionEnabled,
+      minimap: { enabled: false },
+      padding: { top: 10, bottom: 12 },
+      scrollBeyondLastLine: false,
+      smoothScrolling: true,
+      tabSize: 4,
+      insertSpaces: true,
+      renderWhitespace: 'selection',
+      bracketPairColorization: { enabled: true },
+      wordWrap: 'off',
+      ariaLabel: `代码编辑器 ${path}`,
+      fixedOverflowWidgets: true,
+    };
     let originalModel: monaco.editor.ITextModel | undefined;
     let proposalModel: monaco.editor.ITextModel | undefined;
     let diffModel: monaco.editor.IDiffEditorViewModel | undefined;
@@ -96,7 +147,8 @@ export default function Editor({ id, path, value, settings, diagnostics, origina
   }, [id, original, proposal]);
   useEffect(() => { const model = models.get(id); if (model && model.getValue() !== value) model.setValue(value); }, [id, value]);
   useEffect(() => {
-    configureCompletion(settings);monaco.editor.setTheme(settings.theme === 'dark' ? 'codementor-dark' : 'vs');
+    configureCompletion(settings);
+    monaco.editor.setTheme(`codementor-${settings.theme}`);
     const options={fontSize:settings.fontSize,wordBasedSuggestions:settings.completionEnabled?'currentDocument' as const:'off' as const,quickSuggestions:settings.completionEnabled,suggestOnTriggerCharacters:settings.completionEnabled};
     editor.current?.updateOptions(options);diff.current?.updateOptions(options);
   }, [id, settings.theme, settings.fontSize,settings.completionEnabled, original, proposal]);

@@ -1,18 +1,92 @@
-.compiler-panel{height:220px;background:var(--panel)}
-.compile-summary{display:flex;align-items:center;gap:16px;min-height:30px;padding:5px 16px;border-bottom:1px solid var(--line);font-size:calc(10px * var(--ui-font-factor,1));color:var(--muted)}
-.compile-summary>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.diagnostic-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:calc(11px * var(--ui-font-factor,1));text-align:left}
-.diagnostic-table thead{position:sticky;top:0;background:var(--panel-alt);z-index:1}
-.diagnostic-table th{height:29px;padding:5px 10px;font-weight:500;color:var(--muted);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
-.diagnostic-table .diagnostic{display:table-row;width:auto;border:0;padding:0;font-size:calc(11px * var(--ui-font-factor,1));cursor:pointer}
-.diagnostic-table .diagnostic td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.65;overflow-wrap:anywhere}
-.diagnostic-table .diagnostic td:first-child{color:#a6bad0}
-.diagnostic-table .diagnostic.error td:last-child{color:var(--error)}
-.diagnostic-table .diagnostic.warning td:last-child{color:var(--warning)}
-.diagnostic-table .diagnostic:hover,.diagnostic-table .diagnostic:focus{background:var(--hover);outline:0}
-.severity-badge{font-size:calc(10px * var(--ui-font-factor,1));border-radius:3px;padding:2px 5px;white-space:nowrap;background:var(--hover)}
-.severity-badge.error{color:var(--error);background:#472d36}.severity-badge.warning{color:var(--warning);background:#3e3625}
-.compile-log{margin:0;flex:1;overflow:auto;min-height:0;padding:12px 16px;font:var(--code-font-size,14px)/1.8 var(--code-font);color:var(--text);background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.compiler-panel .empty-diagnostics{padding:16px;font-size:calc(11px * var(--ui-font-factor,1))}
-[data-theme=light] .severity-badge.error{background:#f7e3e6}[data-theme=light] .severity-badge.warning{background:#f5ebd7}
-[data-theme=light] .diagnostic-table .diagnostic td:first-child{color:#4b6757}
+.compiler-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: clamp(148px, 25vh, 244px);
+  max-height: 50%;
+  overflow: hidden;
+  resize: vertical;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.compiler-panel.collapsed { height: auto; resize: none; }
+.bottom-heading {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  min-height: 35px;
+  padding: 0 8px 0 13px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.collapsed .bottom-heading { border-bottom: 0; }
+.bottom-heading > button:not(.icon-button) {
+  align-self: stretch;
+  padding: 3px 2px 1px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bottom-heading > button.active { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.bottom-heading .icon-button + .icon-button { margin-left: -8px; }
+.count { padding: 0 5px; border-radius: 9px; background: var(--panel-alt); font-size: .83em; }
+.count.error { color: var(--error); background: var(--error-bg); }
+.execution-state { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: .91em; white-space: nowrap; }
+.execution-state.success { color: var(--success); }
+.execution-state.warning { color: var(--warning); }
+.compile-summary {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 4px 13px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .91em;
+  white-space: nowrap;
+}
+.compile-summary > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.diagnostic-list { flex: 1; overflow: auto; }
+.diagnostic-table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: .94em; }
+.diagnostic-table thead { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.diagnostic-table th { padding: 5px 9px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 600; }
+.diagnostic-table .diagnostic { cursor: pointer; }
+.diagnostic-table td { padding: 5px 9px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.55; overflow-wrap: anywhere; }
+.diagnostic-table td:first-child { color: var(--file); }
+.diagnostic.error td:last-child { color: var(--error); }
+.diagnostic.warning td:last-child { color: var(--warning); }
+.diagnostic:hover, .diagnostic:focus-visible { background: var(--hover); }
+.diagnostic:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.severity-badge { padding: 2px 5px; border-radius: 4px; background: var(--hover); font-size: .92em; white-space: nowrap; }
+.severity-badge.error { color: var(--error); background: var(--error-bg); }
+.severity-badge.warning { color: var(--warning); background: var(--warning-bg); }
+.compile-log { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 9px 13px; font: var(--code-font-size)/1.6 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.empty-diagnostics { padding: 10px 13px; color: var(--muted); }
+
+.sample-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  flex: 1;
+  overflow: auto;
+  padding: 9px 12px;
+}
+.sample-input-group, .sample-output-group { display: flex; flex-direction: column; gap: 5px; }
+.sample-panel label:not(.sample-compare) { display: flex; flex-direction: column; flex: 1; gap: 4px; }
+.sample-panel textarea { flex: 1; width: 100%; min-height: 26px; padding: 4px 6px; font: var(--code-font-size)/1.55 var(--code-font); }
+.sample-output-group textarea { background: var(--panel); }
+.sample-stderr { max-height: 44%; overflow: auto; margin: 0; color: var(--error); font: var(--code-font-size)/1.5 var(--code-font); white-space: pre-wrap; }
+.sample-actions { display: flex; flex-direction: column; gap: 5px; justify-content: center; font-size: .9em; }
+.sample-compare { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.sample-compare input { margin: 0; }
+
+@media (max-width: 760px) {
+  .bottom-heading { gap: 7px; padding-inline: 7px; }
+  .bottom-heading .icon-button + .icon-button { margin-left: -5px; }
+  .execution-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .compile-summary, .diagnostic-table :is(th, td) { padding-inline: 5px; }
+  .sample-panel { gap: 6px; padding: 6px; }
+}

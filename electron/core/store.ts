@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Settings, LearningEvent } from '../../shared/types';
 
-export const defaults: Settings = { compilerCpp: '', compilerC: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'dark', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+export const defaults: Settings = { compilerCpp: '', compilerC: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 export class Store {
   value: Settings = { ...defaults, recentWorkspaces: [] };
   trusted = new Set<string>();
