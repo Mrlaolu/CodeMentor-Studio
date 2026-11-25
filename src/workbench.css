@@ -107,13 +107,21 @@
 .code-icon, .file-tab > button:first-child svg { color: var(--file); }
 .header-icon { color: var(--header-file); }
 .folder-icon, .recent-project svg { color: var(--folder); }
-.file-actions {
-  display: flex;
-  justify-content: space-between;
-  padding: 4px 9px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
+.explorer-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 142px;
+  max-width: calc(100vw - 8px);
+  padding: 4px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 6px 18px var(--shadow);
+  outline: none;
 }
+.explorer-menu button { display: flex; width: 100%; min-height: 27px; justify-content: flex-start; gap: 9px; padding: 4px 9px; white-space: nowrap; }
+.explorer-menu button:focus-visible, .explorer-menu button:not(:disabled):hover { background: var(--accent-bg); }
+.explorer-menu svg { flex-shrink: 0; }
 .explorer-recent { padding: 6px; }
 .recent-project { justify-content: flex-start; width: 100%; text-align: left; overflow-wrap: anywhere; }
 .recent-project svg, .history-item svg { flex-shrink: 0; }

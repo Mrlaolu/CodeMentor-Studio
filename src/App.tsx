@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Check, ChevronDown, ChevronRight, CircleAlert, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, PanelRightClose, PanelRightOpen, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { BookOpen, Bot, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
+import ExplorerMenu from './ExplorerMenu';
 import TutorPanel, { type ProposedEdit } from './TutorPanel';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
@@ -14,15 +15,29 @@ type CompilerTab = 'log' | 'input' | 'diagnostics';
 type Modal = { type: 'new' | 'folder' | 'rename' | 'save-as'; value: string; path?: string } | { type: 'close'; path: string } | { type: 'restore'; content: string } | null;
 const verdictText: Record<NonNullable<RunEvent['verdict']>, string> = { built: '编译成功', passed: '样例通过', 'wrong-answer': '输出不符', finished: '运行完成', 'compile-error': '编译失败', 'runtime-error': '运行异常', timeout: '已超时停止', stopped: '已停止', 'output-limit': '输出超过上限' };
 const flatten = (entries: FileEntry[]): FileEntry[] => entries.flatMap(e => e.directory ? [e, ...flatten(e.children ?? [])] : [e]);
+const containsPath = (root: string, path: string) => path === root || path.startsWith(root + '/');
+const parentFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+type FileMenu = { x: number; y: number; trigger: HTMLElement; entry?: FileEntry };
 
-function FileTree({ entries, active, selected, onOpen, onSelect, depth = 0 }: { entries: FileEntry[]; active: string; selected: string; onOpen: (path: string) => void; onSelect: (path: string) => void; depth?: number }) {
+function FileTree({ entries, active, selected, onOpen, onSelect, onMenu, depth = 0 }: {
+  entries: FileEntry[];
+  active: string;
+  selected: string;
+  onOpen: (path: string) => void;
+  onSelect: (path: string) => void;
+  onMenu: (event: MouseEvent<HTMLElement>, entry: FileEntry) => void;
+  depth?: number;
+}) {
   const [collapsed, setCollapsed] = useState<string[]>([]);
   return <>{entries.map(entry => <div key={entry.path}>
-    <button className={`tree-row ${selected === entry.path ? 'selected' : ''} ${active === entry.path ? 'active' : ''}`} style={{ paddingLeft: 12 + depth * 15 }} title={entry.path} onClick={() => { onSelect(entry.path); if (entry.directory) setCollapsed(old => old.includes(entry.path) ? old.filter(p => p !== entry.path) : [...old, entry.path]); else onOpen(entry.path); }}>
+    <button className={`tree-row ${selected === entry.path ? 'selected' : ''} ${active === entry.path ? 'active' : ''}`} style={{ paddingLeft: 12 + depth * 15 }} title={entry.path} aria-haspopup="menu"
+      onContextMenu={event => onMenu(event, entry)}
+      onClick={() => { onSelect(entry.path); if (entry.directory) setCollapsed(old => old.includes(entry.path) ? old.filter(p => p !== entry.path) : [...old, entry.path]); else onOpen(entry.path); }}>
       {entry.directory ? <>{collapsed.includes(entry.path) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<Folder size={15} className="folder-icon" /></> : <><span className="tree-spacer" /><FileCode2 size={15} className={/\.h(pp)?$/.test(entry.name) ? 'header-icon' : 'code-icon'} /></>}
       <span>{entry.name}</span>
     </button>
-    {entry.directory && !collapsed.includes(entry.path) && <FileTree entries={entry.children ?? []} active={active} selected={selected} onOpen={onOpen} onSelect={onSelect} depth={depth + 1} />}
+    {entry.directory && !collapsed.includes(entry.path) &&
+      <FileTree entries={entry.children ?? []} active={active} selected={selected} onOpen={onOpen} onSelect={onSelect} onMenu={onMenu} depth={depth + 1} />}
   </div>)}</>;
 }
 
@@ -35,6 +50,8 @@ export default function App() {
   const setTabs = (change: Tab[] | ((previous: Tab[]) => Tab[])) => setTabsState(previous => { const next = typeof change === 'function' ? change(previous) : change; tabsRef.current = next; return next; });
   const [activePath, setActivePath] = useState('');
   const [selected, setSelected] = useState('');
+  const [fileMenu, setFileMenu] = useState<FileMenu | null>(null);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState<'files' | 'history' | 'events'>('files');
   const [rightOpen, setRightOpen] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -89,7 +106,11 @@ export default function App() {
     try { unwrap(await api.settings(value)); }
     catch (error) { setSettings(unwrap(await api.settings())); throw error; }
   };
-  const refreshTree = async () => { const tree = unwrap(await api.tree()); setWorkspace(w => w ? { ...w, tree } : w); };
+  const refreshTree = async () => {
+    const root = workspaceRef.current?.root;
+    const tree = unwrap(await api.tree());
+    setWorkspace(current => current && current.root === root ? { ...current, tree } : current);
+  };
   const loadEvents = async () => setEvents(unwrap(await api.events()));
   const detect = async () => { setCompilerChecking(true); try { setCompilers(unwrap(await api.compiler())); } finally { setCompilerChecking(false); } };
   const refreshCompletion=async()=>setCompletionInfo(unwrap(await api.completionStatus()));
@@ -155,6 +176,7 @@ export default function App() {
   async function activate(w: WorkspaceInfo | null) {
     if (!w) return;
     setWorkspace(w); setTabs([]); setActivePath(''); setSelected(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file');
+    setFileMenu(null); setCopiedPath(null);
     setSampleStdout('');setSampleStderr('');setSampleResult(null);setCompareExpected(false);
     // Dispose old editor models after React unmounts the previous editor.
     setTimeout(() => disposeModels(flatten(w.tree).filter(e => !e.directory).map(e => w.root + '/' + e.path)), 0);
@@ -167,21 +189,38 @@ export default function App() {
     setSettings(unwrap(await api.settings()));
   }
   async function openWorkspace(recent?: string) { await saveAll(); api.setDirty(false); await activate(unwrap(await api.openWorkspace(recent))); }
-  function newModal(type: 'new' | 'folder' | 'rename' | 'save-as') {
+  function showFileMenu(event: MouseEvent<HTMLElement>, entry?: FileEntry) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (entry) setSelected(entry.path);
+    setFileMenu({ entry, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+  }
+  function newModal(type: 'new' | 'folder' | 'rename' | 'save-as', target = selected) {
     setModalError('');
-    const entry = workspace ? flatten(workspace.tree).find(e => e.path === selected) : null;
-    const parent = entry?.directory ? entry.path + '/' : selected.includes('/') ? selected.slice(0, selected.lastIndexOf('/') + 1) : '';
-    setModal({ type, value: type === 'rename' ? selected : parent + (type === 'folder' ? 'include' : type === 'save-as' ? 'copy.cpp' : 'untitled.cpp'), path: type === 'rename' ? selected : activePath });
+    const entry = workspace ? flatten(workspace.tree).find(e => e.path === target) : null;
+    const parent = entry?.directory ? entry.path : parentFolder(target);
+    const name = type === 'folder' ? 'include' : type === 'save-as' ? 'copy.cpp' : 'untitled.cpp';
+    setModal({ type, value: type === 'rename' ? target : parent ? parent + '/' + name : name, path: type === 'rename' ? target : activePath });
   }
   async function submitModal() {
     if (!modal || modal.type === 'close' || modal.type === 'restore') return;
     try {
-      const value = modal.value.trim();
+      const value = modal.value.trim().replace(/\\/g, '/');
       if (modal.type === 'rename') {
-        await saveAll(); unwrap(await api.renameEntry(modal.path!, value));
-        setTabs(previous => previous.filter(t => t.path !== modal.path && !t.path.startsWith(modal.path! + '/')));
-        if (activePath === modal.path || activePath.startsWith(modal.path! + '/')) setActivePath('');
-        await refreshTree(); if (!flatten(workspace!.tree).find(e => e.path === modal.path)?.directory) await openFile(value); setSelected(value);
+        const source = modal.path!;
+        const renamePath = (p: string) => containsPath(source, p) ? value + p.slice(source.length) : p;
+        await saveAll();
+        unwrap(await api.renameEntry(source, value));
+        setTabs(previous => previous.map(tab => {
+          const path = renamePath(tab.path);
+          return path === tab.path ? tab : { ...tab, path };
+        }));
+        setActivePath(renamePath);
+        setCopiedPath(previous => previous === null ? null : renamePath(previous));
+        setSelected(value);
+        const root = workspace!.root;
+        setTimeout(() => disposeModels(tabsRef.current.map(tab => root + '/' + tab.path)), 0);
+        await refreshTree();
       } else {
         unwrap(await api.createEntry(value, modal.type === 'folder'));
         if (modal.type === 'save-as') {
@@ -196,10 +235,29 @@ export default function App() {
   }
   function discardTab(p: string) { const next = tabsRef.current.filter(t => t.path !== p); setTabs(next); if (activePath === p) setActivePath(next.at(-1)?.path ?? ''); setModal(null); setTimeout(() => disposeModels(next.map(t => workspace!.root + '/' + t.path)), 0); }
   function closeTab(p: string) { const tab = tabsRef.current.find(t => t.path === p); if (tab && tab.content !== tab.saved) setModal({ type: 'close', path: p }); else discardTab(p); }
-  async function trash() {
-    if (!selected) return;
-    if (tabsRef.current.some(t => (t.path === selected || t.path.startsWith(selected + '/')) && t.content !== t.saved)) throw new Error('请先保存或关闭待删除文件的修改。');
-    if (unwrap(await api.trashEntry(selected))) { const removed = tabsRef.current.filter(t => t.path === selected || t.path.startsWith(selected + '/')); for (const t of removed) discardTab(t.path); setSelected(''); await refreshTree(); }
+  async function pasteEntry(entry?: FileEntry) {
+    if (!copiedPath || !workspace) return;
+    const root = workspace.root;
+    const destination = entry?.directory ? entry.path : parentFolder(entry?.path ?? '');
+    const pasted = unwrap(await api.copyEntry(copiedPath, destination));
+    if (workspaceRef.current?.root !== root) return;
+    await refreshTree();
+    if (workspaceRef.current?.root !== root) return;
+    setFilter('');
+    setSelected(pasted);
+    notify(`已粘贴 ${pasted}`);
+  }
+  async function trash(path: string) {
+    if (tabsRef.current.some(t => containsPath(path, t.path) && t.content !== t.saved)) throw new Error('请先保存或关闭待删除文件的修改。');
+    if (!unwrap(await api.trashEntry(path))) return;
+    const remaining = tabsRef.current.filter(t => !containsPath(path, t.path));
+    setTabs(remaining);
+    setActivePath(previous => containsPath(path, previous) ? remaining.at(-1)?.path ?? '' : previous);
+    setSelected(previous => containsPath(path, previous) ? '' : previous);
+    setCopiedPath(previous => previous && containsPath(path, previous) ? null : previous);
+    const root = workspace!.root;
+    setTimeout(() => disposeModels(tabsRef.current.map(tab => root + '/' + tab.path)), 0);
+    await refreshTree();
   }
   async function reload() {
     if (!active) return;
@@ -264,6 +322,7 @@ export default function App() {
   useEffect(() => api?.onCommand(name => commandRef.current(name)), []);
   useEffect(() => { const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') { setModal(null); setSettingsOpen(false); setToast(null); } }; window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler); }, []);
   const treeEntries = !filter ? workspace?.tree ?? [] : flatten(workspace?.tree ?? []).filter(e => !e.directory && e.path.toLowerCase().includes(filter.toLowerCase())).map(e => ({ ...e, name: e.path }));
+  const menuEntry = fileMenu?.entry;
 
   return <div className="app-shell">
     <header className="app-header">
@@ -300,10 +359,12 @@ export default function App() {
         <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>
         {sidebar === 'files' && <>
           {workspace ? <>
-            <div className="project-caption"><ChevronDown size={13} /><span title={workspace.root}>{workspace.name}</span><span className="spacer" /><button aria-label="新建文件" title="新建文件" disabled={busy} onClick={() => newModal('new')}><FilePlus2 size={14} /></button><button aria-label="新建文件夹" title="新建文件夹" disabled={busy} onClick={() => newModal('folder')}><FolderPlus size={14} /></button></div>
+            <div className="project-caption" onContextMenu={event => showFileMenu(event)}><ChevronDown size={13} /><span title={workspace.root}>{workspace.name}</span><span className="spacer" /><button aria-label="新建文件" title="新建文件" disabled={busy} onClick={() => newModal('new')}><FilePlus2 size={14} /></button><button aria-label="新建文件夹" title="新建文件夹" disabled={busy} onClick={() => newModal('folder')}><FolderPlus size={14} /></button></div>
             <div className="tree-filter"><Search size={13} /><input aria-label="筛选工程文件" placeholder="筛选文件…" value={filter} onChange={e => setFilter(e.target.value)} /></div>
-            <div className="file-tree"><FileTree key={workspace.root} entries={treeEntries} active={activePath} selected={selected} onSelect={setSelected} onOpen={p => void attempt(() => openFile(p))} />{!treeEntries.length && <p className="empty-note">{filter ? '没有匹配的文件' : '工程还是空的，创建第一个源文件。'}</p>}</div>
-            <div className="file-actions"><button disabled={!selected || busy} onClick={() => newModal('rename')}>重命名</button><button disabled={!selected || busy} title="移到回收站" aria-label="删除选中文件" onClick={() => void attempt(trash)}><Trash2 size={14} /></button></div>
+            <div className="file-tree" onContextMenu={event => showFileMenu(event)}>
+              <FileTree key={workspace.root} entries={treeEntries} active={activePath} selected={selected} onSelect={setSelected} onMenu={showFileMenu} onOpen={p => void attempt(() => openFile(p))} />
+              {!treeEntries.length && <p className="empty-note">{filter ? '没有匹配的文件' : '工程还是空的，创建第一个源文件。'}</p>}
+            </div>
           </> : settings.recentWorkspaces.length > 0 && <div className="explorer-recent" role="group" aria-label="最近工程">
             {settings.recentWorkspaces.map(p => <button className="recent-project" key={p} title={p} onClick={() => void attempt(() => openWorkspace(p))}><Folder size={14} />{p.split(/[\\/]/).at(-1)}</button>)}
           </div>}
@@ -387,6 +448,14 @@ export default function App() {
         getSelection={() => sourceFile ? editor.current?.selection() : undefined}
         onClose={() => setTutorOpen(false)} onPreview={showEdit} />
     </div>
+    {fileMenu && <ExplorerMenu x={fileMenu.x} y={fileMenu.y} trigger={fileMenu.trigger} onDismiss={() => setFileMenu(null)} items={[
+      ...(menuEntry ? [{ label: '复制', icon: <Copy size={15} />, disabled: busy, run: () => { setCopiedPath(menuEntry.path); notify(`已复制 ${menuEntry.path}`); } }] : []),
+      { label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: busy || !copiedPath, run: () => void attempt(() => pasteEntry(menuEntry)) },
+      ...(menuEntry ? [
+        { label: '重命名', icon: <Pencil size={15} />, disabled: busy, run: () => newModal('rename', menuEntry.path) },
+        { label: '删除', icon: <Trash2 size={15} />, disabled: busy, danger: true, run: () => void attempt(() => trash(menuEntry.path)) },
+      ] : []),
+    ]} />}
     <footer className="status-bar">
       <span className="workbench-state"><span className={`status-dot ${busy ? 'working' : ''}`} />{busy ? phase : '就绪'}</span>
       <span className="compiler-state">{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span>

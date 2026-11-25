@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FileData, FileEntry, Snapshot } from '../../shared/types';
@@ -6,6 +6,22 @@ import type { FileData, FileEntry, Snapshot } from '../../shared/types';
 export const hashText = (text: string) => createHash('sha256').update(text).digest('hex');
 const MAX_FILE = 2 * 1024 * 1024;
 const excluded = new Set(['.git', '.codementor', 'node_modules', 'build', 'dist', '.idea']);
+
+async function copyFolderContents(from: string, to: string) {
+  for (const name of await fs.readdir(from)) {
+    if (excluded.has(name.toLowerCase())) continue;
+    const source = path.join(from, name);
+    const target = path.join(to, name);
+    const entry = await fs.lstat(source);
+    if (entry.isDirectory()) {
+      await fs.mkdir(target);
+      await copyFolderContents(source, target);
+    } else if (entry.isFile()) {
+      await fs.copyFile(source, target, constants.COPYFILE_EXCL);
+    }
+  }
+}
+
 export class Workspace {
   private constructor(public readonly root: string, private readonly historyRoot: string) {}
   static async open(root: string, dataRoot: string) {
@@ -93,6 +109,47 @@ export class Workspace {
     const exists = await fs.lstat(to).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
     if (exists) throw new Error('目标名称已经存在。');
     await fs.rename(from, to);
+  }
+  async copy(input: string, directory: string) {
+    if (typeof directory !== 'string') throw new Error('无效的粘贴位置。');
+    const from = await this.resolve(input);
+    const parent = directory === '' ? this.root : await this.resolve(directory);
+    if (!(await fs.stat(parent)).isDirectory()) throw new Error('请选择要粘贴到的文件夹。');
+    const source = await fs.lstat(from);
+    if (!source.isFile() && !source.isDirectory()) throw new Error('只能复制普通文件和文件夹。');
+    const folder = source.isDirectory();
+    const relativeParent = path.relative(from, parent);
+    if (folder && (!relativeParent || (!path.isAbsolute(relativeParent) && relativeParent !== '..' && !relativeParent.startsWith('..' + path.sep)))) {
+      throw new Error('不能将文件夹粘贴到自己或其子文件夹中。');
+    }
+    const base = path.basename(from);
+    const extension = folder ? '' : path.extname(base);
+    const stem = path.basename(base, extension);
+
+    for (let attempt = 0; ; attempt++) {
+      const suffix = attempt === 0 ? '' : attempt === 1 ? ' - 副本' : ` - 副本 ${attempt}`;
+      const name = stem + suffix + extension;
+      const copied = directory ? directory.replace(/\\/g, '/') + '/' + name : name;
+      this.relative(copied);
+      const target = path.join(parent, name);
+      try {
+        if (folder) await fs.mkdir(target);
+        else await fs.copyFile(from, target, constants.COPYFILE_EXCL);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw error;
+      }
+      if (folder) {
+        try {
+          await copyFolderContents(from, target);
+        } catch (error) {
+          // Only clean up the directory just created under the authorized workspace.
+          await this.resolve(copied).then(absolute => fs.rm(absolute, { recursive: true, force: true })).catch(() => {});
+          throw error;
+        }
+      }
+      return copied;
+    }
   }
   async history(input: string): Promise<Snapshot[]> {
     await this.resolve(input);

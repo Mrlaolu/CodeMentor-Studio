@@ -55,6 +55,7 @@ export interface DesktopAPI {
   saveFile(path: string, content: string, expectedHash: string): Promise<Result<FileData>>;
   createEntry(path: string, directory: boolean): Promise<Result<void>>;
   renameEntry(path: string, target: string): Promise<Result<void>>;
+  copyEntry(path: string, directory: string): Promise<Result<string>>;
   trashEntry(path: string): Promise<Result<boolean>>;
   history(path: string): Promise<Result<Snapshot[]>>;
   settings(value?: Partial<Settings>): Promise<Result<Settings>>;

@@ -49,6 +49,24 @@ test('file creation and rename reject an existing destination', async t => {
   await assert.rejects(() => ws.rename('a.cpp', 'b.cpp'), /已经存在/);
   assert.equal((await ws.tree()).length, 2);
 });
+test('workspace copy keeps original files, creates unique names and skips folder junctions', async t => {
+  const { ws, root, project } = await fixture(t);
+  await fs.mkdir(path.join(project, 'src'));
+  const binary = Buffer.from([0, 1, 255]);
+  await fs.writeFile(path.join(project, 'src', 'data.bin'), binary);
+  const external = path.join(root, 'external');
+  await fs.mkdir(external);
+  await fs.symlink(external, path.join(project, 'src', 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  const copies = await Promise.all([ws.copy('src/data.bin', 'src'), ws.copy('src/data.bin', 'src')]);
+  assert.deepEqual(copies.sort(), ['src/data - 副本 2.bin', 'src/data - 副本.bin']);
+  assert.equal(await ws.copy('src', ''), 'src - 副本');
+  assert.deepEqual(await fs.readFile(path.join(project, 'src - 副本', 'data.bin')), binary);
+  await assert.rejects(() => fs.lstat(path.join(project, 'src - 副本', 'link')), { code: 'ENOENT' });
+  await assert.rejects(() => ws.copy('src', 'src'), /自己/);
+  await assert.rejects(() => ws.copy('src/data.bin', 'src/link'), /链接/);
+  await assert.rejects(() => ws.copy('src/data.bin', '../external'), /无效/);
+});
 test('binary, non-UTF8 and oversized files fail without rewriting bytes', async t => {
   const { ws, project } = await fixture(t);
   await fs.writeFile(path.join(project, 'binary.dat'), Buffer.from([0,1,2]));

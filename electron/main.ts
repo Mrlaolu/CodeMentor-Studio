@@ -66,6 +66,7 @@ function setupIPC() {
   handle('file:save', async (p: string, c: string, h: string) => { const value = await current().save(p,c,h); await store.event('file.save', '保存代码版本', p); return value; });
   handle('file:create', (p: string,d: boolean) => { idle(); return current().create(p, d === true); });
   handle('file:rename', (p: string,t: string) => { idle(); return current().rename(p,t); });
+  handle('file:copy', (p: string, directory: string) => { idle(); return current().copy(p, directory); });
   handle('file:trash', async (p: string) => {
     idle(); const absolute = await current().resolve(p);
     const decision = await dialog.showMessageBox(window, { type: 'question', title: '移到回收站', message: `将“${p}”移到回收站？`, buttons: ['取消','移到回收站'], defaultId: 0, cancelId: 0 });

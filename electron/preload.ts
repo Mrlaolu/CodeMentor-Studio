@@ -16,6 +16,7 @@ const api: DesktopAPI = {
   tree: () => invoke('workspace:tree'),
   readFile: p => invoke('file:read', p), saveFile: (p,c,h) => invoke('file:save', p,c,h),
   createEntry: (p,d) => invoke('file:create', p,d), renameEntry: (p,t) => invoke('file:rename', p,t),
+  copyEntry: (p, directory) => invoke('file:copy', p, directory),
   trashEntry: p => invoke('file:trash', p), history: p => invoke('file:history', p),
   settings: value => invoke('settings', value), compiler: () => invoke('compiler:detect'),
   browseCompiler: kind => invoke('compiler:browse', kind), run: request => invoke('run:start', request),

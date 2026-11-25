@@ -13,6 +13,10 @@ async function selectDirectory(directory: string) {
   await app.evaluate(({ dialog }, target) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [target] })) as typeof dialog.showOpenDialog; }, directory);
 }
 async function openProject() { await selectDirectory(project); await page.getByRole('button',{name:'打开工程',exact:true}).click(); await expect(page.getByRole('tab',{name:'main.cpp'})).toBeVisible(); }
+async function fileMenu(name: string) {
+  await page.getByRole('button', { name, exact: true }).click({ button: 'right' });
+  return page.getByRole('menu', { name: '资源管理器操作' });
+}
 async function edit(text: string) {
   await page.bringToFront();
   await expect.poll(()=>page.evaluate(()=>document.hasFocus())).toBe(true);
@@ -82,15 +86,45 @@ test('new file/folder, rename, dirty close and editor search are functional', as
   await openProject(); await page.getByRole('button',{name:'新建文件夹',exact:true}).click(); await page.getByRole('textbox',{name:'文件路径'}).fill('include'); await page.getByRole('button',{name:'确定',exact:true}).click();
   await expect(page.getByRole('button',{name:'include',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'新建文件',exact:true}).click(); await page.getByRole('textbox',{name:'文件路径'}).fill('include/helper.h'); await page.getByRole('button',{name:'确定',exact:true}).click(); await expect(page.getByRole('tab',{name:'helper.h'})).toBeVisible();
-  await edit('#pragma once\n'); await page.getByRole('button',{name:/^保存/}).click(); await page.getByRole('button',{name:'重命名',exact:true}).click(); await page.getByRole('textbox',{name:'文件路径'}).fill('include/math.h'); await page.getByRole('button',{name:'确定',exact:true}).click(); await expect(page.getByRole('tab',{name:'math.h'})).toBeVisible();
+  await edit('#pragma once\n'); await page.getByRole('button',{name:/^保存/}).click(); await (await fileMenu('helper.h')).getByRole('menuitem', { name: '重命名' }).click(); await page.getByRole('textbox',{name:'文件路径'}).fill('include/math.h'); await page.getByRole('button',{name:'确定',exact:true}).click(); await expect(page.getByRole('tab',{name:'math.h'})).toBeVisible();
   expect((await fs.readFile(path.join(project,'include','math.h'),'utf8')).replace(/\r\n/g,'\n')).toBe('#pragma once\n');
   await page.getByRole('tab',{name:'main.cpp'}).click(); await page.keyboard.press('Control+f'); await expect(page.locator('.find-widget')).toBeVisible(); await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox',{name:'自动保存',exact:true}).uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
   await edit('// unsaved'); await page.getByRole('button',{name:'关闭 main.cpp',exact:true}).click(); await expect(page.getByRole('dialog')).toContainText('保存修改？'); await page.getByRole('button',{name:'放弃修改',exact:true}).click();
   expect(await fs.readFile(path.join(project,'main.cpp'),'utf8')).toBe(examples[0].files['main.cpp']);
-  await page.getByRole('button',{name:'删除选中文件',exact:true}).click();
+  await (await fileMenu('math.h')).getByRole('menuitem', { name: '删除' }).click();
   await expect.poll(()=>fs.access(path.join(project,'include','math.h')).then(()=>true,()=>false)).toBe(false);
   await expect(page.getByRole('tab',{name:'math.h'})).toHaveCount(0);
+});
+test('explorer copies files and folders through its context menu without opening another tab', async () => {
+  await fs.mkdir(path.join(project, 'include'));
+  await fs.writeFile(path.join(project, 'include', 'item.h'), '#pragma once\n');
+  await openProject();
+  await expect(page.locator('.file-actions')).toHaveCount(0);
+  const menu = await fileMenu('item.h');
+  await expect(menu.getByRole('menuitem', { name: '粘贴' })).toBeDisabled();
+  await page.screenshot({ path: 'artifacts/explorer-context-menu.png' });
+  await menu.getByRole('menuitem', { name: '复制' }).click();
+  await expect(page.getByRole('tab', { name: 'item.h', exact: true })).toHaveCount(0);
+  await (await fileMenu('include')).getByRole('menuitem', { name: '粘贴' }).click();
+  await expect(page.getByRole('button', { name: 'item - 副本.h', exact: true })).toBeVisible();
+  expect(await fs.readFile(path.join(project, 'include', 'item - 副本.h'), 'utf8')).toBe('#pragma once\n');
+  await (await fileMenu('include')).getByRole('menuitem', { name: '复制' }).click();
+  await page.locator('.project-caption').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: '粘贴' }).click();
+  await expect(page.getByRole('button', { name: 'include - 副本', exact: true })).toBeVisible();
+  expect(await fs.readFile(path.join(project, 'include - 副本', 'item.h'), 'utf8')).toBe('#pragma once\n');
+  await fileMenu('include - 副本');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await page.locator('.tree-row[title="include - 副本/item.h"]').click();
+  await (await fileMenu('include - 副本')).getByRole('menuitem', { name: '重命名' }).click();
+  await page.getByRole('textbox', { name: '文件路径' }).fill('copied');
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'item.h' })).toHaveAttribute('title', 'copied/item.h');
+  await (await fileMenu('copied')).getByRole('menuitem', { name: '删除' }).click();
+  await expect(page.getByRole('tab', { name: 'item.h' })).toHaveCount(0);
+  await expect.poll(() => fs.access(path.join(project, 'copied')).then(() => true, () => false)).toBe(false);
 });
 test('renderer is isolated, rejects unauthorized paths, and exports real learning metadata', async () => {
   await openProject();

@@ -1,6 +1,6 @@
 {
   "name": "codementor-studio",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "面向 C/C++ 编程学习的桌面 IDE",
   "author": "CodeMentor Studio contributors",
@@ -53,7 +53,7 @@
     "appId": "cn.codementor.studio",
     "productName": "CodeMentor Studio",
     "directories": {
-      "output": "release/v0.2.4"
+      "output": "release/v0.2.5"
     },
     "files": [
       "dist/**/*",
