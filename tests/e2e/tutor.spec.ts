@@ -80,7 +80,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       held.set(context.question, res);
       res.on('close', () => held.delete(context.question));
     } else {
-      chunk(res, { content: context.selection ? '选区讲解结果' : context.latestRun ? '来自编译器的诊断' : '教学提示结果' });
+      chunk(res, { content: context.selection ? '选区讲解结果' : context.latestRun ? '来自编译器的诊断' : '普通问答结果' });
       finish(res);
     }
   });
@@ -147,14 +147,8 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     expect(evidence.diagnostics[0]).toMatchObject({ line: 1, severity: 'error' });
     expect(evidence.diagnostics[0].message).toContain('expected');
 
-    for (const level of ['1', '2', '3']) {
-      const count = requests.length;
-      await page.getByRole('combobox', { name: '提示等级' }).selectOption(level);
-      await page.getByRole('button', { name: '获取提示' }).click();
-      await expect(page.getByRole('button', { name: '获取提示' })).toBeEnabled();
-      expect(requests).toHaveLength(count + 1);
-      expect(requests.at(-1)!.body.messages[0].content).toContain(['一级', '二级', '三级'][Number(level) - 1]);
-    }
+    await expect(page.getByRole('combobox', { name: '提示等级' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '获取提示' })).toHaveCount(0);
 
     await ask.fill('补上缺失的分号');
     await page.getByRole('button', { name: '生成修改建议' }).click();
@@ -173,13 +167,10 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await preview.click();
     await expect(page.getByRole('alert').filter({ hasText: '代码已变更' })).toBeVisible();
     await expect(page.getByRole('button', { name: '解释报错' })).toBeDisabled();
-    await page.getByRole('button', { name: '获取提示' }).click();
-    await expect(page.getByText('教学提示结果', { exact: true })).toBeVisible();
-    expect(JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content)).not.toHaveProperty('latestRun');
-
     await ask.fill('取消测试');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.getByText('取消前的回复', { exact: true })).toBeVisible();
+    expect(JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content)).not.toHaveProperty('latestRun');
     await page.getByRole('button', { name: '停止生成' }).click();
     await expect(page.getByText('已停止生成')).toBeVisible();
     await expect.poll(() => held.has('取消测试')).toBe(false);

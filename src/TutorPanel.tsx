@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Bot, CodeXml, CornerDownLeft, Diff, Settings2, Square, X } from 'lucide-react';
-import type { DesktopAPI, HintLevel, TutorConfig, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion } from '../shared/types';
+import type { DesktopAPI, TutorConfig, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion } from '../shared/types';
 import { maxTutorSource } from '../shared/tutor';
 
 const TutorReply = lazy(() => import('./TutorReply'));
 
-const modeLabel: Record<TutorMode, string> = {
-  chat: '提问', selection: '讲解选区', diagnostics: '解释报错', hint: '教学提示', revision: '生成修改建议',
+type PanelMode = Exclude<TutorMode, 'hint'>;
+const modeLabel: Record<Exclude<PanelMode, 'chat'>, string> = {
+  selection: '讲解选区', diagnostics: '解释报错', revision: '生成修改建议',
 };
 export interface ProposedEdit { file: string; base: string; suggestion: TutorSuggestion }
 interface Turn {
@@ -41,7 +42,6 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
   const [savingConfig, setSavingConfig] = useState(false);
   const [question, setQuestion] = useState('');
   const [includeSource, setIncludeSource] = useState(false);
-  const [level, setLevel] = useState<HintLevel>(1);
   const [error, setError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [running, setRunning] = useState(false);
@@ -112,7 +112,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
     finally { setSavingConfig(false); }
   }
 
-  async function send(mode: TutorMode) {
+  async function send(mode: PanelMode) {
     if (pending.current) return;
     if (!config?.model) { openConfig(); return; }
     setError('');
@@ -135,16 +135,16 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
     const request: TutorRequest = {
       id, mode, question: draft,
       file: source !== undefined || selection ? file : undefined,
-      source, selection, exampleId, level, includeEvidence: hasCurrentRun,
+      source, selection, exampleId, includeEvidence: hasCurrentRun,
       history: turns.filter(turn => turn.state === 'done' && turn.reply).slice(-4).flatMap(turn => [
         { role: 'user', text: turn.question.slice(0, 3000) },
         { role: 'assistant', text: turn.reply.slice(0, 3000) },
       ]),
     };
-    const label = mode === 'hint' ? modeLabel[mode] + ' · ' + level + '级' : modeLabel[mode];
     pending.current = { id, file: request.file, source };
     setRunning(true);
-    setTurns(previous => [...previous.slice(-39), { id, question: mode === 'chat' ? draft : [label, draft].filter(Boolean).join(' · '), reply: '', state: 'streaming' }]);
+    const label = mode === 'chat' ? draft : [modeLabel[mode], draft].filter(Boolean).join(' · ');
+    setTurns(previous => [...previous.slice(-39), { id, question: label, reply: '', state: 'streaming' }]);
     setQuestion('');
     const markFailed = (message: string) => {
       if (pending.current?.id !== id) return;
@@ -179,7 +179,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
       {error && <div className="tutor-error" role="alert">{error}</div>}
       <div className="tutor-actions"><button type="button" disabled={savingConfig} onClick={() => { setKeyInput(''); setError(''); setConfigOpen(false); }}>取消</button><button type="submit" className="primary" disabled={savingConfig}>保存模型配置</button></div>
     </form> : <>
-      <div className="tutor-session"><span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>{turns.length > 0 && <button disabled={running} onClick={() => { setTurns([]); setError(''); setLevel(1); }}>清空对话</button>}</div>
+      <div className="tutor-session"><span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>{turns.length > 0 && <button disabled={running} onClick={() => { setTurns([]); setError(''); }}>清空对话</button>}</div>
       <div className="tutor-transcript" ref={transcript} aria-label="AI 对话">
         {!turns.length && !config?.model && <div className="tutor-empty">
           <button className="secondary" onClick={openConfig}>配置模型</button>
@@ -200,12 +200,6 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, has
           <button disabled={!file || running} onClick={() => void send('selection')}><CodeXml size={14} />讲解选区</button>
           <button disabled={!canExplain || running} onClick={() => void send('diagnostics')}>解释报错</button>
           <button disabled={!file || running} onClick={() => void send('revision')}><Diff size={14} />生成修改建议</button>
-        </div>
-        <div className="tutor-hints">
-          <select aria-label="提示等级" value={level} onChange={event => setLevel(Number(event.target.value) as HintLevel)} disabled={running}>
-            <option value={1}>1 · 引导提问</option><option value={2}>2 · 概念提示</option><option value={3}>3 · 局部线索</option>
-          </select>
-          <button className="secondary" disabled={running} onClick={() => void send('hint')}>获取提示</button>
         </div>
         {error && <div className="tutor-error" role="alert">{error}</div>}
         <form className="tutor-form" onSubmit={event => { event.preventDefault(); void send('chat'); }}>

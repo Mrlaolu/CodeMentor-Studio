@@ -63,10 +63,9 @@
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tutor-compose { padding: 9px 11px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
-.tutor-shortcuts, .tutor-hints, .tutor-actions { display: flex; align-items: center; gap: 6px; }
+.tutor-shortcuts, .tutor-actions { display: flex; align-items: center; gap: 6px; }
 .tutor-shortcuts { flex-wrap: wrap; font-size: .92em; }
 .tutor-shortcuts button { padding: 4px 6px; background: var(--bg); border: 1px solid var(--line); }
-.tutor-hints select { flex: 1; min-width: 0; }
 .tutor-actions { justify-content: space-between; }
 .tutor-form {
   display: grid;
