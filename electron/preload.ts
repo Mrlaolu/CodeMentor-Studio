@@ -4,6 +4,7 @@ import type { DesktopAPI, RunEvent, TutorEvent } from '../shared/types';
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 const api: DesktopAPI = {
   bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
+  openMenu: (label, left, bottom) => invoke('app:menu', label, left, bottom),
   completion: request=>invoke('completion:request',request), completionStatus:()=>invoke('completion:status'), browseClangd:()=>invoke('completion:browse'),
   liveDiagnostics: request => invoke('completion:diagnostics', request),
   tutorConfig: value => invoke('tutor:config', value),

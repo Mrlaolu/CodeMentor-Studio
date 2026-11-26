@@ -42,6 +42,20 @@ test.afterEach(async () => {
   expect(errors).toEqual([]);
   if(temp){expect(path.resolve(temp).startsWith(path.resolve(os.tmpdir())+path.sep+'codementor-e2e-')).toBeTruthy();await fs.rm(temp,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
 });
+test('application menus open from the toolbar with the native menu bar hidden', async () => {
+  expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isMenuBarVisible())).toBe(false);
+  const menu = page.getByRole('navigation', { name: '应用菜单' });
+  await expect(menu.getByRole('button')).toHaveText(['文件', '编辑', '视图', '运行', '学习']);
+  const file = menu.getByRole('button', { name: '文件', exact: true });
+  await file.focus();
+  await file.press('Enter');
+  await expect(file).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(async () => {
+    await app.evaluate(({ BrowserWindow, Menu }) => Menu.getApplicationMenu()?.items.find(item => item.label === '文件')?.submenu?.closePopup(BrowserWindow.getAllWindows()[0]));
+    return file.getAttribute('aria-expanded');
+  }).toBe('false');
+  await expect(page.locator('.toast')).toHaveCount(0);
+});
 test('desktop opens real files, edits with Monaco, saves, runs a public sample and displays history diff', async () => {
   await openProject(); await expect(page.locator('.monaco-editor')).toBeVisible();
   await edit(examples[0].files['main.cpp'].replace('a + b','a + b + 1'));
@@ -250,11 +264,21 @@ test('whole UI zoom, interface font and editor font can be changed and persist a
   await page.reload();await expect(page.getByRole('button',{name:'重置界面缩放'})).toHaveText('120%');
   const saved=await page.evaluate(()=>window.desktop.settings());expect(saved.ok&&saved.value.uiFontSize).toBe(16);expect(saved.ok&&saved.value.fontSize).toBe(24);
   await page.getByRole('button',{name:'重置界面缩放'}).click();await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1);
+  await page.getByRole('button',{name:'打开设置',exact:true}).click();
+  await page.getByRole('combobox',{name:'界面字号',exact:true}).selectOption('18');
+  await page.getByRole('button',{name:'完成',exact:true}).click();
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(900,600));
   const high=await page.evaluate(()=>window.desktop.settings({uiZoom:150}));expect(high.ok).toBe(true);
   await expect(page.getByRole('button',{name:'打开设置',exact:true})).toBeInViewport();
   await expect(page.getByRole('button',{name:'调试运行 F5'})).toBeInViewport();
   for(const name of ['打开设置','增大编辑器字号','调试运行 F5']){const box=await page.getByRole('button',{name,exact:true}).boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));}
+  const header = page.locator('.app-header');
+  await expect.poll(() => header.evaluate(element => {
+    const safeRight = element.getBoundingClientRect().right - parseFloat(getComputedStyle(element).paddingRight);
+    const toolsRight = element.querySelector('.panel-tools')!.getBoundingClientRect().right;
+    const menu = element.querySelector('.header-menu')!.getBoundingClientRect();
+    return menu.width > 0 && toolsRight <= safeRight + 1 && menu.bottom <= element.getBoundingClientRect().bottom;
+  })).toBe(true);
   await fs.writeFile('artifacts/display-narrow-v0.1.2.png',Buffer.from(await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')),'base64'));
 });
 test('bundled clangd supplies real member completion and can be disabled',async()=>{

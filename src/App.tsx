@@ -11,6 +11,7 @@ const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
 const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', gdbPath: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 type Tab = FileData & { saved: string; blocked?: boolean };
+const isDirty = (tab: Tab) => tab.content !== tab.saved;
 type CompilerTab = 'log' | 'input' | 'diagnostics' | 'live' | 'runtime';
 type Modal = { type: 'new' | 'folder' | 'rename' | 'save-as'; value: string; path?: string } | { type: 'close'; path: string } | { type: 'restore'; content: string } | null;
 const verdictText: Record<NonNullable<RunEvent['verdict']>, string> = { built: '编译成功', passed: '样例通过', 'wrong-answer': '输出不符', finished: '运行完成', 'compile-error': '编译失败', 'runtime-error': '运行异常', timeout: '已超时停止', stopped: '已停止', 'output-limit': '输出超过上限' };
@@ -47,10 +48,18 @@ export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [tabs, setTabsState] = useState<Tab[]>([]);
   const tabsRef = useRef(tabs);
-  const setTabs = (change: Tab[] | ((previous: Tab[]) => Tab[])) => setTabsState(previous => { const next = typeof change === 'function' ? change(previous) : change; tabsRef.current = next; return next; });
+  const setTabs = (change: Tab[] | ((previous: Tab[]) => Tab[])) => {
+    const previous = tabsRef.current;
+    const next = typeof change === 'function' ? change(previous) : change;
+    const dirty = next.some(isDirty);
+    if (dirty !== previous.some(isDirty)) api?.setDirty(dirty);
+    tabsRef.current = next;
+    setTabsState(next);
+  };
   const [activePath, setActivePath] = useState('');
   const [selected, setSelected] = useState('');
   const [fileMenu, setFileMenu] = useState<FileMenu | null>(null);
+  const [openMenuLabel, setOpenMenuLabel] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState<'files' | 'history' | 'events'>('files');
   const [rightOpen, setRightOpen] = useState(false);
@@ -101,7 +110,7 @@ export default function App() {
   const sourceFile = active && /\.(c|cpp|cc|cxx|h|hpp)$/i.test(active.path) ? active.path : undefined;
   const activePreview = preview?.file === activePath && active && normalizeLines(preview.base) === normalizeLines(active.content) ? preview : null;
   const proposedCode = activePreview && uniqueEdit(activePreview.base, activePreview.suggestion.before, activePreview.suggestion.replacement);
-  const dirtyCount = tabs.filter(t => t.content !== t.saved).length;
+  const dirtyCount = tabs.filter(isDirty).length;
   const sample = examples.find(e => e.id === sampleId);
   const showCompilerTab = (tab: CompilerTab) => { setBottomTab(tab); setBottomOpen(true); };
   const notify = (message: string, error = false) => setToast({ message, error });
@@ -170,7 +179,6 @@ export default function App() {
     }, 300);
     return () => { current = false; clearTimeout(timer); };
   }, [sourceFile, active?.content, workspace?.root, settings.completionEnabled, settings.clangdPath, settings.standard, settings.compilerCpp, settings.compilerC]);
-  useEffect(() => { api?.setDirty(dirtyCount > 0); }, [dirtyCount]);
   useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); if (sidebar === 'events') void attempt(loadEvents); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
   useEffect(() => { if (settings.autoSave && dirtyCount) { const timer = setTimeout(() => void attempt(() => saveAll(false)), 1100); return () => clearTimeout(timer); } }, [tabs, settings.autoSave]);
@@ -393,6 +401,16 @@ export default function App() {
   const treeEntries = !filter ? workspace?.tree ?? [] : flatten(workspace?.tree ?? []).filter(e => !e.directory && e.path.toLowerCase().includes(filter.toLowerCase())).map(e => ({ ...e, name: e.path }));
   const menuEntry = fileMenu?.entry;
   const listedDiagnostics = bottomTab === 'live' ? liveDiagnostics : diagnostics;
+  async function openAppMenu(label: string, button: HTMLButtonElement) {
+    if (openMenuLabel) return;
+    const { left, bottom } = button.getBoundingClientRect();
+    setOpenMenuLabel(label);
+    try {
+      await attempt(async () => unwrap(await api.openMenu(label, left, bottom)));
+    } finally {
+      setOpenMenuLabel('');
+    }
+  }
 
   return <div className="app-shell">
     <header className="app-header">
@@ -400,6 +418,13 @@ export default function App() {
         <span className="brand-mark" aria-hidden="true"><Code2 size={16} strokeWidth={2.25} /></span>
         <span className="brand">CodeMentor Studio</span>
       </div>
+      <nav className="header-menu" aria-label="应用菜单">
+        {['文件', '编辑', '视图', '运行', '学习'].map(label =>
+          <button key={label} type="button" aria-haspopup="menu" aria-expanded={openMenuLabel === label}
+            onMouseDown={event => { if (event.button === 0) event.preventDefault(); }}
+            onClick={event => void openAppMenu(label, event.currentTarget)}>{label}</button>
+        )}
+      </nav>
       <div className="header-group file-tools">
         <button className="tool" aria-label="打开工程" title="打开工程 (Ctrl+O)" onClick={() => void attempt(() => openWorkspace())} disabled={busy}><FolderOpen size={16} /><span>打开工程</span></button>
         <button className="tool" aria-label="保存" title="保存 (Ctrl+S)" disabled={!active || saving} onClick={() => void attempt(() => savePaths([activePath]))}><Save size={16} /><span>保存</span></button>
@@ -409,14 +434,14 @@ export default function App() {
       </div>
       <div className="header-group run-tools">
         <select aria-label="编译范围" value={mode} onChange={e => setMode(e.target.value as 'file' | 'project')} disabled={busy}><option value="file">当前文件</option><option value="project">整个工程</option></select>
-        <button className="tool" aria-label="编译" title="编译 (F7)" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} /><span>编译</span></button>
-        <button className="icon-button" aria-label="普通运行" title="普通运行 (Ctrl+F5)" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={16} /></button>
-        <button className="run-button" aria-label="调试运行 F5" title="调试运行 (F5)" disabled={!active || busy} onClick={() => void attempt(() => run('debug'))}><Bug size={15} />调试运行<kbd>F5</kbd></button>
+        <button className="tool build-tool" aria-label="编译" title="编译 (F7)" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} /><span>编译</span></button>
+        <button className="icon-button run-tool" aria-label="普通运行" title="普通运行 (Ctrl+F5)" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={16} /></button>
+        <button className="run-button" aria-label="调试运行 F5" title="调试运行 (F5)" disabled={!active || busy} onClick={() => void attempt(() => run('debug'))}><Bug size={15} /><span>调试运行</span><kbd>F5</kbd></button>
         {busy && <button className="icon-button stop-button" aria-label="停止运行" title="停止运行 (Ctrl+Shift+F5)" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={13} fill="currentColor" /></button>}
       </div>
       <div className="header-group panel-tools">
         <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" title="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
-        <button className={`icon-button ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" title="运行详情" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
+        <button className={`icon-button learning-tool ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" title="运行详情" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
         <button className="icon-button" aria-label="打开设置" title="设置 (Ctrl+,)" onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
       </div>
     </header>

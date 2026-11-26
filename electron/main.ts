@@ -30,6 +30,14 @@ const pagePath = path.resolve(__dirname, '../../dist/index.html');
 const profilePath = app.commandLine.getSwitchValue('user-data-dir') || (!app.isPackaged ? process.env.CODEMENTOR_DATA_DIR : undefined);
 if (profilePath) app.setPath('userData', path.resolve(profilePath));
 const workbenchBackground = { light: '#ffffff', dark: '#191c23' };
+const hasWindowControlsOverlay = process.platform === 'win32' || process.platform === 'linux';
+function windowControlsOverlay(settings: Settings) {
+  return {
+    color: settings.theme === 'dark' ? '#1c2028' : '#f1f3f6',
+    symbolColor: settings.theme === 'dark' ? '#e1e5ed' : '#20242b',
+    height: Math.round(44 * settings.uiZoom / 100),
+  };
+}
 function validSender(event: IpcMainInvokeEvent) {
   if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
   try { return devURL ? new URL(event.senderFrame.url).origin === devURL : fileURLToPath(event.senderFrame.url) === pagePath; } catch { return false; }
@@ -57,6 +65,17 @@ async function activate(root: string) {
 const command = (value: string) => window.webContents.send('app:command', value);
 function setupIPC() {
   handle('app:bootstrap', () => ({ settings: store.value, version: app.getVersion() }));
+  handle('app:menu', (label: string, left: number, bottom: number) => {
+    const submenu = Menu.getApplicationMenu()?.items.find(item => item.label === label)?.submenu;
+    const { width, height } = window.getContentBounds();
+    const zoom = window.webContents.getZoomFactor();
+    const x = Math.round(left * zoom);
+    const y = Math.round(bottom * zoom);
+    if (!submenu || !Number.isFinite(left) || !Number.isFinite(bottom) || x < 0 || x >= width || y < 0 || y >= height) {
+      throw new Error('无法打开此菜单。');
+    }
+    return new Promise<void>(resolve => submenu.popup({ window, x, y, callback: resolve }));
+  });
   handle('workspace:open', async (recent?: string) => {
     idle();
     if (dirty) throw new Error('请先保存或关闭未保存的文件。');
@@ -82,6 +101,9 @@ function setupIPC() {
     const previous=store.value;const value=await store.update(s);
     window.webContents.setZoomFactor(value.uiZoom/100);
     if (previous.theme !== value.theme) window.setBackgroundColor(workbenchBackground[value.theme]);
+    if (hasWindowControlsOverlay && (previous.theme !== value.theme || previous.uiZoom !== value.uiZoom)) {
+      window.setTitleBarOverlay(windowControlsOverlay(value));
+    }
     if(previous.clangdPath!==value.clangdPath||previous.completionEnabled!==value.completionEnabled||previous.standard!==value.standard||previous.compilerCpp!==value.compilerCpp||previous.compilerC!==value.compilerC)completion.stop();
     return value;
   });
@@ -208,7 +230,15 @@ app.whenReady().then(async () => {
   tutorConfig = new TutorConfigStore(path.join(store.root, 'tutor-config.json'));
   await tutorConfig.load();
   completion=new ClangdService(app.isPackaged?path.join(process.resourcesPath,'clangd/bin/clangd.exe'):path.resolve(__dirname,'../../vendor/clangd_23.1.0/bin/clangd.exe'));
-  window = new BrowserWindow({ width: 1450, height: 950, minWidth: 900, minHeight: 600, title: 'CodeMentor Studio', icon: path.resolve(__dirname, '../../assets/icon.png'), backgroundColor: workbenchBackground[store.value.theme], show: false, webPreferences: { zoomFactor:store.value.uiZoom/100,preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
+  window = new BrowserWindow({
+    width: 1450, height: 950, minWidth: 900, minHeight: 600,
+    title: 'CodeMentor Studio',
+    icon: path.resolve(__dirname, '../../assets/icon.png'),
+    backgroundColor: workbenchBackground[store.value.theme],
+    show: false,
+    ...(hasWindowControlsOverlay ? { titleBarStyle: 'hidden', titleBarOverlay: windowControlsOverlay(store.value) } : {}),
+    webPreferences: { zoomFactor: store.value.uiZoom / 100, preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
+  });
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
     if (event.kind === 'done') {
       if (pendingEvidence) latestEvidence = {
@@ -240,6 +270,7 @@ app.whenReady().then(async () => {
   });
   handle('app:quit', async () => { if (dirty) throw new Error('文件尚未保存。'); closing = true; await runner.stop(); window.close(); });
   setupIPC(); menu();
+  if (hasWindowControlsOverlay) window.setMenuBarVisibility(false);
   if (devURL) await window.loadURL(devURL); else await window.loadFile(pagePath);
   window.setTitle(`CodeMentor Studio ${app.getVersion()}`);
   window.webContents.setZoomFactor(store.value.uiZoom/100);

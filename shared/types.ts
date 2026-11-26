@@ -62,6 +62,7 @@ export type TutorEvent =
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
   bootstrap(): Promise<Result<{ settings: Settings; version: string }>>;
+  openMenu(label: string, left: number, bottom: number): Promise<Result<void>>;
   openWorkspace(recent?: string): Promise<Result<WorkspaceInfo | null>>;
   tree(): Promise<Result<FileEntry[]>>;
   readFile(path: string): Promise<Result<FileData>>;
