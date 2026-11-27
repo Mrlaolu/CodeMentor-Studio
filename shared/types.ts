@@ -9,6 +9,7 @@ export interface Settings {
   compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
   gdbPath: string;
   uiZoom: number; uiFontSize: number; completionEnabled: boolean; clangdPath: string;
+  explorerWidth?: number; studyWidth?: number;
   theme: 'dark' | 'light'; timeoutMs: number; standard: 'c++17' | 'c++20' | 'c++23';
   recentWorkspaces: string[]; lastWorkspace?: string;
 }

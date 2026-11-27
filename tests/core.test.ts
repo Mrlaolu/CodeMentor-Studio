@@ -113,7 +113,8 @@ test('local learning metadata can be listed and deleted', async t => {
 });
 test('display and completion preferences persist with validated bounds',async t=>{
   const {root}=await fixture(t);const store=new Store(path.join(root,'preferences'));await store.load();
-  await store.update({uiZoom:125,uiFontSize:16,fontSize:30,completionEnabled:false,clangdPath:'C:/tools/clangd.exe'});
+  await store.update({uiZoom:125,uiFontSize:16,fontSize:30,completionEnabled:false,clangdPath:'C:/tools/clangd.exe',explorerWidth:285,studyWidth:560});
   const restored=new Store(store.root);await restored.load();assert.equal(restored.value.uiZoom,125);assert.equal(restored.value.uiFontSize,16);assert.equal(restored.value.fontSize,30);assert.equal(restored.value.completionEnabled,false);
-  for(const input of [{uiZoom:50},{uiZoom:151},{uiFontSize:19},{fontSize:33},{completionEnabled:'yes'}])await assert.rejects(()=>store.update(input as any));
+  assert.equal(restored.value.explorerWidth,285);assert.equal(restored.value.studyWidth,560);
+  for(const input of [{uiZoom:50},{uiZoom:151},{uiFontSize:19},{fontSize:33},{completionEnabled:'yes'},{explorerWidth:129},{studyWidth:229},{studyWidth:Infinity}])await assert.rejects(()=>store.update(input as any));
 });

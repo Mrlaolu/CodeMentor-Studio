@@ -427,7 +427,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
               </div>)}
             </section>;
             if (firstExample >= 0 && sampleHeading.test(section.title)) return null;
-            return <section key={i}>
+            return <section key={i} className="oj-section">
               <h3>{section.title}</h3><div className="oj-section-content">{renderContent(section.content, api)}</div>
             </section>;
           })}

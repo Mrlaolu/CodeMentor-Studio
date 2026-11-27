@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Settings, LearningEvent } from '../../shared/types';
+import { panelMin, panelMax } from '../../shared/panels';
 
 export const defaults: Settings = { compilerCpp: '', compilerC: '', gdbPath: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 export class Store {
@@ -27,6 +28,12 @@ export class Store {
     if (input.fontSize !== undefined) { if (!Number.isInteger(input.fontSize) || input.fontSize < 11 || input.fontSize > 32) throw new Error('编辑器字号范围为 11—32。'); output.fontSize = input.fontSize; }
     if (input.uiZoom !== undefined) { if (!Number.isInteger(input.uiZoom) || input.uiZoom < 75 || input.uiZoom > 150) throw new Error('界面缩放范围为 75%—150%。'); output.uiZoom = input.uiZoom; }
     if (input.uiFontSize !== undefined) { if (!Number.isInteger(input.uiFontSize) || input.uiFontSize < 11 || input.uiFontSize > 18) throw new Error('界面字号范围为 11—18。'); output.uiFontSize = input.uiFontSize; }
+    for (const panel of ['explorerWidth', 'studyWidth'] as const) {
+      const width = input[panel];
+      if (width === undefined) continue;
+      if (!Number.isInteger(width) || width !== 0 && (width < panelMin[panel] || width > panelMax)) throw new Error('侧栏宽度无效。');
+      output[panel] = width;
+    }
     if (input.completionEnabled !== undefined) { if(typeof input.completionEnabled!=='boolean')throw new Error('补全开关必须为布尔值。');output.completionEnabled=input.completionEnabled; }
     if (input.timeoutMs !== undefined) { if (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 60000) throw new Error('运行时限范围为 1—60 秒。'); output.timeoutMs = input.timeoutMs; }
     if (input.standard !== undefined) { if (!['c++17','c++20','c++23'].includes(input.standard)) throw new Error('不支持的 C++ 标准。'); output.standard = input.standard; }

@@ -78,13 +78,21 @@
 .oj-file-controls select { border: 0; border-right: 1px solid var(--line); border-radius: 3px 0 0 3px; padding: 4px 4px 4px 7px; }
 .oj-ask { color: var(--accent); background: var(--accent-bg); }
 .oj-statement { min-height: 0; flex: 1; overflow: auto; padding: 14px 15px 25px; overflow-wrap: anywhere; }
-.oj-statement section + section { margin-top: 16px; }
+.oj-statement section + section { margin-top: 13px; }
 .oj-statement h3 { margin: 0 0 5px; font-size: 1.04em; font-weight: 600; }
 .oj-section-content { line-height: 1.64; }
+.oj-section > .oj-section-content {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  overflow-x: auto;
+}
 .oj-section-content img { max-width: 100%; height: auto; }
 .oj-section-content table { border-collapse: collapse; max-width: 100%; }
 .oj-section-content :is(th, td) { border: 1px solid var(--line); padding: 4px 6px; }
 .oj-section-content p { margin: 0 0 5px; }
+.oj-section-content > p:last-child { margin-bottom: 0; }
 .oj-example pre, .oj-section-content pre, .oj-diagnostics pre {
   margin: 0;
   padding: 7px 9px;
@@ -98,7 +106,7 @@
 .oj-example-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr)); }
 .oj-example-grid > div { padding: 6px 7px 5px; min-width: 0; }
 .oj-example-grid > div > span { display: block; margin-bottom: 4px; color: var(--muted); font-size: .89em; }
-.oj-example pre { white-space: pre; max-height: 160px; }
+.oj-example pre { white-space: pre; max-height: 160px; border: 1px solid var(--line); }
 .oj-example button { color: var(--accent); margin: 2px 7px 5px; }
 .oj-receipt, .oj-history-row, .oj-diagnostics { padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .oj-receipt { display: flex; align-items: center; justify-content: space-between; gap: 5px; background: var(--panel); }

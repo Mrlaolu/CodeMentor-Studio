@@ -1,11 +1,9 @@
-.app-shell { --study-width: clamp(280px, 30vw, 490px); }
 .study-dock {
   position: relative;
   display: flex;
   flex: 0 0 var(--study-width);
   flex-direction: column;
   min-width: 0;
-  border-left: 1px solid var(--line);
 }
 .study-dock[hidden] { display: none; }
 .study-switcher {

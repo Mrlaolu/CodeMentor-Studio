@@ -42,6 +42,53 @@ test.afterEach(async () => {
   expect(errors).toEqual([]);
   if(temp){expect(path.resolve(temp).startsWith(path.resolve(os.tmpdir())+path.sep+'codementor-e2e-')).toBeTruthy();await fs.rm(temp,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
 });
+test('both workbench dividers resize, retain their widths and leave room for the editor', async () => {
+  await openProject();
+  const showTutor = () => page.getByRole('button', { name: '教学 AI', exact: true }).click();
+  const left = page.getByRole('separator', { name: '调整左侧栏宽度' });
+  const right = page.getByRole('separator', { name: '调整右侧栏宽度' });
+  const width = async (selector: string) => (await page.locator(selector).boundingBox())!.width;
+  const drag = async (divider: ReturnType<Page['getByRole']>, dx: number) => {
+    const { x, y, width, height } = (await divider.boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height * .4);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + dx, y + height * .4, { steps: 5 });
+    await page.mouse.up();
+  };
+  await expect(right).toHaveCount(0);
+  await showTutor();
+  const originalLeft = await width('.explorer');
+  const originalRight = await width('.study-dock');
+  await drag(left, 78);
+  await expect.poll(() => width('.explorer')).toBe(originalLeft + 78);
+  await drag(right, -66);
+  await expect.poll(() => width('.study-dock')).toBe(originalRight + 66);
+  await right.press('ArrowLeft');
+  await expect.poll(() => width('.study-dock')).toBe(originalRight + 78);
+  await expect.poll(async () => {
+    const saved = JSON.parse(await fs.readFile(path.join(temp, 'data', 'settings.json'), 'utf8')).settings;
+    return [saved.explorerWidth, saved.studyWidth];
+  }).toEqual([originalLeft + 78, originalRight + 78]);
+  await page.reload();
+  await showTutor();
+  await expect.poll(() => width('.explorer')).toBe(originalLeft + 78);
+  await expect.poll(() => width('.study-dock')).toBe(originalRight + 78);
+  const originalWindowWidth = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const width = win.getBounds().width;
+    win.setSize(900, 650);
+    return width;
+  });
+  await expect.poll(() => width('.workspace-layout')).toBe(900);
+  await expect.poll(() => width('.main-workbench')).toBeGreaterThanOrEqual(260);
+  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 950), originalWindowWidth);
+  await expect.poll(() => width('.explorer')).toBe(originalLeft + 78);
+  await expect.poll(() => width('.study-dock')).toBe(originalRight + 78);
+  await left.dblclick();
+  await right.dblclick();
+  await expect.poll(() => width('.explorer')).toBe(originalLeft);
+  await expect.poll(() => width('.study-dock')).toBe(originalRight);
+});
 test('application menus open from the toolbar with the native menu bar hidden', async () => {
   expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isMenuBarVisible())).toBe(false);
   const menu = page.getByRole('navigation', { name: '应用菜单' });

@@ -38,6 +38,22 @@
 .stop-button { color: var(--error); }
 
 .workspace-layout { position: relative; display: flex; min-height: 0; flex: 1; }
+.panel-divider {
+  position: relative;
+  flex: 0 0 5px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.panel-divider::before {
+  position: absolute;
+  inset: 0 2px;
+  background: var(--line);
+  content: "";
+}
+.panel-divider:is(:hover, :focus-visible)::before,
+.resizing-panels .panel-divider:focus::before { inset-inline: 1px; background: var(--accent); }
+.resizing-panels, .resizing-panels * { cursor: col-resize !important; user-select: none; }
 .activity-rail {
   display: flex;
   flex-direction: column;
@@ -58,14 +74,10 @@
 .explorer {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
-  width: clamp(174px, 17vw, 264px);
-  min-width: 130px;
-  max-width: 360px;
-  resize: horizontal;
+  flex: 0 0 var(--explorer-width);
+  min-width: 0;
   overflow: hidden;
   background: var(--panel);
-  border-right: 1px solid var(--line);
 }
 .panel-heading {
   display: flex;
@@ -249,7 +261,6 @@
 @media (max-width: 760px) {
   .app-header { gap: 4px; padding-inline-start: 6px; }
   .header-project { display: none; }
-  .explorer { width: 137px; }
   .activity-rail { flex-basis: 38px; }
   .activity-rail > button { min-height: 39px; }
   .status-bar { gap: 8px; }

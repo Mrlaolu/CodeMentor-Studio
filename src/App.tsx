@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trophy, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
 import OjPanel, { type OjView } from './OjPanel';
+import PanelDivider from './PanelDivider';
 import TutorPanel, { type OjTutorDraft, type ProposedEdit } from './TutorPanel';
 import { ojLabel, ojVerdict, type OjProblemRef, type OjSubmission } from '../shared/oj';
+import { panelLayout, panelMin, type PanelName } from '../shared/panels';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
 import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, WorkspaceInfo } from '../shared/types';
@@ -72,6 +74,12 @@ export default function App() {
   const [tutorOpen, setTutorOpen] = useState(false);
   const [studyTab, setStudyTab] = useState<'oj' | 'ai'>('oj');
   const showTutor = tutorOpen && (!ojView || studyTab === 'ai');
+  const showStudy = Boolean(ojView || tutorOpen);
+  const layout = useRef<HTMLDivElement>(null);
+  const [layoutWidth, setLayoutWidth] = useState(window.innerWidth);
+  const [panelPreview, setPanelPreview] = useState<{ panel: PanelName; width: number }>();
+  const panels = panelLayout(layoutWidth, showStudy, panelPreview?.panel === 'explorerWidth' ? panelPreview.width : settings.explorerWidth,
+    panelPreview?.panel === 'studyWidth' ? panelPreview.width : settings.studyWidth);
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomOpen, setBottomOpen] = useState(true);
   const [bottomTab, setBottomTab] = useState<CompilerTab>('diagnostics');
@@ -141,6 +149,11 @@ export default function App() {
     try { unwrap(await api.settings(value)); }
     catch (error) { setSettings(unwrap(await api.settings())); throw error; }
   };
+  const divider = (panel: PanelName, label: string, controls: string) =>
+    <PanelDivider label={label} controls={controls} width={panels[panel]} min={panelMin[panel]}
+      max={panel === 'explorerWidth' ? panels.leftLimit : panels.rightLimit} direction={panel === 'explorerWidth' ? 1 : -1}
+      onPreview={width => setPanelPreview(width === undefined ? undefined : { panel, width })}
+      onCommit={width => void attempt(() => updateSettings({ [panel]: width }))} />;
   const refreshTree = async () => {
     const root = workspaceRef.current?.root;
     const tree = unwrap(await api.tree());
@@ -182,6 +195,15 @@ export default function App() {
     });
   }, []);
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
+  useEffect(() => {
+    const element = layout.current;
+    if (!element) return;
+    const measure = () => setLayoutWidth(element.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   useEffect(()=>{document.documentElement.style.setProperty('--ui-font-factor',String(settings.uiFontSize/13));document.documentElement.style.setProperty('--code-font-size',settings.fontSize+'px');},[settings.uiFontSize,settings.fontSize]);
   useEffect(()=>{
     if(!api)return;void attempt(refreshCompletion);
@@ -464,7 +486,7 @@ export default function App() {
     }
   }
 
-  return <div className="app-shell">
+  return <div className="app-shell" style={{ '--explorer-width': `${panels.explorerWidth}px`, '--study-width': `${panels.studyWidth}px` } as CSSProperties}>
     <header className="app-header">
       <div className="header-brand" title="CodeMentor Studio">
         <span className="brand-mark" aria-hidden="true"><Code2 size={16} strokeWidth={2.25} /></span>
@@ -496,14 +518,14 @@ export default function App() {
         <button className="icon-button" aria-label="打开设置" title="设置 (Ctrl+,)" onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
       </div>
     </header>
-    <div className="workspace-layout">
+    <div ref={layout} className={`workspace-layout${panelPreview ? ' resizing-panels' : ''}`}>
       <nav className="activity-rail" aria-label="工作区导航">
         <button className={sidebar === 'files' ? 'active' : ''} aria-label="工程文件" title="工程文件" onClick={() => setSidebar('files')}><Files size={21} /></button>
         <button className={sidebar === 'oj' ? 'active' : ''} aria-label="校内 OJ" title="校内 OJ" onClick={() => { setSidebar('oj'); setStudyTab('oj'); }}><Trophy size={21} /></button>
         <button className={sidebar === 'history' ? 'active' : ''} aria-label="版本历史" title="版本历史" onClick={() => setSidebar('history')}><History size={21} /></button>
         <button className={sidebar === 'events' ? 'active' : ''} aria-label="学习记录" title="学习记录" onClick={() => setSidebar('events')}><ListChecks size={21} /></button>
       </nav>
-      <aside className="explorer">
+      <aside className="explorer" id="workbench-explorer">
         {sidebar === 'oj' ? <div className="oj-navigator" ref={setOjNavigator} /> :
           <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>}
         {sidebar === 'files' && <>
@@ -521,6 +543,7 @@ export default function App() {
         {sidebar === 'history' && <div className="sidebar-scroll"><p className="empty-note">{activePath || '先打开一个文件'}<br />每个文件保留最近 30 个保存版本。</p>{history.length ? history.map((s,i) => <button key={s.id} className={`history-item ${snapshot?.id === s.id ? 'selected' : ''}`} onClick={() => setSnapshot(s)}><History size={14} /><span>{new Date(s.time).toLocaleString('zh-CN')}<small>{s.hash.slice(0,8)} {i === 0 ? '· 最近保存' : ''}</small></span></button>) : <div className="empty-note">保存代码修改后，可在此对比历史版本。</div>}</div>}
         {sidebar === 'events' && <div className="sidebar-scroll"><p className="empty-note">仅记录本机操作元数据，可导出或清除。不会上传代码。</p><div className="event-actions"><button className="secondary" onClick={() => void attempt(async () => { if (unwrap(await api.exportEvents())) notify('学习记录已导出'); })}>导出 JSON</button><button onClick={() => void attempt(async () => { unwrap(await api.clearEvents()); await loadEvents(); notify('本地学习记录已清除'); })}>清除</button></div>{events.map((e,i) => <div className="event-item" key={i}><small>{new Date(e.time).toLocaleTimeString('zh-CN')}</small><strong>{e.type}</strong><span>{e.detail}</span>{e.file && <code>{e.file}</code>}</div>)}{!events.length && <p className="empty-note">尚无学习记录</p>}</div>}
       </aside>
+      {divider('explorerWidth', '调整左侧栏宽度', 'workbench-explorer')}
       <main className="main-workbench">
         <div className="editor-pane">
           {tabs.length > 0 && <div className="tab-bar" role="tablist" aria-label="已打开文件">{tabs.map(tab => <div className={`file-tab ${activePath === tab.path ? 'active' : ''}`} key={tab.path}><button role="tab" aria-selected={activePath === tab.path} onClick={() => setActivePath(tab.path)} title={tab.path}><FileCode2 size={14} /><span>{tab.path.split('/').at(-1)}</span>{tab.content !== tab.saved && <span className="dirty-dot" title="未保存" />}</button><button className="close-tab" aria-label={`关闭 ${tab.path}`} onClick={() => closeTab(tab.path)}><X size={13} /></button></div>)}</div>}
@@ -600,7 +623,8 @@ export default function App() {
           </div>}
         </section>}
       </main>
-      <div className="study-dock" hidden={!ojView && !tutorOpen}>
+      {showStudy && divider('studyWidth', '调整右侧栏宽度', 'workbench-study')}
+      <div className="study-dock" id="workbench-study" hidden={!showStudy}>
         {ojView && tutorOpen && <nav className="study-switcher" aria-label="右侧面板">
           <button type="button" aria-pressed={!showTutor} onClick={() => setStudyTab('oj')}>{ojView === 'problem' ? '题面' : '提交记录'}</button>
           <button type="button" aria-pressed={showTutor} onClick={() => setStudyTab('ai')}>教学 AI</button>

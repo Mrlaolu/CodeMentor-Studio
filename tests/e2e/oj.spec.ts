@@ -68,8 +68,10 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
       const query = url.searchParams.has('cid') ? 'cid=502&pid=0&langmask=126' : `id=${url.searchParams.get('id')}`;
       return html(`<center><h2>Practice A</h2>时间限制: 1 Sec 内存限制: 32 MB [<a href="submitpage.php?${query}">提交</a>]</center>
         <h2>题目描述</h2><div class=content><p>Compute <strong>a + b</strong>.</p><img src="pic.png" alt="题面图" onerror="window.ojInjected=1"><script>window.ojInjected=1</script></div>
+        <h2>输入</h2><div class=content>两个整数</div><h2>输出</h2><div class=content>两个整数的和</div>
         <h2>样例输入</h2><div class=content><span class=sampledata>1 2\n</span></div>
-        <h2>样例输出</h2><div class=content><span class=sampledata>3\n</span></div>`);
+        <h2>样例输出</h2><div class=content><span class=sampledata>3\n</span></div>
+        <h2>提示</h2><div class=content>注意边界</div><h2>来源</h2><div class=content>测试题库</div>`);
     }
     if (end === 'pic.png') {
       imageReads++;
@@ -135,6 +137,9 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await page.getByRole('button', { name: 'A Practice A', exact: true }).click();
     const statement = page.getByRole('complementary', { name: 'OJ 题面' });
     await expect(statement.getByRole('heading', { name: 'Practice A' })).toBeVisible();
+    const outlinedSections = statement.locator('.oj-section > .oj-section-content');
+    await expect(outlinedSections).toHaveCount(5);
+    for (const content of await outlinedSections.all()) await expect(content).toHaveCSS('border-top-width', '1px');
     await expect(statement.getByRole('img', { name: '题面图' })).toHaveAttribute('src', /^data:image\/png;base64,/);
     expect(imageReads).toBe(1);
     expect(await page.evaluate(() => Reflect.get(window, 'ojInjected'))).toBeUndefined();
