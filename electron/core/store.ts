@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Settings, LearningEvent } from '../../shared/types';
-import { panelMin, panelMax } from '../../shared/panels';
+import { compilerMinHeight, panelMin, panelMax } from '../../shared/panels';
 
 export const defaults: Settings = { compilerCpp: '', compilerC: '', gdbPath: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 export class Store {
@@ -33,6 +33,11 @@ export class Store {
       if (width === undefined) continue;
       if (!Number.isInteger(width) || width !== 0 && (width < panelMin[panel] || width > panelMax)) throw new Error('侧栏宽度无效。');
       output[panel] = width;
+    }
+    if (input.compilerHeight !== undefined) {
+      if (!Number.isInteger(input.compilerHeight) || input.compilerHeight !== 0 &&
+          (input.compilerHeight < compilerMinHeight || input.compilerHeight > panelMax)) throw new Error('编译面板高度无效。');
+      output.compilerHeight = input.compilerHeight;
     }
     if (input.completionEnabled !== undefined) { if(typeof input.completionEnabled!=='boolean')throw new Error('补全开关必须为布尔值。');output.completionEnabled=input.completionEnabled; }
     if (input.timeoutMs !== undefined) { if (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 60000) throw new Error('运行时限范围为 1—60 秒。'); output.timeoutMs = input.timeoutMs; }

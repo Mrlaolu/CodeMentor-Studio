@@ -4,10 +4,11 @@ import path from 'node:path';
 import { SessionManager, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { TutorConversation, TutorMessage, TutorRequest, TutorTurn } from '../../shared/types.js';
+import { tutorCode } from '../../shared/tutor.js';
 
 interface Scope { cwd: string; oj?: { problem: string; account: string | null } }
 const turnMeta = 'codementor-turn';
-type TurnMeta = Pick<TutorTurn, 'question' | 'mode'>;
+type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code'>;
 const title = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 80);
 
 function readTurns(entries: SessionEntry[]): TutorTurn[] {
@@ -21,7 +22,7 @@ function readTurns(entries: SessionEntry[]): TutorTurn[] {
     const data = metadata.data as TurnMeta | undefined;
     if (typeof data?.question !== 'string' || typeof data.mode !== 'string') continue;
     const reply = answer.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
-    turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, reply });
+    turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, code: data.code, reply });
   }
   return turns;
 }
@@ -80,7 +81,9 @@ export class TutorSessions {
           } else if (forkPoint) target.createBranchedSession(forkPoint);
           const label = request.label?.trim() || request.question.trim() || '教学请求';
           if (editing) target.appendSessionInfo('编辑 · ' + title(label));
-          target.appendCustomEntry(turnMeta, { question: request.question.trim(), mode: request.mode } satisfies TurnMeta);
+          target.appendCustomEntry(turnMeta, {
+            question: request.question.trim(), mode: request.mode, code: tutorCode(request),
+          } satisfies TurnMeta);
           const turnId = target.appendMessage({ role: 'user', content: label, timestamp: Date.now() });
           target.appendMessage({ ...answer, content: [{ type: 'text', text: reply }] });
           return { conversationId: target.getSessionId(), turnId };

@@ -3,13 +3,11 @@
   flex-direction: column;
   flex: 0 0 auto;
   height: clamp(148px, 25vh, 244px);
-  max-height: 50%;
   overflow: hidden;
-  resize: vertical;
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
-.compiler-panel.collapsed { height: auto; resize: none; }
+.compiler-panel.collapsed { height: auto; }
 .bottom-heading {
   display: flex;
   align-items: center;
@@ -71,19 +69,26 @@
 
 .sample-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(55px, 1fr) auto;
   gap: 10px;
   flex: 1;
   overflow: auto;
   padding: 9px 12px;
+  font-size: 12px;
 }
+.sample-panel:has(.sample-description) { grid-template-rows: auto minmax(55px, 1fr) auto; }
 .sample-description { grid-column: 1 / -1; margin: 0; color: var(--muted); line-height: 1.6; }
-.sample-input-group, .sample-output-group { display: flex; flex-direction: column; gap: 5px; }
-.sample-panel label:not(.sample-compare) { display: flex; flex-direction: column; flex: 1; gap: 4px; }
-.sample-panel textarea { flex: 1; width: 100%; min-height: 26px; padding: 4px 6px; font: var(--code-font-size)/1.55 var(--code-font); }
-.sample-output-group textarea { background: var(--panel); }
-.sample-stderr { max-height: 44%; overflow: auto; margin: 0; color: var(--error); font: var(--code-font-size)/1.5 var(--code-font); white-space: pre-wrap; }
-.sample-actions { display: flex; flex-direction: column; gap: 5px; justify-content: center; font-size: .9em; }
+.sample-panel > :is(label, .sample-output-group) { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 4px; }
+.sample-panel :is(textarea, .sample-output-diff) { flex: 1; width: 100%; min-height: 38px; padding: 4px 6px; font: 12px/1.55 var(--code-font); }
+.sample-output-group :is(textarea, .sample-output-diff) { background: var(--panel); }
+.sample-output-diff { border: 1px solid var(--input-border); border-radius: 4px; overflow: auto; margin: 0; user-select: text; white-space: pre; }
+.sample-output-diff span { display: block; width: max-content; min-width: 100%; }
+.sample-line-different { color: var(--error); background: var(--error-bg); }
+.sample-line-different[data-missing] { font-style: italic; }
+.sample-stderr { max-height: 37%; overflow: auto; margin: 0; color: var(--error); font: 12px/1.5 var(--code-font); white-space: pre-wrap; }
+.sample-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.sample-actions button { padding-block: 3px; }
 .sample-compare { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
 .sample-compare input { margin: 0; }
 

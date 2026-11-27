@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trophy, Trash2, X } from 'lucide-react';
-import Editor, { disposeModels, type EditorHandle } from './Editor';
+import Editor, { disposeModels, setEditorTheme, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
 import OjPanel, { type OjView } from './OjPanel';
 import PanelDivider from './PanelDivider';
+import SampleOutput from './SampleOutput';
 import TutorPanel, { type OjTutorDraft, type ProposedEdit } from './TutorPanel';
 import { ojLabel, ojVerdict, type OjProblemRef, type OjSubmission } from '../shared/oj';
-import { panelLayout, panelMin, type PanelName } from '../shared/panels';
+import { compilerMinHeight, panelLayout, panelMin, type PanelName } from '../shared/panels';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
-import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, WorkspaceInfo } from '../shared/types';
+import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, TutorCodeAttachment, WorkspaceInfo } from '../shared/types';
 
 const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
@@ -71,12 +72,17 @@ export default function App() {
   const [ojHistoryRequest, setOjHistoryRequest] = useState(0);
   const [ojView, setOjView] = useState<OjView>(null);
   const [ojDraft, setOjDraft] = useState<OjTutorDraft>();
+  const [codeDraft, setCodeDraft] = useState<{ root: string; code: TutorCodeAttachment }>();
   const [tutorOpen, setTutorOpen] = useState(false);
   const [studyTab, setStudyTab] = useState<'oj' | 'ai'>('oj');
   const showTutor = tutorOpen && (!ojView || studyTab === 'ai');
   const showStudy = Boolean(ojView || tutorOpen);
   const layout = useRef<HTMLDivElement>(null);
   const [layoutWidth, setLayoutWidth] = useState(window.innerWidth);
+  const [layoutHeight, setLayoutHeight] = useState(window.innerHeight);
+  const [compilerPreviewHeight, setCompilerPreviewHeight] = useState<number>();
+  const compilerMaxHeight = Math.max(compilerMinHeight, Math.floor(layoutHeight - 120));
+  const compilerHeight = Math.min(compilerMaxHeight, compilerPreviewHeight ?? (settings.compilerHeight || Math.max(148, Math.min(244, Math.round(layoutHeight * .26)))));
   const [panelPreview, setPanelPreview] = useState<{ panel: PanelName; width: number }>();
   const panels = panelLayout(layoutWidth, showStudy, panelPreview?.panel === 'explorerWidth' ? panelPreview.width : settings.explorerWidth,
     panelPreview?.panel === 'studyWidth' ? panelPreview.width : settings.studyWidth);
@@ -89,6 +95,7 @@ export default function App() {
   const [sampleStdout,setSampleStdout]=useState('');
   const [sampleStderr,setSampleStderr]=useState('');
   const [sampleResult,setSampleResult]=useState<RunEvent|null>(null);
+  const [sampleComparedWith, setSampleComparedWith] = useState<string>();
   const [compareExpected,setCompareExpected]=useState(false);
   const runTarget=useRef<'sample'|'toolbar'>('toolbar');
   const runAction = useRef<RunRequest['action']>('run');
@@ -194,11 +201,11 @@ export default function App() {
       }
     });
   }, []);
-  useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
+  useLayoutEffect(() => { document.documentElement.dataset.theme = settings.theme; setEditorTheme(settings.theme); }, [settings.theme]);
   useEffect(() => {
     const element = layout.current;
     if (!element) return;
-    const measure = () => setLayoutWidth(element.clientWidth);
+    const measure = () => { setLayoutWidth(element.clientWidth); setLayoutHeight(element.clientHeight); };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
@@ -253,7 +260,7 @@ export default function App() {
   }
   async function activate(w: WorkspaceInfo | null) {
     if (!w) return;
-    setWorkspace(w); setTabs([]); setActivePath(''); setSelected(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file');
+    setWorkspace(w); setTabs([]); setActivePath(''); setSelected(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file'); setCodeDraft(undefined);
     setFileMenu(null); setCopiedPath(null);
     setRuntimeFailure(null);
     showCompilerTab('diagnostics');
@@ -382,7 +389,12 @@ export default function App() {
       runTarget.current = target;
       runAction.current = action;
       executionPhase.current = '';
-      if (sampleRun) { setSampleStdout(''); setSampleStderr(''); setSampleResult(null); }
+      if (sampleRun) {
+        setSampleStdout('');
+        setSampleStderr('');
+        setSampleResult(null);
+        setSampleComparedWith(action === 'test' ? expected : undefined);
+      }
       showCompilerTab(sampleRun ? 'input' : 'diagnostics');
       setOutput(''); setDiagnostics([]); setResult(null); setRuntimeFailure(null); setEvidenceStale(false);
       setBusy(true); setPhase('准备运行'); setExternalRun(consoleRun); setConsoleTitle('');
@@ -552,7 +564,8 @@ export default function App() {
             {active.blocked && <div className="conflict-banner"><CircleAlert size={14} />保存被阻止：磁盘内容已改变。请另存修改，关闭此标签后重新打开。<button onClick={() => newModal('save-as')}>另存为</button></div>}
             {snapshot && <div className="diff-banner"><History size={14} /><span>左：{new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码</span><span className="spacer" /><button onClick={() => setModal({ type: 'restore', content: snapshot.content })}>还原到编辑器</button><button aria-label="关闭版本对比" onClick={() => setSnapshot(null)}><X size={14} /></button></div>}
             {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
-            <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={evidenceStale ? [] : diagnostics} liveDiagnostics={liveDiagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor} />
+            <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={evidenceStale ? [] : diagnostics} liveDiagnostics={liveDiagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor}
+              onAttachSelection={code => { setCodeDraft({ root: workspace!.root, code }); setTutorOpen(true); setStudyTab('ai'); }} />
           </> : <div className="welcome">
             <div className="welcome-action">
               <div className="welcome-icon" aria-hidden="true"><Code2 size={38} strokeWidth={1.4} /></div>
@@ -563,7 +576,11 @@ export default function App() {
             </div>
           </div>}
         </div>
-        {workspace && <section className={`compiler-panel ${bottomOpen ? '' : 'collapsed'}`} aria-label="编译信息">
+        {workspace && bottomOpen && <PanelDivider label="调整底部面板高度" controls="compiler-panel" horizontal
+          width={compilerHeight} min={compilerMinHeight} max={compilerMaxHeight} direction={-1}
+          onPreview={setCompilerPreviewHeight} onCommit={height => void attempt(() => updateSettings({ compilerHeight: height }))} />}
+        {workspace && <section id="compiler-panel" className={`compiler-panel ${bottomOpen ? '' : 'collapsed'}`} aria-label="编译信息"
+          style={bottomOpen ? { height: compilerHeight } : undefined}>
           <div className="bottom-heading">
             <button className={bottomOpen && bottomTab==='diagnostics'?'active':''} onClick={() => showCompilerTab('diagnostics')}>编译结果{diagnostics.length > 0 && <span className={`count ${diagnostics.some(d=>d.severity==='error')?'error':''}`}>{diagnostics.length}</span>}</button>
             <button className={bottomOpen && bottomTab === 'live' ? 'active' : ''} onClick={() => showCompilerTab('live')}>实时问题{liveDiagnostics.length > 0 && <span className={`count ${liveDiagnostics.some(issue => issue.severity === 'error') ? 'error' : ''}`}>{liveDiagnostics.length}</span>}</button>
@@ -611,12 +628,11 @@ export default function App() {
           {bottomOpen&&bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
           {bottomOpen&&bottomTab==='input'&&<div className="sample-panel">
             {sample && <p className="sample-description">{sample.statement}</p>}
-            <div className="sample-input-group">
-              <label title="使用面板右侧的编译运行提交样例输入">样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
-              {compareExpected && <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>}
-            </div>
+            <label>样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
+            <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>
             <div className="sample-output-group">
-              <label title={sampleResult?.verdict ? `${verdictText[sampleResult.verdict]} · 退出码 ${sampleResult.exitCode ?? '—'}` : undefined}>程序输出<textarea aria-label="程序输出" readOnly value={sampleStdout} /></label>
+              <span title={sampleResult?.verdict ? `${verdictText[sampleResult.verdict]} · 退出码 ${sampleResult.exitCode ?? '—'}` : undefined}>程序输出</span>
+              <SampleOutput output={sampleStdout} expected={sampleResult?.verdict === 'wrong-answer' ? sampleComparedWith : undefined} />
               {sampleStderr && <pre className="sample-stderr" aria-label="标准错误">{sampleStderr}</pre>}
             </div>
             <div className="sample-actions"><button className="primary" aria-label="样例编译运行" disabled={!active||busy} onClick={()=>void attempt(()=>run(compareExpected?'test':'run','sample'))}><Play size={13} fill="currentColor"/>编译运行</button><label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>setCompareExpected(e.target.checked)} disabled={busy}/>比较预期输出</label><button onClick={()=>{setSampleStdout('');setSampleStderr('');setSampleResult(null);}}>清空输出</button>{sample&&<button onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}</div>
@@ -634,12 +650,12 @@ export default function App() {
           historyRequest={ojHistoryRequest} onOpenSource={openOjSource} onSample={loadOjSample} onVerdict={setOjVerdictRow}
           onAsk={draft => { setOjDraft(draft); setTutorOpen(true); setStudyTab('ai'); }}
           onClearContext={() => setOjDraft(undefined)} />}
-        <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} file={sourceFile} ojDraft={ojDraft}
+        <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} theme={settings.theme} file={sourceFile} ojDraft={ojDraft}
+          attachment={codeDraft && codeDraft.root === workspace?.root ? codeDraft.code : undefined}
           exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
           canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
           diagnosticLabel={runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
-          getSource={() => sourceFile ? editor.current?.text() : undefined}
-          getSelection={() => sourceFile ? editor.current?.selection() : undefined}
+          getSource={() => sourceFile ? editor.current?.text() ?? active?.content : undefined}
           onClose={() => setTutorOpen(false)} onPreview={showEdit} />
       </div>
     </div>

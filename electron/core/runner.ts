@@ -5,6 +5,8 @@ import { StringDecoder } from 'node:string_decoder';
 import type { CompilerInfo, Diagnostic, RunEvent, RunRequest, RuntimeFailure, Settings } from '../../shared/types';
 import { processFailure } from './runtime';
 import type { Workspace } from './workspace';
+import { normalizeOutput } from '../../shared/sample';
+export { normalizeOutput } from '../../shared/sample';
 
 export function parseDiagnostics(text: string, root: string): Diagnostic[] {
   const output: Diagnostic[] = [];
@@ -63,7 +65,6 @@ export async function detectDebugger(settings: Pick<Settings, 'gdbPath' | 'compi
   }
   return probe('');
 }
-export function normalizeOutput(text: string) { return text.replace(/\r\n/g, '\n').split('\n').map(s => s.trimEnd()).join('\n').trimEnd(); }
 export function decodeCompilerOutput(buffer: Buffer) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
   catch { return new TextDecoder(process.platform === 'win32' ? 'gb18030' : 'utf-8').decode(buffer); }

@@ -1,5 +1,14 @@
+import type { TutorCodeAttachment, TutorRequest } from './types';
+
 export const maxTutorSource = 24_000;
 export const normalizeLines = (text: string) => text.replace(/\r\n/g, '\n');
+
+export function tutorCode(request: Pick<TutorRequest, 'file' | 'mode' | 'source' | 'selection'>): TutorCodeAttachment | undefined {
+  const { file, mode, source, selection } = request;
+  if (!file) return;
+  if (mode === 'selection' && selection) return { file, text: selection.text, line: selection.line };
+  if (mode !== 'selection' && source?.trim()) return { file, text: source };
+}
 
 export function uniqueEdit(source: string, before: string, replacement: string) {
   const text = normalizeLines(source);

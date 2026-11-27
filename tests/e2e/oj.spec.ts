@@ -119,6 +119,12 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await page.getByRole('button', { name: '搜索', exact: true }).click();
     await expect(page.getByRole('button', { name: /1001 Sum of two/ })).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'OJ 账号' })).toHaveCount(0);
+    await page.getByRole('button', { name: /1001 Sum of two/ }).click();
+    await expect(page.getByRole('button', { name: '提交当前文件' })).toBeDisabled();
+    await page.locator('.oj-submit-locked').hover();
+    await expect(page.getByRole('tooltip')).toHaveText('未登录 OJ，请先登录后提交');
+    await expect(page.getByRole('complementary', { name: 'OJ 题面' }).getByRole('img', { name: '题面图' }))
+      .toHaveAttribute('src', /^data:image\/png;base64,/);
     await page.getByRole('button', { name: '展开 OJ 登录' }).click();
     await page.getByRole('textbox', { name: 'OJ 账号' }).fill(account);
     await page.locator('[aria-label="OJ 密码"]').fill('incorrect');
@@ -141,7 +147,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(outlinedSections).toHaveCount(5);
     for (const content of await outlinedSections.all()) await expect(content).toHaveCSS('border-top-width', '1px');
     await expect(statement.getByRole('img', { name: '题面图' })).toHaveAttribute('src', /^data:image\/png;base64,/);
-    expect(imageReads).toBe(1);
+    expect(imageReads).toBe(2);
     expect(await page.evaluate(() => Reflect.get(window, 'ojInjected'))).toBeUndefined();
     await expect(statement.locator('img')).not.toHaveAttribute('onerror');
     await expect(statement.getByRole('combobox', { name: '解题文件语言' })).toHaveValue('c');
@@ -172,7 +178,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
       samples: [{ input: '1 2\n', output: '3\n' }],
     });
     expect(worksheetContext.oj?.submission).toBeUndefined();
-    expect(worksheetContext.code).toBeUndefined();
+    expect(normalizeLines(worksheetContext.code ?? '')).toBe(source);
     const narrowWorkflow = await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0];
       const width = window.getBounds().width;
@@ -203,7 +209,6 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(attachment).toBeChecked();
     await expect(tutor.getByText(/判题 #2500/)).toBeVisible();
     expect(modelRequests).toHaveLength(1);
-    await tutor.getByRole('checkbox', { name: '附上当前代码' }).check();
     await tutor.getByRole('button', { name: '发送', exact: true }).click();
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
     const judgedContext = readContext(1);
@@ -215,17 +220,18 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     for (const message of [account, secret, accountCookie, 'ojInjected', 'other-account']) {
       expect(JSON.stringify(modelRequests)).not.toContain(message);
     }
-    await expect.poll(() => tutor.getByRole('checkbox', { name: '附上当前代码' }).isEnabled()).toBe(true);
+    await expect(tutor.getByRole('button', { name: '历史对话' })).toBeEnabled();
     const denied = await page.evaluate(() => window.desktop.tutorAsk({ id: 'foreign-submission', mode: 'chat', question: '解释判题',
       oj: { problem: { contestId: 502, index: 0 }, submissionId: 9998 } }));
     expect(denied).toMatchObject({ ok: false, error: expect.stringContaining('当前账号') });
     expect(modelRequests).toHaveLength(2);
     await attachment.uncheck();
-    await tutor.getByRole('checkbox', { name: '附上当前代码' }).uncheck();
+    await tutor.getByRole('button', { name: '移除本次代码附件' }).click();
     await tutor.getByRole('textbox', { name: '向教学 AI 提问' }).fill('另一个普通问题');
     await tutor.getByRole('button', { name: '发送', exact: true }).click();
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(1);
     expect(readContext(2).oj).toBeUndefined();
+    expect(readContext(2).code).toBeUndefined();
     expect(modelRequests[2].map(entry => entry.role)).toEqual(['system', 'user']);
     await expect(tutor.getByRole('button', { name: '历史对话' })).toBeEnabled();
     const scopes = await page.evaluate(async () => ({

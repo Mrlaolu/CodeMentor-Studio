@@ -14,7 +14,7 @@ import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js';
 import 'monaco-editor/editor/contrib/multicursor/browser/multicursor.js';
 import 'monaco-editor/editor/contrib/dropOrPasteInto/browser/copyPasteContribution.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
-import type { Diagnostic, LiveDiagnostic, Settings } from '../shared/types';
+import type { Diagnostic, LiveDiagnostic, Settings, TutorCodeAttachment } from '../shared/types';
 import {configureCompletion} from './completion';
 
 (globalThis as typeof globalThis & { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -55,24 +55,26 @@ monaco.editor.defineTheme('codementor-light', {
   },
 });
 const models = new Map<string, monaco.editor.ITextModel>();
+export const setEditorTheme = (theme: Settings['theme']) => monaco.editor.setTheme(`codementor-${theme}`);
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 export function disposeModels(keep: string[]) { for (const [key, model] of models) if (!keep.includes(key)) { model.dispose(); models.delete(key); viewStates.delete(key); } }
 export type EditorHandle = {
   command: (name: string) => void;
   reveal: (line: number, column: number) => void;
   text: () => string;
-  selection: () => { text: string; line: number } | undefined;
   apply: (expected: string, replacement: string) => boolean;
 };
-export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onPosition, handle }: {
+export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onPosition, onAttachSelection, handle }: {
   id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; liveDiagnostics: LiveDiagnostic[]; original?: string; proposal?: string;
   onChange: (value: string) => void; onPosition: (line: number, column: number) => void; handle: React.RefObject<EditorHandle | null>;
+  onAttachSelection: (code: TutorCodeAttachment) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
   const onPositionRef = useRef(onPosition); onPositionRef.current = onPosition;
+  const attachRef = useRef(onAttachSelection); attachRef.current = onAttachSelection;
   useEffect(() => {
     if (!container.current) return;
     const language = /\.(c|cpp|cc|cxx|h|hpp)$/i.test(path) ? 'cpp' : path.endsWith('.md') ? 'markdown' : 'plaintext';
@@ -118,11 +120,6 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
       command: name => { if (name === 'find') void active.getAction('actions.find')?.run(); if (name === 'replace') void active.getAction('editor.action.startFindReplaceAction')?.run(); if (name === 'undo') active.trigger('user', 'undo', null); if (name === 'redo') active.trigger('user', 'redo', null); },
       reveal: (line, column) => { active.setPosition({ lineNumber: line, column }); active.revealLineInCenter(line); active.focus(); },
       text: () => fileModel.getValue(),
-      selection: () => {
-        const range = active.getSelection();
-        if (proposal !== undefined || !range || range.isEmpty()) return;
-        return { text: fileModel.getValueInRange(range), line: range.startLineNumber };
-      },
       apply: (expected, replacement) => {
         if (fileModel.getValue() !== expected) return false;
         fileModel.pushStackElement();
@@ -133,8 +130,10 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
     };
     const subscription = model.onDidChangeContent(() => onChangeRef.current(model!.getValue()));
     const cursor = active.onDidChangeCursorPosition(e => onPositionRef.current(e.position.lineNumber, e.position.column));
+    const attach = language === 'cpp' && !diff.current ? selectionAction(active, fileModel, path, code => attachRef.current(code)) : undefined;
     active.focus();
     return () => {
+      attach?.();
       const state = active.saveViewState(); if (state && !proposalModel) viewStates.set(id, state);
       subscription.dispose(); cursor.dispose();
       if (diff.current) { diff.current.setModel(null); diff.current.dispose(); } else active.dispose();
@@ -173,4 +172,50 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
     };
   }, [id, liveDiagnostics, path, original]);
   return <div className="monaco-host" ref={container} data-testid="code-editor" />;
+}
+
+function selectionAction(editor: monaco.editor.IStandaloneCodeEditor, model: monaco.editor.ITextModel, file: string,
+  onAttach: (code: TutorCodeAttachment) => void) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'editor-ai-selection';
+  button.textContent = '把选中内容加入 AI 对话';
+  let position: monaco.editor.IOverlayWidgetPosition | null = null;
+  const widget: monaco.editor.IOverlayWidget = {
+    getId: () => 'codementor.attach-selection',
+    getDomNode: () => button,
+    getPosition: () => position,
+  };
+  const selected = () => {
+    const range = editor.getSelection();
+    return range && !range.isEmpty() ? range : undefined;
+  };
+  function layout() {
+    const range = selected();
+    const info = editor.getLayoutInfo();
+    const row = range && editor.getScrolledVisiblePosition(range.getPosition());
+    const visible = row && row.top + row.height > 0 && row.top < info.height;
+    button.hidden = !visible;
+    position = visible ? {
+      preference: {
+        top: Math.max(4, Math.min(row.top, info.height - button.offsetHeight - 13)),
+        left: Math.max(4, info.width - info.verticalScrollbarWidth - button.offsetWidth - 10),
+      },
+    } : null;
+    editor.layoutOverlayWidget(widget);
+  }
+  button.onmousedown = event => event.preventDefault();
+  button.onclick = () => {
+    const range = selected();
+    if (!range) return;
+    const text = model.getValueInRange(range);
+    if (text.trim()) onAttach({ file, text, line: range.startLineNumber });
+  };
+  editor.addOverlayWidget(widget);
+  const listeners = [editor.onDidChangeCursorSelection(layout), editor.onDidScrollChange(layout), editor.onDidLayoutChange(layout)];
+  layout();
+  return () => {
+    listeners.forEach(listener => listener.dispose());
+    editor.removeOverlayWidget(widget);
+  };
 }

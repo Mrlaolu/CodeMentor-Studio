@@ -122,3 +122,20 @@
 .oj-diagnostics > div { display: flex; align-items: center; justify-content: space-between; }
 .oj-submit-dialog label img { max-width: 100%; width: fit-content; }
 .oj-status { white-space: nowrap; min-width: 0; height: 100%; padding: 0 4px; }
+.oj-submit-locked { position: relative; display: inline-flex; }
+.oj-submit-locked button { pointer-events: none; }
+.oj-submit-tooltip {
+  position: absolute;
+  display: none;
+  inset-inline-end: 0;
+  top: calc(100% + 5px);
+  z-index: 3;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  white-space: nowrap;
+  box-shadow: 0 2px 7px #0002;
+}
+.oj-submit-locked:is(:hover, :focus-visible) .oj-submit-tooltip { display: block; }

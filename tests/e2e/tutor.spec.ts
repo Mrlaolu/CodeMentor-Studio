@@ -27,7 +27,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     '1}{2}\\)。', '',
     '\\[', '\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}', '\\]', '',
     '$$', 'E = mc^2', '$$', '',
-    '```cpp', '// 保留 \\(x\\) 和 $y$ 的原文', '```', '',
+    '```cpp', 'int answer = 42;', '// 保留 \\(x\\) 和 $y$ 的原文', '```', '',
     '| 变量 | 值 |', '| --- | --- |', '| n | 4 |',
   ].join('\n');
   const messageItem = { type: 'message', role: 'assistant', id: 'msg_test', content: [] };
@@ -124,7 +124,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await expect(page.getByText('第一段回复', { exact: true })).toBeVisible();
     expect(requests[0]).toMatchObject({ auth: 'Bearer test-secret', url: '/v1/chat/completions', body: { model: 'tutor-test', stream: true } });
     expect(requests[0].body.tools).toBeUndefined();
-    expect(JSON.parse(requests[0].body.messages.at(-1)!.content)).not.toHaveProperty('code');
+    expect(JSON.parse(requests[0].body.messages.at(-1)!.content)).toMatchObject({ file: 'main.cpp', code: original });
     chunk(held.get('流式测试')!, { content: '，已完成' });
     finish(held.get('流式测试')!);
     await expect(page.getByText('第一段回复，已完成', { exact: true })).toBeVisible();
@@ -132,16 +132,23 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
     await page.keyboard.press('Control+Home');
     await page.keyboard.press('Shift+End');
-    await page.getByRole('button', { name: '讲解选区' }).click();
+    const addSelection = page.getByRole('button', { name: '把选中内容加入 AI 对话' });
+    await expect(addSelection).toBeVisible();
+    await addSelection.click();
+    await expect(page.locator('.tutor-source-chip')).toContainText('选中代码 · main.cpp:1');
+    await ask.fill('这行代码是怎么运行的？');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.getByText('选区讲解结果', { exact: true })).toBeVisible();
     const selected = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content);
     expect(selected.selection).toEqual({ text: original.trimEnd(), line: 1 });
+    expect(selected.question).toBe('这行代码是怎么运行的？');
     expect(selected).not.toHaveProperty('code');
     expect(requests.at(-1)!.body.messages.some(message => message.role === 'assistant' && message.content === '第一段回复，已完成')).toBe(true);
 
     await page.getByRole('button', { name: '编译', exact: true }).click();
     await expect(page.locator('.execution-state')).toContainText('编译失败', { timeout: 45000 });
-    await page.getByRole('button', { name: '解释报错', exact: true }).click();
+    await ask.fill('/报错');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.getByText('来自编译器的诊断', { exact: true })).toBeVisible();
     const evidence = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content).latestRun;
     expect(evidence).toMatchObject({ verdict: 'compile-error', file: 'main.cpp' });
@@ -151,8 +158,9 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await expect(page.getByRole('combobox', { name: '提示等级' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '获取提示' })).toHaveCount(0);
 
-    await ask.fill('补上缺失的分号');
-    await page.getByRole('button', { name: '生成修改建议' }).click();
+    await expect(page.getByRole('button', { name: '生成修改建议' })).toHaveCount(0);
+    await ask.fill('/修改 补上缺失的分号');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     const preview = page.getByRole('button', { name: '预览修改' });
     await expect(preview).toBeVisible();
     expect(requests.at(-1)!.body.tools?.map(tool => tool.function.name)).toEqual(['propose_edit']);
@@ -167,7 +175,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original.replace('return 0', 'return 0;'));
     await preview.click();
     await expect(page.getByRole('alert').filter({ hasText: '代码已变更' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '解释报错' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '解释报错' })).toHaveCount(0);
     await ask.fill('取消测试');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.getByText('取消前的回复', { exact: true })).toBeVisible();
@@ -196,19 +204,33 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       await page.bringToFront();
       await page.keyboard.press('Shift+F5');
       await expect(page.locator('.status-bar')).toContainText('行 3');
-      await page.getByRole('button', { name: '解释崩溃' }).click();
+      await ask.fill('/报错');
+      await page.getByRole('button', { name: '发送', exact: true }).click();
       await expect(page.getByText('来自 GDB 的崩溃', { exact: true })).toBeVisible();
       const crash = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content);
       expect(crash.latestRun).toMatchObject({
         action: 'debug', lastOperation: 'locate-crash', locatedFrame: { file: 'main.cpp', line: 3 },
         verdict: 'runtime-error', runtimeFailure: { source: 'gdb', signal: 'SIGSEGV', stack: expect.arrayContaining([expect.objectContaining({ file: 'main.cpp', line: 3 })]) },
       });
-      expect(crash).not.toHaveProperty('code');
+      expect(crash.code).toContain('nullptr');
     }
 
     await page.reload();
     expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-completions', hasKey: true } });
     await page.getByRole('button', { name: '教学 AI', exact: true }).click();
+    await page.getByRole('button', { name: '历史对话', exact: true }).click();
+    await page.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /流式测试/ }).click();
+    const codeAttachment = page.locator('.tutor-attachment').filter({ hasText: '当前代码 · main.cpp' }).first();
+    const excerptAttachment = page.locator('.tutor-attachment').filter({ hasText: '选中代码 · main.cpp:1' });
+    for (const attachment of [codeAttachment, excerptAttachment]) {
+      await expect(attachment.locator('pre')).toHaveCount(0);
+      await attachment.locator('summary').click();
+      await expect(attachment.locator('pre')).toContainText(original.trim());
+      await expect(attachment.locator('code [class^="mtk"]').filter({ hasText: 'int' }).first()).toBeVisible();
+      await attachment.locator('summary').click();
+      await expect(attachment.locator('pre')).toHaveCount(0);
+    }
+    await page.getByRole('button', { name: '新建对话' }).click();
     await page.getByRole('button', { name: '配置 AI 模型' }).click();
     await page.getByLabel('API 类型').selectOption('openai-responses');
     await page.getByRole('button', { name: '保存模型配置' }).click();
@@ -226,7 +248,11 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     mathResponse.end();
     await expect(renderedMath.locator('.katex')).toHaveCount(4);
     await expect(renderedMath.locator('.katex-display')).toHaveCount(2);
-    await expect(renderedMath.locator('pre code')).toHaveText('// 保留 \\(x\\) 和 $y$ 的原文');
+    await expect(renderedMath.locator('pre code')).toContainText('// 保留 \\(x\\) 和 $y$ 的原文');
+    const keyword = renderedMath.locator('pre code [class^="mtk"]').filter({ hasText: /^int$/ });
+    const comment = renderedMath.locator('pre code [class^="mtk"]').filter({ hasText: /保留/ });
+    await expect(keyword).toBeVisible();
+    expect(await keyword.evaluate(node => getComputedStyle(node).color)).not.toEqual(await comment.evaluate(node => getComputedStyle(node).color));
     await expect(renderedMath.getByRole('table')).toBeVisible();
     await expect(page.getByRole('button', { name: '停止生成' })).toHaveCount(0);
     await page.screenshot({ path: 'artifacts/tutor-math.png' });

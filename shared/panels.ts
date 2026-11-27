@@ -1,6 +1,7 @@
 export const panelMin = { explorerWidth: 130, studyWidth: 230 };
 export type PanelName = keyof typeof panelMin;
 export const panelMax = 4096;
+export const compilerMinHeight = 132;
 
 export function panelLayout(width: number, showStudy: boolean, requestedLeft?: number, requestedRight?: number) {
   const editorMin = Math.max(180, Math.min(320, Math.round(width * .29)));

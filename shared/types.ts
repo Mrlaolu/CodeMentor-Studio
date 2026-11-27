@@ -9,7 +9,7 @@ export interface Settings {
   compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
   gdbPath: string;
   uiZoom: number; uiFontSize: number; completionEnabled: boolean; clangdPath: string;
-  explorerWidth?: number; studyWidth?: number;
+  explorerWidth?: number; studyWidth?: number; compilerHeight?: number;
   theme: 'dark' | 'light'; timeoutMs: number; standard: 'c++17' | 'c++20' | 'c++23';
   recentWorkspaces: string[]; lastWorkspace?: string;
 }
@@ -46,7 +46,8 @@ export interface TutorConfig { endpoint: string; model: string; protocol: TutorP
 export interface TutorConfigUpdate { endpoint: string; model: string; protocol?: TutorProtocol; key?: string; clearKey?: boolean }
 export interface TutorMessage { role: 'user' | 'assistant'; text: string }
 export interface TutorConversationInfo { id: string; title: string; updatedAt: string }
-export interface TutorTurn { id: string; label: string; question: string; mode: TutorMode; reply: string }
+export interface TutorCodeAttachment { file: string; text: string; line?: number }
+export interface TutorTurn { id: string; label: string; question: string; mode: TutorMode; reply: string; code?: TutorCodeAttachment }
 export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
   id: string;

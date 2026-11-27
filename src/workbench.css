@@ -54,6 +54,9 @@
 .panel-divider:is(:hover, :focus-visible)::before,
 .resizing-panels .panel-divider:focus::before { inset-inline: 1px; background: var(--accent); }
 .resizing-panels, .resizing-panels * { cursor: col-resize !important; user-select: none; }
+.panel-divider[aria-orientation="horizontal"] { cursor: row-resize; }
+.panel-divider[aria-orientation="horizontal"]::before { inset: 2px 0; }
+.panel-divider[aria-orientation="horizontal"]:is(:hover, :focus-visible)::before { inset: 1px 0; }
 .activity-rail {
   display: flex;
   flex-direction: column;
@@ -193,6 +196,18 @@
 .breadcrumbs > span:nth-of-type(2) { color: var(--text); }
 .breadcrumbs button { padding: 4px; }
 .monaco-host { flex: 1; min-height: 0; width: 100%; }
+.monaco-editor button.editor-ai-selection {
+  z-index: 4;
+  max-width: 180px;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: 0 2px 7px #0002;
+  font: 12px 'Segoe UI', sans-serif;
+}
+.monaco-editor button.editor-ai-selection[hidden] { display: none; }
 .welcome { flex: 1; display: grid; place-items: center; padding: 20px; }
 .welcome-action { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .welcome-icon { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 14px; background: var(--accent-bg); color: var(--accent); }

@@ -45,8 +45,8 @@ async function prepare(request: TutorRequest, workspace: Workspace | null, evide
     throw new Error('提问内容无效或超过长度上限。');
   }
   if (request.mode === 'hint' && ![1, 2, 3].includes(request.level ?? 0)) throw new Error('请选择提示等级。');
-  if (request.source !== undefined && (typeof request.source !== 'string' || request.source.length > maxTutorSource)) {
-    throw new Error('代码上下文过长，请尝试讲解选区。');
+  if (request.source !== undefined && (!request.file || typeof request.source !== 'string' || request.source.length > maxTutorSource)) {
+    throw new Error('代码附件无效或过长，请选择部分代码。');
   }
   if (request.file !== undefined) {
     if (!workspace || typeof request.file !== 'string' || !/\.(c|cpp|cc|cxx|h|hpp)$/i.test(request.file)) {

@@ -102,17 +102,34 @@
 .tutor-markdown code { font-family: var(--code-font); background: var(--panel-alt); padding: 0.1em 0.25em; border-radius: 3px; }
 .tutor-markdown pre { overflow: auto; padding: 0.65em; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
 .tutor-markdown pre code { padding: 0; background: transparent; }
+.tutor-markdown :not(pre) > code { color: var(--file); }
+.tutor-code-tokens .monaco-tokenized-source { font-family: inherit; }
 .tutor-markdown table { border-collapse: collapse; }
 .tutor-markdown :is(th, td) { border: 1px solid var(--line); padding: 0.2em 0.5em; text-align: start; }
-.tutor-markdown .katex { overflow-wrap: normal; }
-.tutor-markdown .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 0.15em; }
+.tutor-markdown .katex { overflow-wrap: normal; color: var(--accent); }
+.tutor-markdown .katex-display {
+  margin-block: .65em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: .45em;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+  border-radius: 5px;
+}
+.tutor-attachment { max-width: 95%; min-width: 0; align-self: flex-end; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+.tutor-attachment[open] { width: 95%; }
+.tutor-attachment summary { cursor: pointer; color: var(--accent); padding: 5px 8px; overflow-wrap: anywhere; }
+.tutor-attachment pre { max-height: 250px; overflow: auto; padding: 7px 9px; margin: 0; border-top: 1px solid var(--line); user-select: text; font: 12px/1.6 var(--code-font); }
+.tutor-source-chip { display: flex; align-items: center; gap: 5px; justify-self: start; max-width: 100%; padding: 1px 3px 1px 6px; border-radius: 4px; color: var(--accent); background: var(--accent-bg); }
+.tutor-source-chip > svg { flex: none; }
+.tutor-source-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tutor-source-chip button { width: 22px; height: 22px; }
+.tutor-reattach { justify-self: start; padding: 2px 5px; color: var(--accent); font-size: .92em; }
 .tutor-turn small { color: var(--muted); }
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tutor-compose { padding: 9px 11px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
-.tutor-shortcuts, .tutor-actions { display: flex; align-items: center; gap: 6px; }
-.tutor-shortcuts { flex-wrap: wrap; font-size: .92em; }
-.tutor-shortcuts button { padding: 4px 6px; background: var(--bg); border: 1px solid var(--line); }
+.tutor-actions { display: flex; align-items: center; gap: 6px; }
 .tutor-editing { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: var(--muted); font-size: .92em; }
 .tutor-editing button { flex: none; color: var(--accent); }
 .tutor-actions { justify-content: space-between; }

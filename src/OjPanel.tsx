@@ -397,8 +397,12 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
               <button type="button" aria-label="打开解题文件" title="创建或打开解题文件" disabled={working || running} onClick={() => void work(() => onOpenSource(problem.ref, newKind), 'detail')}><FilePlus2 size={14} />写代码</button>
             </div>
             <button className="oj-ask" type="button" disabled={working} onClick={() => askAbout(problem)}><Bot size={15} />问 AI</button>
-            <button type="button" className="primary" disabled={working || !account || !problem.submittable || !source || !isSource(source.path) || !source.content.trim()}
-              aria-label="提交当前文件" title={!account ? '请先登录 OJ' : !problem.submittable ? 'OJ 未开放提交' : '提交当前编辑器中的 C/C++ 源码'} onClick={startSubmit}><Send size={14} />提交</button>
+            <span className={!account ? 'oj-submit-locked' : undefined} tabIndex={!account ? 0 : undefined}
+              aria-label={!account ? '未登录 OJ，请先登录后提交' : undefined}>
+              <button type="button" className="primary" disabled={working || !account || !problem.submittable || !source || !isSource(source.path) || !source.content.trim()}
+                aria-label="提交当前文件" title={account ? (!problem.submittable ? 'OJ 未开放提交' : '提交当前编辑器中的 C/C++ 源码') : undefined} onClick={startSubmit}><Send size={14} />提交</button>
+              {!account && <span className="oj-submit-tooltip" role="tooltip">未登录 OJ，请先登录后提交</span>}
+            </span>
           </div>
         </header>
         {currentReceipt && <div className="oj-receipt" role="status">
