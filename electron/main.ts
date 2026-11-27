@@ -9,6 +9,7 @@ import { evidenceMatches } from './core/runtime';
 import { RunnerHost } from './core/runner-host';
 import {ClangdService} from './core/clangd';
 import { TutorConfigStore } from './core/tutor-config';
+import { OjService } from './core/oj';
 import type { Tutor, TutorEvidence } from './core/tutor.mjs' with { "resolution-mode": "import" };
 import { normalizeLines } from '../shared/tutor';
 import type { Result, RunRequest, Settings, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
@@ -20,6 +21,7 @@ let runner: RunnerHost;
 let completion:ClangdService;
 let tutor: Tutor | undefined;
 let tutorConfig: TutorConfigStore;
+const oj = new OjService();
 let pendingEvidence: Pick<TutorEvidence, 'file' | 'hash' | 'scope' | 'action' | 'sourceHashes'> | undefined;
 let latestEvidence: TutorEvidence | undefined;
 let lastCrashEvidence: TutorEvidence | undefined;
@@ -64,6 +66,26 @@ async function activate(root: string) {
 }
 const command = (value: string) => window.webContents.send('app:command', value);
 function setupIPC() {
+  handle('oj:account', () => oj.account());
+  handle('oj:login', (username, password) => oj.login(username, password));
+  handle('oj:logout', () => oj.logout());
+  handle('oj:problems', (page, search) => oj.problems(page, search));
+  handle('oj:contests', () => oj.contests());
+  handle('oj:contest', id => oj.contest(id));
+  handle('oj:problem', ref => oj.problem(ref));
+  handle('oj:image', file => oj.image(file));
+  handle('oj:prepare', ref => oj.prepare(ref));
+  handle('oj:submit', (ref, language, source, verification) => oj.submit(ref, language, source, verification));
+  handle('oj:submissions', ref => oj.submissions(ref));
+  handle('oj:follow', ref => oj.follow(ref));
+  handle('oj:details', id => oj.details(id));
+  handle('oj:workspace', async () => {
+    idle();
+    if (workspace) return info();
+    const root = path.join(store.root, 'OJ 练习');
+    await fs.mkdir(root, { recursive: true });
+    return workspace ? info() : activate(root);
+  });
   handle('app:bootstrap', () => ({ settings: store.value, version: app.getVersion() }));
   handle('app:menu', (label: string, left: number, bottom: number) => {
     const submenu = Menu.getApplicationMenu()?.items.find(item => item.label === label)?.submenu;

@@ -1,3 +1,5 @@
+import type { OjAPI } from './oj';
+
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; code?: string };
 export interface FileEntry { path: string; name: string; directory: boolean; children?: FileEntry[] }
 export interface FileData { path: string; content: string; hash: string }
@@ -61,6 +63,8 @@ export type TutorEvent =
   | { id: string; kind: 'error'; message: string }
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
+  oj: OjAPI;
+  openOjWorkspace(): Promise<Result<WorkspaceInfo>>;
   bootstrap(): Promise<Result<{ settings: Settings; version: string }>>;
   openMenu(label: string, left: number, bottom: number): Promise<Result<void>>;
   openWorkspace(recent?: string): Promise<Result<WorkspaceInfo | null>>;

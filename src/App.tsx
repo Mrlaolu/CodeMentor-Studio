@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
+import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trophy, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
+import OjPanel from './OjPanel';
 import TutorPanel, { type ProposedEdit } from './TutorPanel';
+import { ojLabel, ojVerdict, type OjProblemRef, type OjSubmission } from '../shared/oj';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
 import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, WorkspaceInfo } from '../shared/types';
@@ -61,7 +63,10 @@ export default function App() {
   const [fileMenu, setFileMenu] = useState<FileMenu | null>(null);
   const [openMenuLabel, setOpenMenuLabel] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const [sidebar, setSidebar] = useState<'files' | 'history' | 'events'>('files');
+  const [sidebar, setSidebar] = useState<'files' | 'history' | 'events' | 'oj'>('files');
+  const [ojNavigator, setOjNavigator] = useState<HTMLElement | null>(null);
+  const [ojVerdictRow, setOjVerdictRow] = useState<OjSubmission | null>(null);
+  const [ojHistoryRequest, setOjHistoryRequest] = useState(0);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomOpen, setBottomOpen] = useState(true);
@@ -238,6 +243,29 @@ export default function App() {
     setSettings(unwrap(await api.settings()));
   }
   async function openWorkspace(recent?: string) { await saveAll(); api.setDirty(false); await activate(unwrap(await api.openWorkspace(recent))); }
+  async function openOjSource(ref: OjProblemRef, kind: 'c' | 'cpp') {
+    if (!workspaceRef.current) {
+      await activate(unwrap(await api.openOjWorkspace()));
+      setSidebar('oj');
+    }
+    const stem = 'id' in ref ? String(ref.id) : `${ref.contestId}-${ojLabel(ref)}`;
+    const name = `oj-${stem}.${kind}`;
+    const entries = unwrap(await api.tree());
+    if (!entries.some(entry => entry.path === name && !entry.directory)) unwrap(await api.createEntry(name, false));
+    await openFile(name);
+    await refreshTree();
+  }
+  function loadOjSample(sampleInput: string, sampleOutput?: string) {
+    setSampleId('');
+    setInput(sampleInput);
+    setExpected(sampleOutput ?? '');
+    setCompareExpected(sampleOutput !== undefined);
+    setSampleStdout('');
+    setSampleStderr('');
+    setSampleResult(null);
+    setMode('file');
+    showCompilerTab('input');
+  }
   function showFileMenu(event: MouseEvent<HTMLElement>, entry?: FileEntry) {
     event.preventDefault();
     event.stopPropagation();
@@ -463,11 +491,13 @@ export default function App() {
     <div className="workspace-layout">
       <nav className="activity-rail" aria-label="工作区导航">
         <button className={sidebar === 'files' ? 'active' : ''} aria-label="工程文件" title="工程文件" onClick={() => setSidebar('files')}><Files size={21} /></button>
+        <button className={sidebar === 'oj' ? 'active' : ''} aria-label="校内 OJ" title="校内 OJ" onClick={() => setSidebar('oj')}><Trophy size={21} /></button>
         <button className={sidebar === 'history' ? 'active' : ''} aria-label="版本历史" title="版本历史" onClick={() => setSidebar('history')}><History size={21} /></button>
         <button className={sidebar === 'events' ? 'active' : ''} aria-label="学习记录" title="学习记录" onClick={() => setSidebar('events')}><ListChecks size={21} /></button>
       </nav>
       <aside className="explorer">
-        <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>
+        {sidebar === 'oj' ? <div className="oj-navigator" ref={setOjNavigator} /> :
+          <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>}
         {sidebar === 'files' && <>
           {workspace ? <>
             <div className="project-caption" onContextMenu={event => showFileMenu(event)}><ChevronDown size={13} /><span title={workspace.root}>{workspace.name}</span><span className="spacer" /><button aria-label="新建文件" title="新建文件" disabled={busy} onClick={() => newModal('new')}><FilePlus2 size={14} /></button><button aria-label="新建文件夹" title="新建文件夹" disabled={busy} onClick={() => newModal('folder')}><FolderPlus size={14} /></button></div>
@@ -562,6 +592,8 @@ export default function App() {
           </div>}
         </section>}
       </main>
+      {api?.oj && <OjPanel api={api.oj} navigator={ojNavigator} visible={sidebar === 'oj'} source={active} running={busy}
+        historyRequest={ojHistoryRequest} onOpenSource={openOjSource} onSample={loadOjSample} onVerdict={setOjVerdictRow} />}
       <TutorPanel key={workspace?.root ?? ''} api={api} open={tutorOpen} file={sourceFile}
         exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
         canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
@@ -588,6 +620,10 @@ export default function App() {
         </button> : <span className="workbench-state"><span className="status-dot" aria-hidden="true" />就绪</span>}
       </div>
       <span className="compiler-state">{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span>
+      {ojVerdictRow && <button type="button" className="oj-status" title={`OJ #${ojVerdictRow.id} · 点击查看提交记录`}
+        onClick={() => { setSidebar('oj'); setOjHistoryRequest(value => value + 1); }}>
+        <span aria-hidden="true" className={`status-dot ${ojVerdictRow.pending ? 'working' : ojVerdictRow.accepted ? '' : 'error'}`} />OJ {ojVerdict(ojVerdictRow)}
+      </button>}
       {(saving || dirtyCount > 0) && <span className="save-status">{saving ? '正在保存…' : `${dirtyCount} 个文件未保存`}</span>}
       <span className="spacer" />
       {active && <><span>行 {position[0]}，列 {position[1]}</span><span className="status-encoding">UTF-8</span><span>{active.path.endsWith('.c') ? 'C' : /\.(cpp|cc|cxx|h|hpp)$/.test(active.path) ? 'C++' : '文本'}</span></>}

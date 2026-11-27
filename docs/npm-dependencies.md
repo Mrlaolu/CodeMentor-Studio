@@ -490,8 +490,11 @@
 | temp-file | 3.4.0 | MIT | 开发/构建 | develar/temp-file |
 | tiny-async-pool | 1.3.0 | MIT | 开发/构建 | git@github.com:rxaviers/async-pool |
 | tinyglobby | 0.2.17 | MIT | 开发/构建 | https://github.com/SuperchupuDev/tinyglobby |
+| tldts | 7.6.1 | MIT | 运行时 | ssh://git@github.com/remusao/tldts |
+| tldts-core | 7.6.1 | MIT | 运行时 | ssh://git@github.com/remusao/tldts |
 | tmp | 0.2.7 | MIT | 开发/构建 | https://github.com/raszi/node-tmp |
 | tmp-promise | 3.0.3 | MIT | 开发/构建 | https://github.com/benjamingr/tmp-promise |
+| tough-cookie | 6.1.0 | BSD-3-Clause | 运行时 | https://github.com/salesforce/tough-cookie |
 | trim-lines | 3.0.1 | MIT | 运行时 | wooorm/trim-lines |
 | trough | 2.2.0 | MIT | 运行时 | wooorm/trough |
 | truncate-utf8-bytes | 1.0.2 | WTFPL | 开发/构建 | https://github.com/parshap/truncate-utf8-bytes |

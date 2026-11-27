@@ -5,6 +5,7 @@ import './style.css';
 import './compiler.css';
 import './workbench.css';
 import './tutor.css';
+import './oj.css';
 
 class ErrorBoundary extends React.Component<React.PropsWithChildren, { error: string }> {
   state = { error: '' };

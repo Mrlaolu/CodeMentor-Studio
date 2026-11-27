@@ -3,6 +3,22 @@ import type { DesktopAPI, RunEvent, TutorEvent } from '../shared/types';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 const api: DesktopAPI = {
+  oj: {
+    account: () => invoke('oj:account'),
+    login: (username, password) => invoke('oj:login', username, password),
+    logout: () => invoke('oj:logout'),
+    problems: (page, search) => invoke('oj:problems', page, search),
+    contests: () => invoke('oj:contests'),
+    contest: id => invoke('oj:contest', id),
+    problem: ref => invoke('oj:problem', ref),
+    image: path => invoke('oj:image', path),
+    prepare: ref => invoke('oj:prepare', ref),
+    submit: (ref, language, source, verification) => invoke('oj:submit', ref, language, source, verification),
+    submissions: ref => invoke('oj:submissions', ref),
+    follow: ref => invoke('oj:follow', ref),
+    details: id => invoke('oj:details', id),
+  },
+  openOjWorkspace: () => invoke('oj:workspace'),
   bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
   openMenu: (label, left, bottom) => invoke('app:menu', label, left, bottom),
   completion: request=>invoke('completion:request',request), completionStatus:()=>invoke('completion:status'), browseClangd:()=>invoke('completion:browse'),
