@@ -63,6 +63,14 @@ test('desktop opens real files, edits with Monaco, saves, runs a public sample a
   await expect.poll(()=>fs.readFile(path.join(project,'main.cpp'),'utf8')).toContain('a + b + 1');
   await page.getByRole('button',{name:'样例测试',exact:true}).click(); await page.getByRole('checkbox',{name:'比较预期输出',exact:true}).check(); await page.getByRole('textbox',{name:'标准输入',exact:true}).fill('12 30\n'); await page.getByRole('textbox',{name:'预期输出',exact:true}).fill('43\n');
   await page.getByRole('button',{name:'样例编译运行',exact:true}).click(); await expect(page.locator('.execution-state')).toContainText('样例通过',{timeout:90000});
+  const runStatus = page.locator('.status-bar .execution-state');
+  await expect(runStatus).toContainText(/\d+ ms · 退出码 0/);
+  const metrics = runStatus.locator('.run-metrics');
+  await expect.poll(() => metrics.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.getByRole('button', { name: '折叠编译面板' }).click();
+  await expect(page.getByRole('textbox', { name: '程序输出' })).toHaveCount(0);
+  await runStatus.click();
+  await expect(page.getByRole('textbox', { name: '程序输出' })).toHaveValue(/43/);
   await page.getByRole('button',{name:'版本历史',exact:true}).click(); await expect(page.locator('.history-item')).toHaveCount(2); await page.locator('.history-item').last().click(); await expect(page.locator('.monaco-diff-editor')).toBeVisible();
   await expect(page.locator('.line-insert').first()).toBeVisible();
   await fs.mkdir('artifacts',{recursive:true}); await page.screenshot({path:'artifacts/desktop-diff.png'});
@@ -77,12 +85,18 @@ test('compile errors jump to the real source line and external changes cannot be
   await page.getByRole('button', { name: '折叠编译面板' }).click();
   await expect(page.getByTestId('compile-summary')).toHaveCount(0);
   await page.getByRole('button',{name:'普通运行',exact:true}).click();
-  await expect(page.locator('.execution-state')).toContainText('编译失败',{timeout:90000}); await page.locator('.diagnostic').first().click(); await expect(page.locator('.status-bar')).toContainText('行 2');
+  const runStatus = page.locator('.status-bar .execution-state');
+  await expect(runStatus).toContainText('编译失败',{timeout:90000});
+  await page.getByRole('button', { name: '折叠编译面板' }).click();
+  await runStatus.click();
+  await page.locator('.diagnostic').first().click(); await expect(page.locator('.status-bar')).toContainText('行 2');
   for(const name of ['文件','行','列','类型','信息'])await expect(page.getByRole('columnheader',{name,exact:true})).toBeVisible();
   await expect(page.getByTestId('compile-summary')).toContainText('1 个错误');
   await page.screenshot({path:'artifacts/compiler-errors-v0.1.1.png'});
   await page.getByRole('button',{name:'打开设置',exact:true}).click(); await page.getByRole('checkbox',{name:'自动保存',exact:true}).uncheck(); await page.getByRole('button',{name:'完成',exact:true}).click();
-  await edit('int main(){return 0;}'); await fs.writeFile(path.join(project,'main.cpp'),'// external change'); await page.getByRole('button',{name:/^保存/}).click();
+  await edit('int main(){return 0;}');
+  await expect(runStatus).toContainText('待重跑');
+  await fs.writeFile(path.join(project,'main.cpp'),'// external change'); await page.getByRole('button',{name:/^保存/}).click();
   await expect(page.locator('.conflict-banner')).toBeVisible(); expect(await fs.readFile(path.join(project,'main.cpp'),'utf8')).toBe('// external change');
 });
 test('the start screen has no built-in projects and existing multi-file exercises still run', async () => {
@@ -92,7 +106,9 @@ test('the start screen has no built-in projects and existing multi-file exercise
   for (const [name, content] of Object.entries(exercise.files)) await fs.writeFile(path.join(project,name),content);
   await fs.writeFile(path.join(project,'practice.json'),JSON.stringify({example:exercise.id}));
   await openProject();
-  await expect(page.getByRole('combobox',{name:'编译范围'})).toHaveValue('project'); await page.getByRole('button',{name:'样例测试',exact:true}).click(); await page.getByRole('checkbox',{name:'比较预期输出',exact:true}).check(); await page.getByRole('button',{name:'样例编译运行',exact:true}).click();
+  await expect(page.getByRole('combobox',{name:'编译范围'})).toHaveValue('project'); await page.getByRole('button',{name:'样例测试',exact:true}).click();
+  await expect(page.getByText(exercise.statement, { exact: true })).toBeVisible();
+  await page.getByRole('checkbox',{name:'比较预期输出',exact:true}).check(); await page.getByRole('button',{name:'样例编译运行',exact:true}).click();
   await expect(page.locator('.execution-state')).toContainText('样例通过',{timeout:90000});
   await page.screenshot({path:'artifacts/desktop-bfs.png'});
 });

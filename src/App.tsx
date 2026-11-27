@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { BookOpen, Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
+import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
 import TutorPanel, { type ProposedEdit } from './TutorPanel';
@@ -62,7 +62,6 @@ export default function App() {
   const [openMenuLabel, setOpenMenuLabel] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState<'files' | 'history' | 'events'>('files');
-  const [rightOpen, setRightOpen] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomOpen, setBottomOpen] = useState(true);
@@ -112,7 +111,20 @@ export default function App() {
   const proposedCode = activePreview && uniqueEdit(activePreview.base, activePreview.suggestion.before, activePreview.suggestion.replacement);
   const dirtyCount = tabs.filter(isDirty).length;
   const sample = examples.find(e => e.id === sampleId);
+  const verdict = result?.verdict;
+  const runStatus = busy ? phase : verdict ? verdictText[verdict] : '就绪';
+  const runMetrics = result ? `${result.durationMs ?? '—'} ms · 退出码 ${result.exitCode ?? '—'}` : '';
+  const staleRun = Boolean(result && evidenceStale);
+  const runStatusDetails = [runStatus, runMetrics, staleRun && '代码已修改，请重新运行', '点击查看详情'].filter(Boolean).join(' · ');
+  const runStatusColor = verdict === 'compile-error' || verdict === 'runtime-error' ? 'error'
+    : busy || (verdict && !['built', 'passed', 'finished'].includes(verdict)) ? 'working' : '';
   const showCompilerTab = (tab: CompilerTab) => { setBottomTab(tab); setBottomOpen(true); };
+  const showRunDetails = () => {
+    if (verdict === 'compile-error' || runAction.current === 'build' || (!busy && !result)) showCompilerTab('diagnostics');
+    else if (runTarget.current === 'sample') showCompilerTab('input');
+    else if (result?.runtimeFailure) showCompilerTab('runtime');
+    else showCompilerTab('log');
+  };
   const notify = (message: string, error = false) => setToast({ message, error });
   const attempt = async (task: () => Promise<unknown>) => { try { await task(); } catch (e) { notify((e as Error).message, true); } };
   const updateSettings = async (value: Partial<Settings>) => {
@@ -378,7 +390,11 @@ export default function App() {
     else if(name==='zoom-reset')await updateSettings({uiZoom:100});
     else if(name==='font-in')await updateSettings({fontSize:Math.min(32,settings.fontSize+1)});
     else if(name==='font-out')await updateSettings({fontSize:Math.max(11,settings.fontSize-1)});
-    else if (name === 'learning') { if (tutorOpen) { setTutorOpen(false); setRightOpen(true); } else setRightOpen(p => !p); }
+    else if (name === 'run-details' || name === 'sample-input') {
+      if (!workspace) throw new Error('请先打开工程。');
+      if (name === 'sample-input') showCompilerTab('input');
+      else showRunDetails();
+    }
     else if (name === 'tutor') setTutorOpen(open => !open);
     else if (name === 'events') setSidebar('events');
     else if (name === 'save-and-quit') { await saveAll(); api.setDirty(false); unwrap(await api.quit()); }
@@ -441,7 +457,6 @@ export default function App() {
       </div>
       <div className="header-group panel-tools">
         <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" title="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
-        <button className={`icon-button learning-tool ${rightOpen && !tutorOpen ? 'on' : ''}`} aria-label="切换学习面板" title="运行详情" onClick={() => commandRef.current('learning')}>{rightOpen && !tutorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
         <button className="icon-button" aria-label="打开设置" title="设置 (Ctrl+,)" onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
       </div>
     </header>
@@ -495,7 +510,6 @@ export default function App() {
             <button className={bottomOpen && bottomTab==='log'?'active':''} onClick={() => showCompilerTab('log')}>编译日志</button>
             <button className={bottomOpen && bottomTab==='input'?'active':''} onClick={() => showCompilerTab('input')}>样例测试</button>
             <span className="spacer"/>
-            {busy?<span className="execution-state"><LoaderCircle className="spin" size={13}/>{phase}</span>:result?.verdict?<span className={`execution-state ${['finished','built','passed'].includes(result.verdict)?'success':'warning'}`}>{verdictText[result.verdict]} · {result.durationMs} ms</span>:null}
             {bottomOpen && bottomTab === 'log' && <button className="icon-button" aria-label="清空编译日志" title="清空编译日志" disabled={!output} onClick={()=>setOutput('')}><Trash2 size={13}/></button>}
             <button className="icon-button" aria-expanded={bottomOpen} aria-label={bottomOpen ? '折叠编译面板' : '展开编译面板'} title={bottomOpen ? '折叠编译面板' : '展开编译面板'} onClick={() => setBottomOpen(open => !open)}>{bottomOpen ? <PanelBottomClose size={15} /> : <PanelBottomOpen size={15} />}</button>
           </div>
@@ -535,6 +549,7 @@ export default function App() {
           </section>}
           {bottomOpen&&bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
           {bottomOpen&&bottomTab==='input'&&<div className="sample-panel">
+            {sample && <p className="sample-description">{sample.statement}</p>}
             <div className="sample-input-group">
               <label title="使用面板右侧的编译运行提交样例输入">样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
               {compareExpected && <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>}
@@ -547,14 +562,6 @@ export default function App() {
           </div>}
         </section>}
       </main>
-      {rightOpen && !tutorOpen && <aside className="learning-panel">
-        <div className="panel-heading"><span><BookOpen size={15} />运行详情</span></div>
-        <div className="learning-scroll">
-          {sample && <p className="practice-description">{sample.statement}</p>}
-          {sample && workspace && <button className="secondary" onClick={() => showCompilerTab('input')}>查看测试样例</button>}
-          {result && <div className="evidence-card"><div><span>退出码</span><code>{result.exitCode ?? '—'}</code></div><div><span>用时</span><code>{result.durationMs} ms</code></div>{evidenceStale && <p className="stale-evidence">代码已修改，请重新运行。</p>}</div>}
-        </div>
-      </aside>}
       <TutorPanel key={workspace?.root ?? ''} api={api} open={tutorOpen} file={sourceFile}
         exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
         canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
@@ -572,7 +579,14 @@ export default function App() {
       ] : []),
     ]} />}
     <footer className="status-bar">
-      <span className="workbench-state"><span className={`status-dot ${busy ? 'working' : ''}`} />{busy ? phase : '就绪'}</span>
+      <div className="run-status" aria-live="polite">
+        {workspace ? <button type="button" className="execution-state" aria-label={runStatusDetails} title={runStatusDetails} onClick={showRunDetails}>
+          <span className={`status-dot ${runStatusColor}`} aria-hidden="true" />
+          <span>{runStatus}</span>
+          {runMetrics && <span className="run-metrics">· {runMetrics}</span>}
+          {staleRun && <span className="run-stale">· 待重跑</span>}
+        </button> : <span className="workbench-state"><span className="status-dot" aria-hidden="true" />就绪</span>}
+      </div>
       <span className="compiler-state">{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span>
       {(saving || dirtyCount > 0) && <span className="save-status">{saving ? '正在保存…' : `${dirtyCount} 个文件未保存`}</span>}
       <span className="spacer" />

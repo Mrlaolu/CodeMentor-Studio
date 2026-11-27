@@ -214,15 +214,17 @@ function menu() {
       { type: 'separator' }, { label: '退出', role: 'quit' },
     ] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }, { type: 'separator' }, { label: '查找', accelerator: 'CmdOrCtrl+F', click: () => command('find') }, { label: '替换', accelerator: 'CmdOrCtrl+H', click: () => command('replace') }] },
-    { label: '视图', submenu: [{label:'放大界面',accelerator:'CmdOrCtrl+=',click:()=>command('zoom-in')},{label:'缩小界面',accelerator:'CmdOrCtrl+-',click:()=>command('zoom-out')},{label:'重置界面缩放',accelerator:'CmdOrCtrl+0',click:()=>command('zoom-reset')},{type:'separator'},{label:'增大编辑器字号',accelerator:'CmdOrCtrl+Alt+=',click:()=>command('font-in')},{label:'减小编辑器字号',accelerator:'CmdOrCtrl+Alt+-',click:()=>command('font-out')},{type:'separator'},{ label: '学习面板', click: () => command('learning') }, { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => command('settings') }, { label: '全屏', role: 'togglefullscreen' }] },
+    { label: '视图', submenu: [{label:'放大界面',accelerator:'CmdOrCtrl+=',click:()=>command('zoom-in')},{label:'缩小界面',accelerator:'CmdOrCtrl+-',click:()=>command('zoom-out')},{label:'重置界面缩放',accelerator:'CmdOrCtrl+0',click:()=>command('zoom-reset')},{type:'separator'},{label:'增大编辑器字号',accelerator:'CmdOrCtrl+Alt+=',click:()=>command('font-in')},{label:'减小编辑器字号',accelerator:'CmdOrCtrl+Alt+-',click:()=>command('font-out')},{type:'separator'}, { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => command('settings') }, { label: '全屏', role: 'togglefullscreen' }] },
     { label: '运行', submenu: [
       { label: '调试运行', accelerator: 'F5', registerAccelerator: false, click: () => command('debug') },
       { label: '定位崩溃', accelerator: 'Shift+F5', registerAccelerator: false, click: () => command('locate-crash') },
       { label: '普通运行', accelerator: 'Ctrl+F5', registerAccelerator: false, click: () => command('run') },
       { label: '编译', accelerator: 'F7', click: () => command('build') },
       { label: '停止运行', accelerator: 'Ctrl+Shift+F5', registerAccelerator: false, click: () => command('stop') },
+      { type: 'separator' },
+      { label: '查看运行结果', click: () => command('run-details') },
     ] },
-    { label: '学习', submenu: [{ label: '教学 AI', click: () => command('tutor') }, { label: '练习与运行证据', click: () => command('learning') }, { label: '本地学习记录', click: () => command('events') }, { label: '关于 CodeMentor Studio', click: () => dialog.showMessageBox(window, { title: 'CodeMentor Studio', message: `CodeMentor Studio ${app.getVersion()}`, detail: 'C/C++ 桌面 IDE\n本地工程、Monaco 编辑、编译运行与 Pi 教学 AI。' }) }] },
+    { label: '学习', submenu: [{ label: '教学 AI', click: () => command('tutor') }, { label: '样例测试', click: () => command('sample-input') }, { label: '本地学习记录', click: () => command('events') }, { label: '关于 CodeMentor Studio', click: () => dialog.showMessageBox(window, { title: 'CodeMentor Studio', message: `CodeMentor Studio ${app.getVersion()}`, detail: 'C/C++ 桌面 IDE\n本地工程、Monaco 编辑、编译运行与 Pi 教学 AI。' }) }] },
   ]));
 }
 app.whenReady().then(async () => {

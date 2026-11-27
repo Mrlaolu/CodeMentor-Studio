@@ -187,6 +187,11 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       await expect(page.locator('.monaco-editor .view-lines').first()).toContainText('nullptr');
       await page.keyboard.press('F5');
       await expect(page.getByLabel('运行异常详情')).toContainText('SIGSEGV', { timeout: 45000 });
+      await page.getByRole('button', { name: '折叠编译面板' }).click();
+      const runStatus = page.locator('.status-bar .execution-state');
+      await expect(runStatus).toContainText('运行异常');
+      await runStatus.click();
+      await expect(page.getByLabel('运行异常详情')).toContainText('SIGSEGV');
       await expect(page.getByLabel('调用栈')).toContainText('main.cpp:3');
       await page.bringToFront();
       await page.keyboard.press('Shift+F5');
