@@ -1,5 +1,5 @@
 import type { DefaultTreeAdapterTypes } from 'parse5' with { "resolution-mode": "import" };
-import { ojLabel, ojTags, type OjContent, type OjProblemRef, type OjSubmission } from '../../shared/oj';
+import { ojLabel, ojTags, type OjContent, type OjProblemRef, type OjProblemRow, type OjSubmission } from '../../shared/oj';
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Parent = DefaultTreeAdapterTypes.ParentNode;
@@ -98,15 +98,18 @@ export function statementContent(element: Element, base: URL, page: URL, imageBu
   return children(element).flatMap(node => visit(node, 0));
 }
 
-export function problemRows(main: Node, base: URL, contest?: number) {
+export function problemRows(main: Node, base: URL, contest?: number): OjProblemRow[] {
   return elements(main, 'tr').flatMap(row => {
     const data = cells(row);
     const anchor = data[2] && elements(data[2], 'a').find(a => link(base, a, 'problem.php'));
     const target = anchor && link(base, anchor, 'problem.php');
     const ref = target && problemRef(target);
     if (!ref || (contest === undefined ? !('id' in ref) : !('contestId' in ref) || ref.contestId !== contest)) return [];
+    const numbered = /^(\d{1,9})(?:\s+Problem\s+([A-Z0-9]+))?$/i.exec(label(data[1]));
+    const problemId = 'id' in ref ? ref.id
+      : numbered && (!numbered[2] || numbered[2].toUpperCase() === ojLabel(ref)) ? positive(numbered[1]) : null;
     const marker = label(data[0]);
-    return [{ ref, title: label(anchor!) || ojLabel(ref), solved: /^(?:[*✓✔√Y]|AC|正确|完成|Solved)$/i.test(marker)
+    return [{ ref, problemId, title: label(anchor!) || ojLabel(ref), solved: /^(?:[*✓✔√Y]|AC|正确|完成|Solved)$/i.test(marker)
       || elements(data[0]).some(el => /^(?:accepted|solved)$/i.test(attr(el, 'class'))) }];
   });
 }

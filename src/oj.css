@@ -52,6 +52,7 @@
 .oj-row { border-left: 2px solid transparent; }
 .oj-row.active { border-left-color: var(--accent); background: var(--accent-bg); }
 .oj-row-number { color: var(--muted); min-width: 2ch; font-family: var(--code-font); }
+.oj-row-id { flex-shrink: 0; min-width: 6ch; color: var(--accent); font: .9em var(--code-font); white-space: nowrap; }
 .oj-row-title { min-width: 0; overflow-wrap: anywhere; }
 .oj-row svg { color: var(--success); flex: 0 0 auto; }
 .oj-contest-row { display: grid; gap: 4px; padding-block: 9px; border-bottom: 1px solid var(--line); }

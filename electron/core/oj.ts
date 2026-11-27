@@ -6,7 +6,7 @@ import {
   within, type Element,
 } from './oj-html';
 
-const target = (input: OjProblemRef) => {
+const target = (input: OjProblemRef): OjProblemRef => {
   if (input && typeof input === 'object' && 'id' in input && Number.isInteger(input.id) && positive(String(input.id)) !== null) return { id: input.id };
   if (input && typeof input === 'object' && 'contestId' in input && Number.isInteger(input.contestId) &&
     Number.isInteger(input.index) && positive(String(input.contestId)) !== null && /^\d{1,4}$/.test(String(input.index))) {
@@ -14,7 +14,10 @@ const target = (input: OjProblemRef) => {
   }
   throw new Error('无效的 OJ 题号。');
 };
-const newSession = () => ({ jar: new CookieJar(), account: null as string | null });
+const newSession = () => ({
+  jar: new CookieJar(), account: null as string | null,
+  contestProblemIds: new Map<number, Map<string, number>>(),
+});
 type Session = ReturnType<typeof newSession>;
 type SubmissionWatch = { ref: OjProblemRef; language: OjLanguage; before: number; id?: number };
 type Form = { action: URL; fields: URLSearchParams; controls: Element[] };
@@ -206,10 +209,17 @@ export class OjService {
 
   async contest(id: number) {
     if (positive(String(id)) === null) throw new Error('无效的 OJ 竞赛编号。');
-    const page = await this.page(this.url('contest.php', { cid: String(id) }));
+    const session = this.session;
+    const page = await this.page(this.url('contest.php', { cid: String(id) }), session);
     const title = elements(page.main, 'h3')[0] ?? elements(page.main, 'h2')[0];
     const rows = problemRows(page.main, this.base, id);
     if (!rows.length) throw new Error(pageMessage(page.main, 'OJ 暂未开放这场竞赛的题目。'));
+    if (session !== this.session) throw new Error('OJ 会话已切换。');
+    const ids = new Map<string, number>();
+    for (const row of rows) if (row.problemId !== null) ids.set(ojProblemKey(row.ref), row.problemId);
+    session.contestProblemIds.delete(id);
+    session.contestProblemIds.set(id, ids);
+    if (session.contestProblemIds.size > 20) session.contestProblemIds.delete(session.contestProblemIds.keys().next().value!);
     const start = /Start Time:\s*([\d-]+ [\d:]+)/i.exec(label(page.main))?.[1];
     const end = /End Time:\s*([\d-]+ [\d:]+)/i.exec(label(page.main))?.[1];
     return { title: title ? label(title).replace(/^Contest\s*-\s*/i, '') : String(id), schedule: start && end ? `${start} 至 ${end}` : '', rows };
@@ -244,6 +254,12 @@ export class OjService {
     const limits = label(heading.parentNode ?? heading).match(/(?:时间限制|Time Limit)\s*[:：]\s*.*?(?=\s*(?:提交|Submit|解决|Solved|\[)|$)/i)?.[0] ?? '';
     const submission = this.submissionPage(page, ref);
     const languageMask = Number(submission?.searchParams.get('langmask') ?? 0);
+    const statusProblemIds = new Set(elements(heading.parentNode ?? heading, 'a')
+      .map(anchor => positive(link(this.base, anchor, 'problemstatus.php', page.url)?.searchParams.get('id') ?? null))
+      .filter(id => id !== null));
+    const [statusProblemId] = statusProblemIds;
+    const problemId = 'id' in ref ? ref.id
+      : (statusProblemIds.size === 1 ? statusProblemId : undefined) ?? session.contestProblemIds.get(ref.contestId)?.get(ojProblemKey(ref)) ?? null;
     const title = label(heading);
     if (session !== this.session) throw new Error('OJ 会话已切换。');
     const statement = sections.filter(section => !samples.length || !/样例|sample/i.test(section.title))
@@ -253,7 +269,7 @@ export class OjService {
     this.openedProblems.set(key, { ref, title: title.slice(0, 300), limits: limits.slice(0, 160), statement: statement.slice(0, 7000),
       samples: samples.slice(0, 3).map(sample => ({ input: sample.input.slice(0, 500), output: sample.output?.slice(0, 500) })) });
     if (this.openedProblems.size > 20) this.openedProblems.delete(this.openedProblems.keys().next().value!);
-    return { ref, title, limits, sections, samples, submittable: Boolean(submission),
+    return { ref, problemId, title, limits, sections, samples, submittable: Boolean(submission),
       suggestedLanguage: (languageMask & 2) && !(languageMask & 1) ? 'c' : 'cpp' };
   }
 

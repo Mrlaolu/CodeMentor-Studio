@@ -10,6 +10,7 @@ const unwrap = <T,>(result: Result<T>): T => {
   return result.value;
 };
 const titleOf = (ref: OjProblemRef) => 'id' in ref ? `题库 #${ref.id}` : `竞赛 #${ref.contestId} · ${ojLabel(ref)}`;
+const catalogLabel = (id: number) => `题库 #${id}`;
 const units = (value: string, unit: string) => /^\d+$/.test(value) ? `${value} ${unit}` : /^-+$/.test(value) ? '—' : value;
 const isSource = (path: string) => /\.(?:c|cpp|cc|cxx|c\+\+)$/i.test(path);
 const contestStatus = (value: string) => value.replace(/^Running$/i, '进行中').replace(/^Ended@/i, '已结束 · ').replace(/^Pending$/i, '未开始');
@@ -54,7 +55,7 @@ type Props = {
   source?: Source;
   running: boolean;
   historyRequest: number;
-  onOpenSource: (ref: OjProblemRef, kind: 'c' | 'cpp') => Promise<void>;
+  onOpenSource: (problemId: number, kind: 'c' | 'cpp') => Promise<void>;
   onSample: (input: string, output?: string) => void;
   onVerdict: (row: OjSubmission | null) => void;
   onAsk: (draft: OjTutorDraft) => void;
@@ -239,7 +240,16 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
       const value = unwrap(await api.problem(ref));
       setProblem(value);
       setNewKind(value.suggestedLanguage);
-      setContestTitle('contestId' in ref ? contest?.data.title ?? '' : '');
+      setContestTitle('contestId' in ref && contest?.id === ref.contestId ? contest.data.title : '');
+      if ('contestId' in ref && value.problemId !== null) {
+        setContest(current => {
+          if (!current || current.id !== ref.contestId) return current;
+          const key = ojProblemKey(ref);
+          const rows = current.data.rows.map(row => ojProblemKey(row.ref) === key && row.problemId !== value.problemId
+            ? { ...row, problemId: value.problemId } : row);
+          return { ...current, data: { ...current.data, rows } };
+        });
+      }
     }, 'detail');
   }
 
@@ -301,7 +311,11 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
   const problemRows = (rows: OjProblemRow[]) => rows.map(row =>
     <button type="button" key={ojProblemKey(row.ref)} className={problem && ojProblemKey(problem.ref) === ojProblemKey(row.ref) ? 'oj-row active' : 'oj-row'}
       onClick={() => openProblem(row.ref)} disabled={working}>
-      <span className="oj-row-number">{ojLabel(row.ref)}</span><span className="oj-row-title">{row.title}</span>{row.solved && <Check size={13} aria-label="已通过" />}
+      <span className="oj-row-number">{ojLabel(row.ref)}</span>
+      {'contestId' in row.ref && <span className="oj-row-id" title={row.problemId === null ? 'OJ 暂未提供题库编号' : catalogLabel(row.problemId)}>
+        {row.problemId === null ? '—' : `#${row.problemId}`}
+      </span>}
+      <span className="oj-row-title">{row.title}</span>{row.solved && <Check size={13} aria-label="已通过" />}
     </button>);
   const contestRows = (contests ?? []).filter(row => (!weekly || week.test(row.title)) &&
     `${row.id} ${row.title}`.toLowerCase().includes(contestFilter.trim().toLowerCase()));
@@ -369,6 +383,9 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
 
   const submission = receipt?.submission;
   const currentReceipt = watch && problem && ojProblemKey(watch) === ojProblemKey(problem.ref) ? receipt : undefined;
+  const problemMeta = problem && [
+    problem.problemId === null ? titleOf(problem.ref) : catalogLabel(problem.problemId), contestTitle,
+  ].filter(Boolean).join(' · ');
   const firstExample = problem?.samples.length ? problem.sections.findIndex(section => sampleHeading.test(section.title)) : -1;
   const sourceChanged = dialog && (source?.path !== dialog.source.path || source.content !== dialog.source.content);
   return <>{navigatorContent}
@@ -384,7 +401,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
       {view === 'problem' && problem && <>
         <header className="oj-problem-head">
           <div className="oj-problem-meta">
-            <span title={contestTitle}>{contestTitle || titleOf(problem.ref)}</span>
+            <span title={problemMeta}>{problemMeta}</span>
             {account && <button type="button" disabled={working} onClick={() => void work(() => showHistory(problem.ref), 'detail')}>本题提交</button>}
           </div>
           <h2>{problem.title}</h2>
@@ -394,7 +411,13 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
               <select aria-label="解题文件语言" value={newKind} disabled={working} onChange={event => setNewKind(event.target.value as 'c' | 'cpp')}>
                 <option value="cpp">C++</option><option value="c">C</option>
               </select>
-              <button type="button" aria-label="打开解题文件" title="创建或打开解题文件" disabled={working || running} onClick={() => void work(() => onOpenSource(problem.ref, newKind), 'detail')}><FilePlus2 size={14} />写代码</button>
+              <span title={problem.problemId === null ? 'OJ 暂未提供题库编号' : undefined}>
+                <button type="button" aria-label="打开解题文件" title={problem.problemId === null ? undefined : '创建或打开解题文件'}
+                  disabled={working || running || problem.problemId === null} onClick={() => {
+                    const id = problem.problemId;
+                    if (id !== null) void work(() => onOpenSource(id, newKind), 'detail');
+                  }}><FilePlus2 size={14} />写代码</button>
+              </span>
             </div>
             <button className="oj-ask" type="button" disabled={working} onClick={() => askAbout(problem)}><Bot size={15} />问 AI</button>
             <span className={!account ? 'oj-submit-locked' : undefined} tabIndex={!account ? 0 : undefined}
@@ -463,7 +486,8 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
       <div className="modal oj-submit-dialog" role="dialog" aria-modal="true" aria-labelledby="oj-submit-title" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setDialog(undefined); } }}>
         <div className="modal-heading"><h2 id="oj-submit-title">提交到校内 OJ</h2><button type="button" aria-label="关闭提交对话框" onClick={() => setDialog(undefined)}><X size={17} /></button></div>
         <form onSubmit={send}>
-          <strong>{titleOf(dialog.problem.ref)} · {dialog.problem.title}</strong>
+          <strong>{titleOf(dialog.problem.ref)}
+            {'contestId' in dialog.problem.ref && dialog.problem.problemId !== null && ` · ${catalogLabel(dialog.problem.problemId)}`} · {dialog.problem.title}</strong>
           <p title={dialog.source.path}>源文件 <code>{dialog.source.path}</code></p>
           <label>提交语言<select aria-label="OJ 提交语言" value={language} onChange={event => setLanguage(event.target.value)} required>
             <option value="" disabled>选择语言</option>

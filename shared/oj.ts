@@ -20,6 +20,7 @@ export interface OjTutorContext {
 
 export interface OjProblemRow {
   ref: OjProblemRef;
+  problemId: number | null;
   title: string;
   solved: boolean;
 }
@@ -43,6 +44,7 @@ export type OjTag = typeof ojTags[number];
 
 export interface OjProblem {
   ref: OjProblemRef;
+  problemId: number | null;
   title: string;
   limits: string;
   sections: { title: string; content: OjContent[] }[];

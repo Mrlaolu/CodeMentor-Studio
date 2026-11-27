@@ -61,13 +61,20 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     if (end === 'contest.php') {
       const cid = url.searchParams.get('cid');
       if (cid === '501') return html('<h3>Contest - Private</h3><p>Not Invited!</p>');
-      if (cid === '502') return html('<h3>Contest - 第11周课后练习题</h3>Start Time: 2026-11-26 09:50:00 End Time: 2026-12-03 23:59:00<table><tr><td></td><td>1000 Problem A</td><td><a href="problem.php?cid=502&pid=0">Practice A</a></td></tr></table>');
+      if (cid === '502') return html(`<h3>Contest - 第11周课后练习题</h3>Start Time: 2026-11-26 09:50:00 End Time: 2026-12-03 23:59:00
+        <table><tr><td></td><td>1000 Problem A</td><td><a href="problem.php?cid=502&pid=0">Practice A</a></td></tr>
+        <tr><td></td><td>Problem B</td><td><a href="problem.php?cid=502&pid=1">Practice B</a></td></tr>
+        <tr><td></td><td>Problem C</td><td><a href="problem.php?cid=502&pid=2">Practice C</a></td></tr></table>`);
       return html('<table><tr><td>501</td><td><a href="contest.php?cid=501">第11周私有作业</a></td><td>Running</td><td>Private</td></tr><tr><td>502</td><td><a href="contest.php?cid=502">第11周课后练习题</a></td><td>Running</td><td>Public</td></tr></table>');
     }
     if (end === 'problem.php') {
-      const query = url.searchParams.has('cid') ? 'cid=502&pid=0&langmask=126' : `id=${url.searchParams.get('id')}`;
-      return html(`<center><h2>Practice A</h2>时间限制: 1 Sec 内存限制: 32 MB [<a href="submitpage.php?${query}">提交</a>]</center>
-        <h2>题目描述</h2><div class=content><p>Compute <strong>a + b</strong>.</p><img src="pic.png" alt="题面图" onerror="window.ojInjected=1"><script>window.ojInjected=1</script></div>
+      const pid = url.searchParams.get('pid');
+      const query = url.searchParams.has('cid') ? `cid=502&pid=${pid}&langmask=126` : `id=${url.searchParams.get('id')}`;
+      const title = pid === '1' ? 'Practice B' : pid === '2' ? 'Practice C' : 'Practice A';
+      const status = pid === '1' ? '<a href="problemstatus.php?id=1001">状态</a>' : '';
+      const picture = title === 'Practice A' ? '<img src="pic.png" alt="题面图" onerror="window.ojInjected=1">' : '';
+      return html(`<center><h2>${title}</h2>时间限制: 1 Sec 内存限制: 32 MB [<a href="submitpage.php?${query}">提交</a>]${status}</center>
+        <h2>题目描述</h2><div class=content><p>Compute <strong>a + b</strong>.</p>${picture}<script>window.ojInjected=1</script></div>
         <h2>输入</h2><div class=content>两个整数</div><h2>输出</h2><div class=content>两个整数的和</div>
         <h2>样例输入</h2><div class=content><span class=sampledata>1 2\n</span></div>
         <h2>样例输出</h2><div class=content><span class=sampledata>3\n</span></div>
@@ -104,7 +111,8 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key !== 'ELECTRON_RUN_AS_NODE' && value !== undefined)) as Record<string, string>;
-    app = await electron.launch({ args: [path.resolve('.'), `--user-data-dir=${data}`], env });
+    const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;
+    app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), `--user-data-dir=${data}`], env });
     await app.evaluate((_, { host, redirectTo }) => {
       const originalFetch = globalThis.fetch;
       globalThis.fetch = (input, init) => {
@@ -140,9 +148,16 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await page.getByRole('searchbox', { name: '筛选竞赛' }).fill('502');
     await expect(page.getByRole('button', { name: /第11周私有作业/ })).toHaveCount(0);
     await page.getByRole('button', { name: /第11周课后练习题/ }).click();
-    await page.getByRole('button', { name: 'A Practice A', exact: true }).click();
     const statement = page.getByRole('complementary', { name: 'OJ 题面' });
+    await page.getByRole('button', { name: /C.*Practice C/ }).click();
+    await expect(statement.getByRole('heading', { name: 'Practice C' })).toBeVisible();
+    await expect(statement.getByRole('button', { name: '打开解题文件' })).toBeDisabled();
+    await page.getByRole('button', { name: /B.*Practice B/ }).click();
+    await expect(statement.getByText('题库 #1001', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'B #1001 Practice B', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'A #1000 Practice A', exact: true }).click();
     await expect(statement.getByRole('heading', { name: 'Practice A' })).toBeVisible();
+    await expect(statement.getByText('题库 #1000', { exact: false })).toBeVisible();
     const outlinedSections = statement.locator('.oj-section > .oj-section-content');
     await expect(outlinedSections).toHaveCount(5);
     for (const content of await outlinedSections.all()) await expect(content).toHaveCSS('border-top-width', '1px');
@@ -152,7 +167,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(statement.locator('img')).not.toHaveAttribute('onerror');
     await expect(statement.getByRole('combobox', { name: '解题文件语言' })).toHaveValue('c');
     await statement.getByRole('button', { name: '打开解题文件' }).click();
-    await expect(page.getByRole('tab', { name: 'oj-502-A.c' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'oj-1000.c' })).toBeVisible();
     const source = '#include <stdio.h>\nint main(void) { printf("3\\n"); return 0; }\n';
     await page.locator('.monaco-editor').first().click({ position: { x: 100, y: 36 } });
     await page.keyboard.insertText(source);
@@ -192,7 +207,8 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await statement.getByRole('button', { name: '提交当前文件' }).click();
     const dialog = page.getByRole('dialog', { name: '提交到校内 OJ' });
     await expect(dialog).toContainText('竞赛 #502 · A');
-    await expect(dialog).toContainText('oj-502-A.c');
+    await expect(dialog).toContainText('题库 #1000');
+    await expect(dialog).toContainText('oj-1000.c');
     await expect(dialog.getByRole('combobox', { name: 'OJ 提交语言' })).toHaveValue('0');
     expect(received).toHaveLength(0);
     await dialog.getByRole('button', { name: '确认提交' }).click();
@@ -243,6 +259,16 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     if (!scopes.exercise.ok) throw new Error(scopes.exercise.error);
     const exerciseChat = scopes.exercise.value[0].id;
     expect(await page.evaluate(id => window.desktop.tutorOpen(id), exerciseChat)).toMatchObject({ ok: false });
+    await page.getByRole('button', { name: '题库', exact: true }).click();
+    const search = page.getByRole('searchbox', { name: '搜索 OJ 题目' });
+    await search.fill('1000');
+    await search.press('Enter');
+    await expect(statement.getByText('题库 #1000', { exact: true })).toBeVisible();
+    await statement.getByRole('combobox', { name: '解题文件语言' }).selectOption('c');
+    await statement.getByRole('button', { name: '打开解题文件' }).click();
+    await expect(page.getByRole('tab', { name: 'oj-1000.c' })).toHaveCount(1);
+    await expect(page.locator('.monaco-editor .view-lines').first()).toContainText('printf');
+    await expect(page.getByRole('tab', { name: /oj-502-/ })).toHaveCount(0);
     await page.getByRole('button', { name: '退出 OJ' }).click();
     await expect(page.getByRole('button', { name: '展开 OJ 登录' })).toBeVisible();
     await expect(attachment).toHaveCount(0);

@@ -6,7 +6,7 @@ import OjPanel, { type OjView } from './OjPanel';
 import PanelDivider from './PanelDivider';
 import SampleOutput from './SampleOutput';
 import TutorPanel, { type OjTutorDraft, type ProposedEdit } from './TutorPanel';
-import { ojLabel, ojVerdict, type OjProblemRef, type OjSubmission } from '../shared/oj';
+import { ojVerdict, type OjSubmission } from '../shared/oj';
 import { compilerMinHeight, panelLayout, panelMin, type PanelName } from '../shared/panels';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
@@ -276,13 +276,12 @@ export default function App() {
     setSettings(unwrap(await api.settings()));
   }
   async function openWorkspace(recent?: string) { await saveAll(); api.setDirty(false); await activate(unwrap(await api.openWorkspace(recent))); }
-  async function openOjSource(ref: OjProblemRef, kind: 'c' | 'cpp') {
+  async function openOjSource(problemId: number, kind: 'c' | 'cpp') {
     if (!workspaceRef.current) {
       await activate(unwrap(await api.openOjWorkspace()));
       setSidebar('oj');
     }
-    const stem = 'id' in ref ? String(ref.id) : `${ref.contestId}-${ojLabel(ref)}`;
-    const name = `oj-${stem}.${kind}`;
+    const name = `oj-${problemId}.${kind}`;
     const entries = unwrap(await api.tree());
     if (!entries.some(entry => entry.path === name && !entry.directory)) unwrap(await api.createEntry(name, false));
     await openFile(name);
