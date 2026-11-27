@@ -12,6 +12,7 @@ import { TutorConfigStore } from './core/tutor-config';
 import { OjService } from './core/oj';
 import type { Tutor, TutorEvidence } from './core/tutor.mjs' with { "resolution-mode": "import" };
 import { normalizeLines } from '../shared/tutor';
+import { ojProblemKey, type OjProblemRef } from '../shared/oj';
 import type { Result, RunRequest, Settings, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
 
 let window: BrowserWindow;
@@ -67,8 +68,17 @@ async function activate(root: string) {
 const command = (value: string) => window.webContents.send('app:command', value);
 function setupIPC() {
   handle('oj:account', () => oj.account());
-  handle('oj:login', (username, password) => oj.login(username, password));
-  handle('oj:logout', () => oj.logout());
+  handle('oj:login', async (username, password) => {
+    const account = await oj.login(username, password);
+    tutor?.cancelOj();
+    return account;
+  });
+  handle('oj:logout', async () => {
+    const account = oj.account();
+    const result = oj.logout();
+    if (account !== oj.account()) tutor?.cancelOj();
+    await result;
+  });
   handle('oj:problems', (page, search) => oj.problems(page, search));
   handle('oj:contests', () => oj.contests());
   handle('oj:contest', id => oj.contest(id));
@@ -137,12 +147,48 @@ function setupIPC() {
     const { Tutor } = await import('./core/tutor.mjs');
     return tutor ??= new Tutor();
   };
+  const sessionScope = (problem?: OjProblemRef) => ({
+    cwd: workspace?.root ?? store.root,
+    ...(problem === undefined ? {} : { oj: { problem: ojProblemKey(oj.tutorProblem(problem).ref), account: oj.account() } }),
+  });
+  const getSessions = async (problem?: OjProblemRef) => {
+    const scope = sessionScope(problem);
+    const { TutorSessions } = await import('./core/tutor-sessions.mjs').catch(() => {
+      throw new Error('无法加载 Pi 的对话历史，请检查 IDE 安装。');
+    });
+    if (JSON.stringify(scope) !== JSON.stringify(sessionScope(problem))) throw new Error('会话已切换，请重试。');
+    return new TutorSessions(store.root, scope);
+  };
+  handle('tutor:history', async (problem?: OjProblemRef) => {
+    const scope = JSON.stringify(sessionScope(problem));
+    const history = await (await getSessions(problem)).list();
+    if (scope !== JSON.stringify(sessionScope(problem))) throw new Error('会话已切换，请重试。');
+    return history;
+  });
+  handle('tutor:open', async (id: string, problem?: OjProblemRef) => (await getSessions(problem)).open(id));
+  handle('tutor:clear', async (id: string, problem?: OjProblemRef) => {
+    const scope = JSON.stringify(sessionScope(problem));
+    const sessions = await getSessions(problem);
+    if (tutor?.busy || scope !== JSON.stringify(sessionScope(problem))) throw new Error('请等待当前操作结束。');
+    sessions.open(id);
+    const decision = await dialog.showMessageBox(window, {
+      type: 'warning', title: '清空对话', message: '要清空当前对话吗？',
+      detail: '这段对话将从本机历史中删除。', buttons: ['取消', '清空对话'], defaultId: 0, cancelId: 0,
+    });
+    if (decision.response !== 1) return false;
+    if (tutor?.busy || scope !== JSON.stringify(sessionScope(problem))) throw new Error('会话已切换，请重试。');
+    sessions.clear(id);
+    return true;
+  });
   handle('tutor:ask', async (request: TutorRequest) => {
     const connection = tutorConfig.connection();
     const opened = workspace;
+    const account = oj.account();
     const service = await getTutor().catch(() => { throw new Error('无法加载 Pi，请检查 IDE 安装。'); });
-    if (opened !== workspace) throw new Error('工程已切换，请重新提问。');
-    await service.ask(request, opened, connection, event => {
+    if (request?.oj !== undefined && !request.oj?.problem) throw new Error('无效的 OJ 教学上下文。');
+    const sessions = await getSessions(request?.oj?.problem);
+    if (opened !== workspace || request?.oj && account !== oj.account()) throw new Error('会话已切换，请重新提问。');
+    await service.ask(request, opened, connection, sessions, event => {
       if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
     }, request?.includeEvidence === true ? latestEvidence : undefined,
     request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!));

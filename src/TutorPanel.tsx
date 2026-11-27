@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Bot, CodeXml, CornerDownLeft, Diff, Settings2, Square, Trophy, X } from 'lucide-react';
-import type { DesktopAPI, TutorConfig, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion } from '../shared/types';
+import { Bot, CodeXml, CornerDownLeft, Diff, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
+import type { DesktopAPI, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn } from '../shared/types';
 import { ojProblemKey, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource } from '../shared/tutor';
+import TutorHistory from './TutorHistory';
 
 const TutorReply = lazy(() => import('./TutorReply'));
 
@@ -12,14 +13,18 @@ const modeLabel: Record<Exclude<PanelMode, 'chat' | 'diagnostics'>, string> = {
 };
 export interface ProposedEdit { file: string; base: string; suggestion: TutorSuggestion }
 export interface OjTutorDraft { context: OjTutorRef; title: string; question: string }
-interface Turn {
-  id: string;
-  question: string;
-  reply: string;
+interface Turn extends TutorTurn {
   state: 'streaming' | 'done' | 'error' | 'cancelled';
   error?: string;
   edit?: ProposedEdit;
-  ojScope?: string;
+}
+interface ConversationView { id?: string; turns: Turn[] }
+const emptyView: ConversationView = { turns: [] };
+interface Edit { id: string; mode: PanelMode; draft: string }
+interface Pending {
+  id: string; file?: string; source?: string; scope: string;
+  draft?: OjTutorDraft;
+  restore?: { view: ConversationView; edit: Edit; question: string };
 }
 interface Props {
   api: DesktopAPI;
@@ -49,27 +54,37 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
   const [includeSource, setIncludeSource] = useState(false);
   const [includeOj, setIncludeOj] = useState(false);
   const [error, setError] = useState('');
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [conversations, setConversations] = useState<Record<string, ConversationView>>({});
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [editing, setEditing] = useState<Edit>();
   const [running, setRunning] = useState(false);
-  const pending = useRef<{ id: string; file?: string; source?: string; ojScope?: string } | null>(null);
+  const pending = useRef<Pending | null>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const lastDraft = useRef<OjTutorDraft | undefined>(undefined);
   const ojContext = includeOj ? ojDraft?.context : undefined;
-  const ojScope = ojContext ? ojProblemKey(ojContext.problem) : undefined;
-  const visibleTurns = turns.filter(turn => turn.ojScope === ojScope);
+  const scope = ojContext ? ojProblemKey(ojContext.problem) : 'general';
+  const view = conversations[scope] ?? emptyView;
+  const blocked = running || clearing;
+
+  function updateView(key: string, update: (previous: ConversationView) => ConversationView) {
+    setConversations(previous => ({ ...previous, [key]: update(previous[key] ?? emptyView) }));
+  }
 
   useEffect(() => {
     if (lastDraft.current === ojDraft) return;
     lastDraft.current = ojDraft;
     setIncludeOj(Boolean(ojDraft));
     setQuestion(ojDraft?.question ?? '');
+    setEditing(undefined);
+    setHistoryOpen(false);
     setError('');
     if (ojDraft) composer.current?.focus();
     else {
-      setTurns(previous => previous.filter(turn => !turn.ojScope));
+      setConversations(previous => ({ general: previous.general ?? emptyView }));
       const active = pending.current;
-      if (active?.ojScope) {
+      if (active && active.scope !== 'general') {
         pending.current = null;
         setRunning(false);
         void api.tutorCancel(active.id);
@@ -91,20 +106,22 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
     const unsubscribe = api.onTutor(event => {
       const request = pending.current;
       if (request?.id !== event.id) return;
-      if (event.kind !== 'delta') {
-        pending.current = null;
-        setRunning(false);
+      if (event.kind === 'delta') {
+        updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn =>
+          turn.id === event.id ? { ...turn, reply: turn.reply + event.text } : turn) }));
+        return;
       }
-      setTurns(previous => previous.map(turn => {
-        if (turn.id !== event.id) return turn;
-        if (event.kind === 'delta') return { ...turn, reply: turn.reply + event.text };
-        if (event.kind === 'error') return { ...turn, state: 'error', error: event.message };
-        if (event.kind === 'cancelled') return { ...turn, state: 'cancelled' };
-        const edit = event.suggestion && request.file && request.source !== undefined
-          ? { file: request.file, base: request.source, suggestion: event.suggestion }
-          : undefined;
-        return { ...turn, state: 'done', edit };
-      }));
+      if (event.kind !== 'done') {
+        endFailed(request, event.kind === 'error' ? event.message : undefined);
+        return;
+      }
+      pending.current = null;
+      setRunning(false);
+      const edit = event.suggestion && request.file && request.source !== undefined
+        ? { file: request.file, base: request.source, suggestion: event.suggestion }
+        : undefined;
+      updateView(request.scope, current => ({ id: event.conversationId, turns: current.turns.map(turn =>
+        turn.id === event.id ? { ...turn, id: event.turnId, state: 'done', edit } : turn) }));
     });
     return () => {
       unsubscribe();
@@ -115,7 +132,84 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
 
   useEffect(() => {
     if (open && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [open, turns, ojScope]);
+  }, [open, historyOpen, view]);
+
+  function endFailed(request: Pending, message?: string) {
+    pending.current = null;
+    setRunning(false);
+    if (request.restore) {
+      const { view, edit, question } = request.restore;
+      updateView(request.scope, () => view);
+      // A different OJ draft can arrive while the edited reply is streaming.
+      if (lastDraft.current === request.draft) {
+        setEditing(edit);
+        setQuestion(question);
+        setError(message || '已停止生成。');
+      }
+      return;
+    }
+    updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn => turn.id === request.id
+      ? { ...turn, state: message ? 'error' : 'cancelled', error: message } : turn) }));
+  }
+
+  function closeHistory() {
+    setHistoryOpen(false);
+  }
+
+  function startNew() {
+    updateView(scope, () => emptyView);
+    setEditing(undefined);
+    setQuestion('');
+    setIncludeSource(false);
+    setError('');
+    composer.current?.focus();
+  }
+
+  async function clearConversation() {
+    if (blocked) return;
+    if (!view.id) { startNew(); return; }
+    setClearing(true);
+    setError('');
+    const draft = lastDraft.current;
+    try {
+      const result = await api.tutorClear(view.id, ojContext?.problem);
+      if (!result.ok) throw new Error(result.error);
+      if (result.value) {
+        if (lastDraft.current === draft) startNew();
+        else updateView(scope, () => emptyView);
+      }
+    } catch (cause) { if (lastDraft.current === draft) setError((cause as Error).message); }
+    finally { setClearing(false); }
+  }
+
+  function openConversation(conversation: TutorConversation) {
+    updateView(scope, current => ({
+      ...conversation, turns: conversation.turns.map(turn => ({
+        ...turn, state: 'done', edit: current.id === conversation.id ? current.turns.find(item => item.id === turn.id)?.edit : undefined,
+      })),
+    }));
+    setEditing(undefined);
+    setQuestion('');
+    setIncludeSource(false);
+    setError('');
+    closeHistory();
+  }
+
+  function editTurn(turn: Turn) {
+    if (turn.mode === 'hint') return;
+    setEditing({ id: turn.id, mode: turn.mode, draft: editing?.draft ?? question });
+    setQuestion(turn.question || turn.label);
+    setIncludeSource(false);
+    setError('');
+    composer.current?.focus();
+  }
+
+  function cancelEdit() {
+    if (!editing) return;
+    setQuestion(editing.draft);
+    setEditing(undefined);
+    setError('');
+  }
 
   const openConfig = () => {
     setEndpoint(config?.endpoint ?? 'https://api.openai.com/v1');
@@ -133,16 +227,20 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
     try {
       const result = await api.tutorConfig({ endpoint, model, protocol, key: keyInput || undefined, clearKey });
       if (!result.ok) throw new Error(result.error);
+      if (config?.endpoint !== result.value.endpoint || config.model !== result.value.model || config.protocol !== result.value.protocol) {
+        setConversations({});
+        setEditing(undefined);
+        setIncludeSource(false);
+      }
       setConfig(result.value);
       setKeyInput('');
-      setTurns([]);
       setConfigOpen(false);
     } catch (cause) { setError((cause as Error).message); }
     finally { setSavingConfig(false); }
   }
 
   async function send(mode: PanelMode) {
-    if (pending.current) return;
+    if (pending.current || clearing) return;
     if (!config?.model) { openConfig(); return; }
     setError('');
     const selection = mode === 'selection' ? getSelection() : undefined;
@@ -161,27 +259,27 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
       return;
     }
     const id = crypto.randomUUID();
+    const label = mode === 'chat' ? draft : [mode === 'diagnostics' ? diagnosticLabel : modeLabel[mode], draft].filter(Boolean).join(' · ');
     const request: TutorRequest = {
-      id, mode, question: draft,
+      id, mode, question: draft, label, conversationId: view.id, editTurnId: editing?.id,
       file: source !== undefined || selection ? file : undefined,
       source, selection, exampleId: ojContext ? undefined : exampleId,
       includeEvidence: hasCurrentRun && (!ojContext || mode === 'diagnostics'),
       oj: ojContext && (mode === 'diagnostics' ? { problem: ojContext.problem } : ojContext),
-      history: visibleTurns.filter(turn => turn.state === 'done' && turn.reply).slice(-4).flatMap(turn => [
-        { role: 'user', text: turn.question.slice(0, 3000) },
-        { role: 'assistant', text: turn.reply.slice(0, 3000) },
-      ]),
     };
-    pending.current = { id, file: request.file, source, ojScope };
+    const editingIndex = editing ? view.turns.findIndex(turn => turn.id === editing.id) : -1;
+    if (editing && editingIndex === -1) { setError('找不到可编辑的提问。'); return; }
+    const task: Pending = { id, file: request.file, source, scope, draft: lastDraft.current,
+      restore: editing ? { view, edit: editing, question: draft } : undefined };
+    pending.current = task;
     setRunning(true);
-    const label = mode === 'chat' ? draft : [mode === 'diagnostics' ? diagnosticLabel : modeLabel[mode], draft].filter(Boolean).join(' · ');
-    setTurns(previous => [...previous.slice(-39), { id, question: label, reply: '', state: 'streaming', ojScope }]);
+    const previous = editing ? view.turns.slice(0, editingIndex).filter(turn => turn.state === 'done') : view.turns;
+    updateView(scope, () => ({ id: view.id, turns: [...previous, { id, label, question: draft, mode, reply: '', state: 'streaming' }] }));
+    setEditing(undefined);
     setQuestion('');
     const markFailed = (message: string) => {
       if (pending.current?.id !== id) return;
-      pending.current = null;
-      setRunning(false);
-      setTurns(previous => previous.map(turn => turn.id === id ? { ...turn, state: 'error', error: message } : turn));
+      endFailed(task, message);
     };
     try {
       const result = await api.tutorAsk(request);
@@ -195,7 +293,7 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
     <div className="panel-heading tutor-heading">
       <span><Bot size={16} />教学 AI</span>
       <span className="spacer" />
-      <button className="icon-button" aria-label="配置 AI 模型" title="配置 AI 模型" disabled={running} onClick={openConfig}><Settings2 size={15} /></button>
+      <button className="icon-button" aria-label="配置 AI 模型" title="配置 AI 模型" disabled={blocked} onClick={() => { closeHistory(); openConfig(); }}><Settings2 size={15} /></button>
       <button className="icon-button" aria-label="关闭 AI 侧栏" onClick={onClose}><X size={16} /></button>
     </div>
     {configOpen ? <form className="tutor-config" onSubmit={event => { event.preventDefault(); void saveConfig(); }}>
@@ -209,14 +307,26 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
       {config?.hasKey && <label className="tutor-check"><input type="checkbox" checked={clearKey} onChange={event => setClearKey(event.target.checked)} />移除已保存的密钥</label>}
       {error && <div className="tutor-error" role="alert">{error}</div>}
       <div className="tutor-actions"><button type="button" disabled={savingConfig} onClick={() => { setKeyInput(''); setError(''); setConfigOpen(false); }}>取消</button><button type="submit" className="primary" disabled={savingConfig}>保存模型配置</button></div>
-    </form> : <>
-      <div className="tutor-session"><span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>{visibleTurns.length > 0 && <button disabled={running} onClick={() => { setTurns(previous => previous.filter(turn => turn.ojScope !== ojScope)); setError(''); }}>清空对话</button>}</div>
+    </form> : historyOpen ? <TutorHistory key={scope} api={api} problem={ojContext?.problem}
+      selected={view.id} onOpen={openConversation} onClose={closeHistory} /> : <>
+      <div className="tutor-session">
+        <span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>
+        <div className="tutor-session-actions">
+          <button type="button" className="icon-button" aria-label="历史对话" title="历史对话" disabled={blocked} onClick={() => setHistoryOpen(true)}><History size={15} /></button>
+          <button type="button" className="icon-button" aria-label="新建对话" title="新建对话" disabled={blocked} onClick={startNew}><Plus size={16} /></button>
+          <button type="button" className="icon-button" aria-label="清空对话" title="清空对话" disabled={blocked || !view.turns.length} onClick={() => void clearConversation()}><Trash2 size={14} /></button>
+        </div>
+      </div>
       <div className="tutor-transcript" ref={transcript} aria-label="AI 对话">
-        {!visibleTurns.length && !config?.model && <div className="tutor-empty">
+        {!view.turns.length && !config?.model && <div className="tutor-empty">
           <button className="secondary" onClick={openConfig}>配置模型</button>
         </div>}
-        {visibleTurns.map(turn => <div className="tutor-turn" key={turn.id}>
-          <div className="tutor-question">{turn.question}</div>
+        {view.turns.map(turn => <div className="tutor-turn" key={turn.id}>
+          <div className="tutor-question-row">
+            {turn.state === 'done' && turn.mode !== 'hint' && <button type="button" className="icon-button tutor-question-edit"
+              aria-label="编辑提问" title="编辑提问" disabled={blocked} onClick={() => editTurn(turn)}><Pencil size={13} /></button>}
+            <div className="tutor-question">{turn.label}</div>
+          </div>
           {turn.reply && <Suspense fallback={<div className="tutor-reply">{turn.reply}</div>}>
             <TutorReply text={turn.reply} />
           </Suspense>}
@@ -227,15 +337,17 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
         </div>)}
       </div>
       <div className="tutor-compose">
-        <div className="tutor-shortcuts">
-          <button disabled={!file || running} onClick={() => void send('selection')}><CodeXml size={14} />讲解选区</button>
-          <button disabled={!canExplain || running} onClick={() => void send('diagnostics')}>{diagnosticLabel}</button>
-          <button disabled={!file || running} onClick={() => void send('revision')}><Diff size={14} />生成修改建议</button>
-        </div>
+        {editing ? <div className="tutor-editing">
+          <span>使用当前附件，重发后另存为新对话</span><button type="button" onClick={cancelEdit}>取消编辑</button>
+        </div> : <div className="tutor-shortcuts">
+          <button disabled={!file || blocked} onClick={() => void send('selection')}><CodeXml size={14} />讲解选区</button>
+          <button disabled={!canExplain || blocked} onClick={() => void send('diagnostics')}>{diagnosticLabel}</button>
+          <button disabled={!file || blocked} onClick={() => void send('revision')}><Diff size={14} />生成修改建议</button>
+        </div>}
         {error && <div className="tutor-error" role="alert">{error}</div>}
-        <form className="tutor-form" onSubmit={event => { event.preventDefault(); void send('chat'); }}>
+        <form className="tutor-form" onSubmit={event => { event.preventDefault(); void send(editing?.mode ?? 'chat'); }}>
           {ojDraft && <label className="tutor-oj-context" title={`${ojDraft.title} · 发送时附上题面、公开样例${ojDraft.context.submissionId ? '和选中的判题结果' : ''}`}>
-            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => setIncludeOj(event.target.checked)} disabled={running} />
+            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => setIncludeOj(event.target.checked)} disabled={blocked || Boolean(editing)} />
             <Trophy size={13} aria-hidden="true" />
             <span>{ojDraft.title}{ojDraft.context.submissionId ? ` · 判题 #${ojDraft.context.submissionId}` : ''}</span>
           </label>}
@@ -243,12 +355,12 @@ export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExp
             placeholder="输入问题或想修改的地方…" onKeyDown={event => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                void send('chat');
+                void send(editing?.mode ?? 'chat');
               }
             }} />
           <div className="tutor-actions">
-            <label className="tutor-check" title={file}><input type="checkbox" checked={includeSource && Boolean(file)} onChange={event => setIncludeSource(event.target.checked)} disabled={!file || running} />附上当前代码</label>
-            {running ? <button type="button" className="secondary" onClick={() => { if (pending.current) void api.tutorCancel(pending.current.id); }}><Square size={13} />停止生成</button> : <button className="primary" type="submit" disabled={!question.trim()} title="Ctrl+Enter">发送<CornerDownLeft size={13} /></button>}
+            <label className="tutor-check" title={file}><input type="checkbox" checked={includeSource && Boolean(file)} onChange={event => setIncludeSource(event.target.checked)} disabled={!file || blocked} />附上当前代码</label>
+            {running ? <button type="button" className="secondary" onClick={() => { if (pending.current) void api.tutorCancel(pending.current.id); }}><Square size={13} />停止生成</button> : <button className="primary" type="submit" disabled={clearing || !question.trim()} title="Ctrl+Enter">{editing ? '编辑并重发' : '发送'}<CornerDownLeft size={13} /></button>}
           </div>
         </form>
       </div>

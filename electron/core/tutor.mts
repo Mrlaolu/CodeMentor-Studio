@@ -1,13 +1,14 @@
 import { Agent, type AgentMessage, type AgentTool } from '@earendil-works/pi-agent-core';
 import { stream as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions';
 import { stream as streamResponses } from '@earendil-works/pi-ai/api/openai-responses';
-import type { Model, StreamOptions } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Model, StreamOptions } from '@earendil-works/pi-ai';
 import type { Diagnostic, RunEvent, RunRequest, RuntimeFailure, RuntimeFrame, TutorEvent, TutorProtocol, TutorRequest, TutorSuggestion } from '../../shared/types.js';
 import type { OjTutorContext } from '../../shared/oj.js';
 import { examples } from '../../shared/examples.js';
 import { maxTutorSource, normalizeLines, uniqueEdit } from '../../shared/tutor.js';
 import { hashText, type Workspace } from './workspace.js';
 import { evidenceMatches } from './runtime.js';
+import type { TutorSessions } from './tutor-sessions.mjs';
 
 export interface TutorEvidence {
   file: string;
@@ -40,9 +41,7 @@ async function prepare(request: TutorRequest, workspace: Workspace | null, evide
   if (!request || !/^[\w-]{1,80}$/.test(request.id) ||
       typeof request.question !== 'string' || request.question.length > 3000 ||
       !Object.hasOwn({ ...instructions, hint: true }, request.mode) ||
-      !Array.isArray(request.history) || request.history.length > 8 ||
-      request.history.some(message => !message || !['user', 'assistant'].includes(message.role) ||
-        typeof message.text !== 'string' || message.text.length > 3000)) {
+      (request.label !== undefined && (typeof request.label !== 'string' || request.label.length > 3100))) {
     throw new Error('提问内容无效或超过长度上限。');
   }
   if (request.mode === 'hint' && ![1, 2, 3].includes(request.level ?? 0)) throw new Error('请选择提示等级。');
@@ -99,22 +98,25 @@ async function prepare(request: TutorRequest, workspace: Workspace | null, evide
 
 interface Connection { endpoint: string; model: string; protocol: TutorProtocol; key: string }
 export class Tutor {
-  private active?: { id: string; controller: AbortController };
+  private active?: { id: string; controller: AbortController; oj: boolean };
+  get busy() { return Boolean(this.active); }
 
   cancel(id?: string) {
     if (this.active && (id === undefined || this.active.id === id)) this.active.controller.abort();
   }
+  cancelOj() { if (this.active?.oj) this.cancel(); }
 
-  async ask(request: TutorRequest, workspace: Workspace | null, connection: Connection,
+  async ask(request: TutorRequest, workspace: Workspace | null, connection: Connection, sessions: TutorSessions,
     emit: (event: TutorEvent) => void, evidence?: TutorEvidence, getOjContext?: () => Promise<OjTutorContext>) {
     if (this.active) throw new Error('已有 AI 请求正在处理。');
     const controller = new AbortController();
-    const task = { id: request?.id, controller };
+    const task = { id: request?.id, controller, oj: request?.oj !== undefined };
     this.active = task;
     const timeout = setTimeout(() => controller.abort('timeout'), 90_000);
     try {
       const { system, prompt } = await prepare(request, workspace, evidence, getOjContext);
       if (controller.signal.aborted) return emit({ id: task.id, kind: 'cancelled' });
+      const conversation = sessions.prepare(request);
       const base: Omit<Model<TutorProtocol>, 'api' | 'compat'> = {
         id: connection.model, name: connection.model, provider: 'codementor',
         baseUrl: connection.endpoint,
@@ -127,7 +129,7 @@ export class Tutor {
           ...base, api: 'openai-completions',
           compat: { supportsStore: false, supportsDeveloperRole: false, supportsUsageInStreaming: false, maxTokensField: 'max_tokens' },
         };
-      const history: AgentMessage[] = request.history.map(message => message.role === 'user'
+      const history: AgentMessage[] = conversation.history.map(message => message.role === 'user'
         ? { role: 'user', content: message.text, timestamp: Date.now() }
         : {
           role: 'assistant', content: [{ type: 'text', text: message.text }], timestamp: Date.now(),
@@ -177,19 +179,21 @@ export class Tutor {
         },
         transformContext: async messages => [messages[0], ...history, ...messages.slice(1)],
       });
-      let received = 0;
+      let reply = '';
+      let answer: AssistantMessage | undefined;
       let failed = false;
       let toolCalled = false;
       const onAbort = () => agent.abort();
       controller.signal.addEventListener('abort', onAbort, { once: true });
       const unsubscribe = agent.subscribe(event => {
         if (event.type === 'message_end' && event.message.role === 'assistant') {
+          answer = event.message;
           if (event.message.stopReason === 'error') failed = true;
           toolCalled = event.message.content.some(block => block.type === 'toolCall');
         }
         if (event.type !== 'message_update' || event.assistantMessageEvent.type !== 'text_delta' || controller.signal.aborted) return;
-        const delta = event.assistantMessageEvent.delta.slice(0, Math.max(0, 32_000 - received));
-        received += delta.length;
+        const delta = event.assistantMessageEvent.delta.slice(0, Math.max(0, 32_000 - reply.length));
+        reply += delta;
         if (delta) emit({ id: request.id, kind: 'delta', text: delta });
       });
       try { await agent.prompt(prompt); }
@@ -201,14 +205,15 @@ export class Tutor {
         emit({ id: request.id, kind: 'error', message: '模型响应超时，请重试。' });
       } else if (controller.signal.aborted) {
         emit({ id: request.id, kind: 'cancelled' });
-      } else if (failed || agent.state.errorMessage || !received && !suggestion) {
+      } else if (failed || agent.state.errorMessage || !answer || !reply && !suggestion) {
         let message = '模型没有返回可用回复。请检查 API 地址、模型名称与流式接口支持。';
         if (status === 401 || status === 403) message = '模型服务拒绝认证，请检查 API Key 和模型权限。';
         if (status === 429) message = '模型服务达到请求上限或配额不足，请稍后重试。';
         if (toolRejected || toolCalled) message = '模型未返回可定位的修改。请缩小修改范围，或换用支持工具调用的模型。';
         emit({ id: request.id, kind: 'error', message });
       } else {
-        emit({ id: request.id, kind: 'done', suggestion });
+        const saved = conversation.save(answer, reply || suggestion?.explanation || '模型提出一处局部修改。');
+        emit({ id: request.id, kind: 'done', suggestion, ...saved });
       }
     } finally {
       clearTimeout(timeout);

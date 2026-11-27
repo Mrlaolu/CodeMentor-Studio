@@ -28,8 +28,12 @@
 | @babel/runtime | 7.29.15 | MIT | 运行时 | https://github.com/babel/babel |
 | @earendil-works/pi-agent-core | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
 | @earendil-works/pi-ai | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
+| @earendil-works/pi-codemode | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
+| @earendil-works/pi-coding-agent | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
+| @earendil-works/pi-mcp | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
 | @earendil-works/pi-schema | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
 | @earendil-works/pi-telemetry | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
+| @earendil-works/pi-tui | 1.6.0 | MIT | 运行时 | https://github.com/earendil-works/pi |
 | @electron-internal/extract-zip | 1.0.6 | MIT | 开发/构建 | https://github.com/electron/extract-zip |
 | @electron/asar | 3.4.1 | MIT | 开发/构建 | https://github.com/electron/asar |
 | @electron/fuses | 1.8.0 | MIT | 开发/构建 | https://github.com/electron/fuses |
@@ -43,6 +47,7 @@
 | @esbuild/win32-x64 | 0.28.2 | MIT | 开发/构建 | https://github.com/evanw/esbuild |
 | @google/genai | 2.32.0 | Apache-2.0 | 运行时 | https://github.com/googleapis/js-genai |
 | @isaacs/fs-minipass | 4.0.1 | ISC | 开发/构建 | https://github.com/npm/fs-minipass |
+| @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0 | 运行时 |  |
 | @malept/cross-spawn-promise | 2.0.0 | Apache-2.0 | 开发/构建 | https://github.com/malept/cross-spawn-promise |
 | @malept/flatpak-bundler | 0.4.0 | MIT | 开发/构建 | https://github.com/malept/flatpak-bundler |
 | @noble/hashes | 1.8.0 | MIT | 开发/构建 | https://github.com/paulmillr/noble-hashes |
@@ -79,6 +84,7 @@
 | @serialport/parser-slip-encoder | 13.0.0 | MIT | 运行时 | https://github.com/serialport/node-serialport |
 | @serialport/parser-spacepacket | 13.0.0 | MIT | 运行时 | https://github.com/serialport/node-serialport |
 | @serialport/stream | 13.0.0 | MIT | 运行时 | https://github.com/serialport/node-serialport |
+| @silvia-odwyer/photon-node | 0.3.4 | Apache-2.0 | 运行时 | https://github.com/silvia-odwyer/photon |
 | @sindresorhus/is | 4.6.0 | MIT | 开发/构建 | sindresorhus/is |
 | @smithy/core | 3.41.1 | Apache-2.0 | 运行时 | https://github.com/smithy-lang/smithy-typescript |
 | @smithy/credential-provider-imds | 4.5.2 | Apache-2.0 | 运行时 | https://github.com/smithy-lang/smithy-typescript |
@@ -135,7 +141,7 @@
 | balanced-match | 1.0.2 | MIT | 开发/构建 | https://github.com/juliangruber/balanced-match |
 | balanced-match | 1.0.2 | MIT | 开发/构建 | https://github.com/juliangruber/balanced-match |
 | balanced-match | 1.0.2 | MIT | 开发/构建 | https://github.com/juliangruber/balanced-match |
-| balanced-match | 4.0.4 | MIT | 开发/构建 | https://github.com/juliangruber/balanced-match |
+| balanced-match | 4.0.4 | MIT | 运行时 | https://github.com/juliangruber/balanced-match |
 | base64-js | 1.5.1 | MIT | 运行时 | https://github.com/beatgammit/base64-js |
 | bignumber.js | 9.3.1 | MIT | 运行时 | https://github.com/MikeMcl/bignumber.js |
 | bluebird | 3.7.2 | MIT | 开发/构建 | https://github.com/petkaantonov/bluebird |
@@ -146,7 +152,7 @@
 | brace-expansion | 1.1.21 | MIT | 开发/构建 | https://github.com/juliangruber/brace-expansion |
 | brace-expansion | 2.1.7 | MIT | 开发/构建 | https://github.com/juliangruber/brace-expansion |
 | brace-expansion | 2.1.7 | MIT | 开发/构建 | https://github.com/juliangruber/brace-expansion |
-| brace-expansion | 5.0.12 | MIT | 开发/构建 | https://github.com/juliangruber/brace-expansion |
+| brace-expansion | 5.0.12 | MIT | 运行时 | https://github.com/juliangruber/brace-expansion |
 | buffer-equal-constant-time | 1.0.1 | BSD-3-Clause | 运行时 | git@github.com:goinstant/buffer-equal-constant-time |
 | buffer-from | 1.1.2 | MIT | 开发/构建 | LinusU/buffer-from |
 | builder-util | 26.16.0 | MIT | 开发/构建 | https://github.com/electron-userland/electron-builder |
@@ -158,6 +164,7 @@
 | ccount | 2.0.1 | MIT | 运行时 | wooorm/ccount |
 | cdt-gdb-adapter | 2.0.0 | EPL-2.0 | 运行时 | https://github.com/eclipse-cdt-cloud/cdt-gdb-adapter |
 | chalk | 4.1.2 | MIT | 开发/构建 | chalk/chalk |
+| chalk | 6.0.0 | MIT | 运行时 | chalk/chalk |
 | character-entities | 2.0.2 | MIT | 运行时 | wooorm/character-entities |
 | character-entities-html4 | 2.1.0 | MIT | 运行时 | wooorm/character-entities-html4 |
 | character-entities-legacy | 3.0.0 | MIT | 运行时 | wooorm/character-entities-legacy |
@@ -179,7 +186,7 @@
 | concat-map | 0.0.1 | MIT | 开发/构建 | https://github.com/substack/node-concat-map |
 | core-util-is | 1.0.3 | MIT | 开发/构建 | https://github.com/isaacs/core-util-is |
 | cross-dirname | 0.1.0 | MIT | 开发/构建 | https://github.com/JumpLink/cross-dirname |
-| cross-spawn | 7.0.6 | MIT | 开发/构建 | git@github.com:moxystudio/node-cross-spawn |
+| cross-spawn | 7.0.6 | MIT | 运行时 | git@github.com:moxystudio/node-cross-spawn |
 | csstype | 3.2.3 | MIT | 运行时 | https://github.com/frenic/csstype |
 | data-uri-to-buffer | 4.0.1 | MIT | 运行时 | https://github.com/TooTallNate/node-data-uri-to-buffer |
 | debug | 4.4.0 | MIT | 运行时 | https://github.com/debug-js/debug |
@@ -196,6 +203,7 @@
 | detect-libc | 2.1.2 | Apache-2.0 | 开发/构建 | https://github.com/lovell/detect-libc |
 | detect-node | 2.1.0 | MIT | 开发/构建 | https://github.com/iliakan/detect-node |
 | devlop | 1.1.0 | MIT | 运行时 | wooorm/devlop |
+| diff | 8.0.4 | BSD-3-Clause | 运行时 | https://github.com/kpdecker/jsdiff |
 | dir-compare | 4.2.0 | MIT | 开发/构建 | https://github.com/gliviu/dir-compare |
 | dmg-builder | 26.18.0 | MIT | 开发/构建 | https://github.com/electron-userland/electron-builder |
 | dompurify | 3.4.17 | (MPL-2.0 OR Apache-2.0) | 运行时 | https://github.com/cure53/DOMPurify |
@@ -251,6 +259,7 @@
 | gaxios | 7.3.1 | Apache-2.0 | 运行时 | https://github.com/googleapis/google-cloud-node |
 | gcp-metadata | 8.1.2 | Apache-2.0 | 运行时 | https://github.com/googleapis/google-cloud-node-core |
 | get-caller-file | 2.0.5 | ISC | 开发/构建 | https://github.com/stefanpenner/get-caller-file |
+| get-east-asian-width | 1.6.0 | MIT | 运行时 | sindresorhus/get-east-asian-width |
 | get-intrinsic | 1.3.0 | MIT | 开发/构建 | https://github.com/ljharb/get-intrinsic |
 | get-proto | 1.0.1 | MIT | 开发/构建 | https://github.com/ljharb/get-proto |
 | get-stream | 5.2.0 | MIT | 开发/构建 | sindresorhus/get-stream |
@@ -261,7 +270,7 @@
 | google-logging-utils | 1.1.3 | Apache-2.0 | 运行时 | https://github.com/googleapis/google-cloud-node-core |
 | gopd | 1.2.0 | MIT | 开发/构建 | https://github.com/ljharb/gopd |
 | got | 11.8.6 | MIT | 开发/构建 | sindresorhus/got |
-| graceful-fs | 4.2.11 | ISC | 开发/构建 | https://github.com/isaacs/node-graceful-fs |
+| graceful-fs | 4.2.11 | ISC | 运行时 | https://github.com/isaacs/node-graceful-fs |
 | has-flag | 4.0.0 | MIT | 开发/构建 | sindresorhus/has-flag |
 | has-property-descriptors | 1.0.2 | MIT | 开发/构建 | https://github.com/inspect-js/has-property-descriptors |
 | has-symbols | 1.1.0 | MIT | 开发/构建 | https://github.com/inspect-js/has-symbols |
@@ -276,7 +285,9 @@
 | hast-util-to-text | 4.0.5 | MIT | 运行时 | syntax-tree/hast-util-to-text |
 | hast-util-whitespace | 3.0.0 | MIT | 运行时 | syntax-tree/hast-util-whitespace |
 | hastscript | 9.0.3 | MIT | 运行时 | syntax-tree/hastscript |
+| highlight.js | 10.7.3 | BSD-3-Clause | 运行时 | https://github.com/highlightjs/highlight.js |
 | hosted-git-info | 4.1.0 | ISC | 开发/构建 | https://github.com/npm/hosted-git-info |
+| hosted-git-info | 9.0.3 | ISC | 运行时 | https://github.com/npm/hosted-git-info |
 | html-url-attributes | 3.0.1 | MIT | 运行时 | https://github.com/rehypejs/rehype-minify/tree/main/packages/html-url-attributes |
 | http-cache-semantics | 4.3.0 | BSD-2-Clause | 开发/构建 | https://github.com/kornelski/http-cache-semantics |
 | http-proxy-agent | 7.0.2 | MIT | 开发/构建 | https://github.com/TooTallNate/proxy-agents |
@@ -284,6 +295,7 @@
 | http2-wrapper | 1.0.3 | MIT | 开发/构建 | https://github.com/szmarczak/http2-wrapper |
 | https-proxy-agent | 7.0.6 | MIT | 运行时 | https://github.com/TooTallNate/proxy-agents |
 | https-proxy-agent | 9.1.0 | MIT | 运行时 | https://github.com/TooTallNate/proxy-agents |
+| ignore | 7.0.8 | MIT | 运行时 | https://github.com/kaelzhang/node-ignore |
 | inflight | 1.0.6 | ISC | 开发/构建 | https://github.com/npm/inflight |
 | inherits | 2.0.4 | ISC | 开发/构建 | https://github.com/isaacs/inherits |
 | inline-style-parser | 0.2.9 | MIT | 运行时 | https://github.com/remarkablemark/inline-style-parser |
@@ -296,11 +308,11 @@
 | isarray | 1.0.0 | MIT | 开发/构建 | https://github.com/juliangruber/isarray |
 | isbinaryfile | 4.0.10 | MIT | 开发/构建 | https://github.com/gjtorikian/isBinaryFile |
 | isbinaryfile | 5.0.7 | MIT | 开发/构建 | https://github.com/gjtorikian/isBinaryFile |
-| isexe | 2.0.0 | ISC | 开发/构建 | https://github.com/isaacs/isexe |
+| isexe | 2.0.0 | ISC | 运行时 | https://github.com/isaacs/isexe |
 | isexe | 3.1.5 | BlueOak-1.0.0 | 开发/构建 | https://github.com/isaacs/isexe |
 | isexe | 4.0.0 | BlueOak-1.0.0 | 开发/构建 | https://github.com/isaacs/isexe |
 | jake | 10.9.4 | Apache-2.0 | 开发/构建 | https://github.com/jakejs/jake |
-| jiti | 2.7.0 | MIT | 开发/构建 | unjs/jiti |
+| jiti | 2.7.0 | MIT | 运行时 | unjs/jiti |
 | js-yaml | 4.3.2 | MIT | 开发/构建 | nodeca/js-yaml |
 | json-bigint | 1.0.0 | MIT | 运行时 | git@github.com:sidorares/json-bigint |
 | json-buffer | 3.0.1 | MIT | 开发/构建 | https://github.com/dominictarr/json-buffer |
@@ -321,11 +333,15 @@
 | lodash | 4.18.1 | MIT | 开发/构建 | lodash/lodash |
 | long | 5.3.2 | Apache-2.0 | 运行时 | https://github.com/dcodeIO/long.js |
 | longest-streak | 3.1.0 | MIT | 运行时 | wooorm/longest-streak |
+| lovely-mermaid | 0.3.3 | Apache-2.0 | 运行时 | https://github.com/xl0/lovely-mermaid |
 | lowercase-keys | 2.0.0 | MIT | 开发/构建 | sindresorhus/lowercase-keys |
+| lru-cache | 11.5.3 | BlueOak-1.0.0 | 运行时 | ssh://git@github.com/isaacs/node-lru-cache |
 | lru-cache | 6.0.0 | ISC | 开发/构建 | https://github.com/isaacs/node-lru-cache |
 | lucide-react | 1.62.0 | ISC | 运行时 | https://github.com/lucide-icons/lucide |
 | markdown-table | 3.1.0 | MIT | 运行时 | wooorm/markdown-table |
 | marked | 14.0.0 | MIT | 运行时 | https://github.com/markedjs/marked |
+| marked | 18.0.11 | MIT | 运行时 | https://github.com/markedjs/marked |
+| marked-cjk-friendly | 0.1.2 | MIT | 运行时 | https://github.com/tats-u/markdown-cjk-friendly |
 | matcher | 3.0.0 | MIT | 开发/构建 | sindresorhus/matcher |
 | math-intrinsics | 1.1.0 | MIT | 开发/构建 | https://github.com/es-shims/math-intrinsics |
 | mdast-util-find-and-replace | 3.0.5 | MIT | 运行时 | syntax-tree/mdast-util-find-and-replace |
@@ -380,6 +396,7 @@
 | mimic-response | 1.0.1 | MIT | 开发/构建 | sindresorhus/mimic-response |
 | mimic-response | 3.1.0 | MIT | 开发/构建 | sindresorhus/mimic-response |
 | minimatch | 10.2.6 | BlueOak-1.0.0 | 开发/构建 | git@github.com:isaacs/minimatch |
+| minimatch | 11.0.3 | BlueOak-1.0.0 | 运行时 | git@github.com:isaacs/minimatch |
 | minimatch | 3.1.5 | ISC | 开发/构建 | https://github.com/isaacs/minimatch |
 | minimatch | 3.1.5 | ISC | 开发/构建 | https://github.com/isaacs/minimatch |
 | minimatch | 3.1.5 | ISC | 开发/构建 | https://github.com/isaacs/minimatch |
@@ -413,7 +430,7 @@
 | parse5 | 8.1.1 | MIT | 运行时 | https://github.com/inikulin/parse5 |
 | partial-json | 0.1.7 | MIT | 运行时 | https://github.com/promplate/partial-json-parser-js |
 | path-is-absolute | 1.0.1 | MIT | 开发/构建 | sindresorhus/path-is-absolute |
-| path-key | 3.1.1 | MIT | 开发/构建 | sindresorhus/path-key |
+| path-key | 3.1.1 | MIT | 运行时 | sindresorhus/path-key |
 | pe-library | 0.4.1 | MIT | 开发/构建 | https://github.com/jet2jet/pe-library-js |
 | picocolors | 1.1.1 | ISC | 开发/构建 | alexeyraspopov/picocolors |
 | picomatch | 4.0.7 | MIT | 开发/构建 | micromatch/picomatch |
@@ -427,7 +444,7 @@
 | process-nextick-args | 2.0.1 | MIT | 开发/构建 | https://github.com/calvinmetcalf/process-nextick-args |
 | progress | 2.0.3 | MIT | 开发/构建 | https://github.com/visionmedia/node-progress |
 | promise-retry | 2.0.1 | MIT | 开发/构建 | https://github.com/IndigoUnited/node-promise-retry |
-| proper-lockfile | 4.1.2 | MIT | 开发/构建 | git@github.com:moxystudio/node-proper-lockfile |
+| proper-lockfile | 4.1.2 | MIT | 运行时 | git@github.com:moxystudio/node-proper-lockfile |
 | property-information | 7.2.0 | MIT | 运行时 | wooorm/property-information |
 | protobufjs | 7.6.6 | BSD-3-Clause | 运行时 | protobufjs/protobuf.js |
 | proxy-agent-negotiate | 1.1.0 | MIT | 运行时 | https://github.com/TooTallNate/proxy-agents |
@@ -435,6 +452,7 @@
 | pvtsutils | 1.3.6 | MIT | 开发/构建 | https://github.com/PeculiarVentures/pvtsutils |
 | pvutils | 1.2.0 | MIT | 开发/构建 | https://github.com/PeculiarVentures/pvutils |
 | quick-lru | 5.1.1 | MIT | 开发/构建 | sindresorhus/quick-lru |
+| quickjs-wasi | 3.6.2 | MIT | 运行时 | https://github.com/vercel-labs/quickjs-wasi |
 | react | 19.3.1 | MIT | 运行时 | https://github.com/react/react |
 | react-dom | 19.3.1 | MIT | 运行时 | https://github.com/react/react |
 | react-markdown | 10.1.0 | MIT | 运行时 | remarkjs/react-markdown |
@@ -451,7 +469,7 @@
 | resedit | 1.7.2 | MIT | 开发/构建 | https://github.com/jet2jet/resedit-js |
 | resolve-alpn | 1.2.1 | MIT | 开发/构建 | https://github.com/szmarczak/resolve-alpn |
 | responselike | 2.0.1 | MIT | 开发/构建 | https://github.com/sindresorhus/responselike |
-| retry | 0.12.0 | MIT | 开发/构建 | https://github.com/tim-kos/node-retry |
+| retry | 0.12.0 | MIT | 运行时 | https://github.com/tim-kos/node-retry |
 | retry | 0.13.1 | MIT | 运行时 | https://github.com/tim-kos/node-retry |
 | rimraf | 2.6.3 | ISC | 开发/构建 | https://github.com/isaacs/rimraf |
 | roarr | 2.15.4 | BSD-3-Clause | 开发/构建 | git@github.com:gajus/roarr |
@@ -463,13 +481,13 @@
 | semver | 5.7.2 | ISC | 开发/构建 | https://github.com/npm/node-semver |
 | semver | 6.3.1 | ISC | 开发/构建 | https://github.com/npm/node-semver |
 | semver | 7.7.4 | ISC | 开发/构建 | https://github.com/npm/node-semver |
-| semver | 7.8.5 | ISC | 开发/构建 | https://github.com/npm/node-semver |
+| semver | 7.8.5 | ISC | 运行时 | https://github.com/npm/node-semver |
 | semver-compare | 1.0.0 | MIT | 开发/构建 | https://github.com/substack/semver-compare |
 | serialize-error | 7.0.1 | MIT | 开发/构建 | sindresorhus/serialize-error |
 | serialport | 13.0.0 | MIT | 运行时 | https://github.com/serialport/node-serialport |
-| shebang-command | 2.0.0 | MIT | 开发/构建 | kevva/shebang-command |
-| shebang-regex | 3.0.0 | MIT | 开发/构建 | sindresorhus/shebang-regex |
-| signal-exit | 3.0.7 | ISC | 开发/构建 | https://github.com/tapjs/signal-exit |
+| shebang-command | 2.0.0 | MIT | 运行时 | kevva/shebang-command |
+| shebang-regex | 3.0.0 | MIT | 运行时 | sindresorhus/shebang-regex |
+| signal-exit | 3.0.7 | ISC | 运行时 | https://github.com/tapjs/signal-exit |
 | simple-update-notifier | 2.0.0 | MIT | 开发/构建 | https://github.com/alexbrazier/simple-update-notifier |
 | source-map | 0.6.1 | BSD-3-Clause | 开发/构建 | http://github.com/mozilla/source-map |
 | source-map-js | 1.2.2 | BSD-3-Clause | 开发/构建 | 7rulnik/source-map-js |
@@ -502,8 +520,11 @@
 | tslib | 2.8.1 | 0BSD | 运行时 | https://github.com/Microsoft/tslib |
 | tsx | 4.23.15 | MIT | 开发/构建 | privatenumber/tsx |
 | type-fest | 0.13.1 | (MIT OR CC0-1.0) | 开发/构建 | sindresorhus/type-fest |
+| typebox | 1.3.27 | MIT | 运行时 | https://github.com/sinclairzx81/typebox |
 | typescript | 5.9.3 | Apache-2.0 | 开发/构建 | https://github.com/microsoft/TypeScript |
 | undici | 6.29.1 | MIT | 开发/构建 | https://github.com/nodejs/undici |
+| undici | 7.30.2 | MIT | 开发/构建 | https://github.com/nodejs/undici |
+| undici | 8.12.4 | MIT | 运行时 | https://github.com/nodejs/undici |
 | undici-types | 7.16.0 | MIT | 运行时 | https://github.com/nodejs/undici |
 | unified | 11.0.5 | MIT | 运行时 | unifiedjs/unified |
 | unist-util-is | 6.0.1 | MIT | 运行时 | syntax-tree/unist-util-is |
@@ -525,7 +546,7 @@
 | web-namespaces | 2.0.1 | MIT | 运行时 | wooorm/web-namespaces |
 | web-streams-polyfill | 3.3.3 | MIT | 运行时 | https://github.com/MattiasBuelens/web-streams-polyfill |
 | webcrypto-core | 1.9.2 | MIT | 开发/构建 | https://github.com/PeculiarVentures/webcrypto-core |
-| which | 2.0.2 | ISC | 开发/构建 | https://github.com/isaacs/node-which |
+| which | 2.0.2 | ISC | 运行时 | https://github.com/isaacs/node-which |
 | which | 5.0.0 | ISC | 开发/构建 | https://github.com/npm/node-which |
 | which | 6.0.1 | ISC | 开发/构建 | https://github.com/npm/node-which |
 | wrap-ansi | 7.0.0 | MIT | 开发/构建 | chalk/wrap-ansi |
@@ -535,6 +556,7 @@
 | y18n | 5.0.8 | ISC | 开发/构建 | yargs/y18n |
 | yallist | 4.0.0 | ISC | 开发/构建 | https://github.com/isaacs/yallist |
 | yallist | 5.0.0 | BlueOak-1.0.0 | 开发/构建 | https://github.com/isaacs/yallist |
+| yaml | 2.9.0 | ISC | 运行时 | github:eemeli/yaml |
 | yargs | 17.7.3 | MIT | 开发/构建 | https://github.com/yargs/yargs |
 | yargs-parser | 21.1.1 | ISC | 开发/构建 | https://github.com/yargs/yargs-parser |
 | yocto-queue | 0.1.0 | MIT | 开发/构建 | sindresorhus/yocto-queue |

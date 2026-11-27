@@ -245,3 +245,123 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('Pi history survives restart, edits fork earlier turns and confirmed clear removes only the active conversation', async () => {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-chat-'));
+  const modelRequests: ModelRequest['messages'][] = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    for await (const part of req) raw += part;
+    const body = JSON.parse(raw);
+    modelRequests.push(body.messages.map(({ role, content }: { role: string; content: string | { text: string }[] }) =>
+      ({ role, content: typeof content === 'string' ? content : content.map(part => part.text).join('') })));
+    const { question } = JSON.parse(modelRequests.at(-1)!.at(-1)!.content);
+    if (question === '本次重发失败') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'fixture unavailable' } }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    for (const [delta, finish_reason] of [[{ content: '回答 ' + question }, null], [{}, 'stop']]) {
+      res.write('data: ' + JSON.stringify({
+        id: 'history-test', object: 'chat.completion.chunk', created: 1, model: 'history-test',
+        choices: [{ index: 0, delta, finish_reason }],
+      }) + '\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;
+  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
+    entry[0] !== 'ELECTRON_RUN_AS_NODE' && entry[1] !== undefined));
+  const launch = () => _electron.launch({ executablePath,
+    args: [...(executablePath ? [] : [path.resolve('.')]), '--user-data-dir=' + profile], env });
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    app = await launch();
+    let page = await app.firstWindow();
+    const endpoint = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1';
+    expect(await page.evaluate(endpoint => window.desktop.tutorConfig({ endpoint, model: 'history-test' }), endpoint)).toMatchObject({ ok: true });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const input = () => page.getByRole('textbox', { name: '向教学 AI 提问' });
+    const turn = (question: string) => page.locator('.tutor-turn').filter({ has: page.locator('.tutor-question').getByText(question, { exact: true }) });
+    const history = () => page.getByRole('region', { name: '历史对话' });
+    async function send(question: string, editing = false) {
+      await input().fill(question);
+      await button(editing ? '编辑并重发' : '发送').click();
+      await expect(turn(question).getByText('回答 ' + question)).toBeVisible();
+      await expect(button('历史对话')).toBeEnabled();
+    }
+    await button('教学 AI').click();
+    await button('历史对话').click();
+    await expect(history()).toContainText('还没有保存的对话');
+    await button('返回当前对话').click();
+    await send('基础问题');
+    await send('旧的追问');
+    await send('旧分支后续');
+    await button('新建对话').click();
+    await expect(page.getByLabel('AI 对话')).not.toContainText('基础问题');
+    await send('独立问题');
+    expect(modelRequests.at(-1)!.map(message => message.role)).toEqual(['system', 'user']);
+
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow();
+    await button('教学 AI').click();
+    await button('历史对话').click();
+    await expect(history().getByRole('listitem')).toHaveCount(2);
+    await history().getByRole('button', { name: /基础问题/ }).click();
+    await expect(turn('旧分支后续')).toBeVisible();
+    await input().fill('保留草稿');
+    await turn('旧的追问').getByRole('button', { name: '编辑提问' }).click();
+    await expect(input()).toHaveValue('旧的追问');
+    await button('取消编辑').click();
+    await expect(input()).toHaveValue('保留草稿');
+    await turn('旧的追问').getByRole('button', { name: '编辑提问' }).click();
+    await input().fill('本次重发失败');
+    await button('编辑并重发').click();
+    await expect(page.getByRole('alert')).toContainText('模型没有返回可用回复');
+    await expect(turn('旧分支后续')).toBeVisible();
+    await expect(input()).toHaveValue('本次重发失败');
+    await send('修改后的追问', true);
+    await expect(turn('基础问题')).toBeVisible();
+    await expect(turn('旧的追问')).toHaveCount(0);
+    await expect(turn('旧分支后续')).toHaveCount(0);
+    expect(modelRequests.at(-1)!.slice(1, -1)).toEqual([
+      { role: 'user', content: '基础问题' }, { role: 'assistant', content: '回答 基础问题' },
+    ]);
+    await send('新分支后续');
+    expect(JSON.stringify(modelRequests.at(-1))).toContain('修改后的追问');
+    expect(JSON.stringify(modelRequests.at(-1))).not.toContain('旧的追问');
+    await button('历史对话').click();
+    await expect(history().getByRole('listitem')).toHaveCount(3);
+    await history().getByRole('button', { name: /基础问题/ }).click();
+    await expect(turn('旧分支后续')).toBeVisible();
+    await turn('基础问题').getByRole('button', { name: '编辑提问' }).click();
+    await send('重写首问', true);
+    expect(modelRequests.at(-1)!.map(message => message.role)).toEqual(['system', 'user']);
+    await expect(turn('基础问题')).toHaveCount(0);
+    await app.evaluate(({ dialog }) => {
+      let attempts = 0;
+      dialog.showMessageBox = (async () => ({ response: attempts++, checkboxChecked: false })) as typeof dialog.showMessageBox;
+    });
+    await button('清空对话').click();
+    await expect(button('清空对话')).toBeEnabled();
+    await expect(turn('重写首问')).toBeVisible();
+    await button('清空对话').click();
+    await expect(turn('重写首问')).toHaveCount(0);
+    await button('历史对话').click();
+    await expect(history().getByRole('listitem')).toHaveCount(3);
+    await expect(history()).not.toContainText('重写首问');
+    await expect(history()).toContainText('修改后的追问');
+    await expect(history()).toContainText('独立问题');
+    await expect(history()).toContainText('基础问题');
+  } finally {
+    await app?.close().catch(() => {});
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    if (!path.resolve(profile).startsWith(path.resolve(os.tmpdir()) + path.sep + 'codementor-chat-')) throw new Error('Unsafe test cleanup');
+    await fs.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

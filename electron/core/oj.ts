@@ -259,14 +259,12 @@ export class OjService {
 
   async tutorContext(input: OjTutorRef): Promise<OjTutorContext> {
     if (!input || typeof input !== 'object') throw new Error('无效的 OJ 教学上下文。');
-    const ref = target(input.problem);
-    const problem = this.openedProblems.get(ojProblemKey(ref));
-    if (!problem) throw new Error('请重新打开 OJ 题面，再发送给教学 AI。');
+    const problem = this.tutorProblem(input.problem);
     if (input.submissionId === undefined) return { problem };
     if (!Number.isInteger(input.submissionId)) throw new Error('无效的 OJ 运行编号。');
     const session = this.session;
     const row = this.ownSubmissions.get(input.submissionId);
-    if (!session.account || !row || !sameProblem(row.ref, ref) || row.pending) {
+    if (!session.account || !row || !sameProblem(row.ref, problem.ref) || row.pending) {
       throw new Error('请打开当前账号这道题的已完成判题记录，再让 AI 解释。');
     }
     const diagnostics = row.hasDetails ? await this.details(row.id).catch(() => undefined) : undefined;
@@ -274,6 +272,12 @@ export class OjService {
     const { id, verdict, pending, time, memory, language } = row;
     return { problem, submission: { id, verdict: verdict.slice(0, 160), pending, time: time.slice(0, 40),
       memory: memory.slice(0, 40), language: language.slice(0, 80), diagnostics: diagnostics?.slice(0, 3500) } };
+  }
+
+  tutorProblem(input: OjProblemRef) {
+    const problem = this.openedProblems.get(ojProblemKey(target(input)));
+    if (!problem) throw new Error('请重新打开 OJ 题面，再使用教学 AI。');
+    return problem;
   }
 
   private async picture(url: URL, session = this.session) {

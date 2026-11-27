@@ -26,6 +26,9 @@ const api: DesktopAPI = {
   tutorConfig: value => invoke('tutor:config', value),
   tutorAsk: request => invoke('tutor:ask', request),
   tutorCancel: id => invoke('tutor:cancel', id),
+  tutorHistory: problem => invoke('tutor:history', problem),
+  tutorOpen: (id, problem) => invoke('tutor:open', id, problem),
+  tutorClear: (id, problem) => invoke('tutor:clear', id, problem),
   onTutor: listener => {
     const wrapped = (_: unknown, event: TutorEvent) => listener(event);
     ipcRenderer.on('tutor:event', wrapped);

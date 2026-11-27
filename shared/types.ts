@@ -1,4 +1,4 @@
-import type { OjAPI, OjTutorRef } from './oj';
+import type { OjAPI, OjProblemRef, OjTutorRef } from './oj';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; code?: string };
 export interface FileEntry { path: string; name: string; directory: boolean; children?: FileEntry[] }
@@ -45,11 +45,16 @@ export type TutorProtocol = 'openai-completions' | 'openai-responses';
 export interface TutorConfig { endpoint: string; model: string; protocol: TutorProtocol; hasKey: boolean }
 export interface TutorConfigUpdate { endpoint: string; model: string; protocol?: TutorProtocol; key?: string; clearKey?: boolean }
 export interface TutorMessage { role: 'user' | 'assistant'; text: string }
+export interface TutorConversationInfo { id: string; title: string; updatedAt: string }
+export interface TutorTurn { id: string; label: string; question: string; mode: TutorMode; reply: string }
+export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
   id: string;
   mode: TutorMode;
   question: string;
-  history: TutorMessage[];
+  label?: string;
+  conversationId?: string;
+  editTurnId?: string;
   file?: string;
   source?: string;
   selection?: { text: string; line: number };
@@ -61,7 +66,7 @@ export interface TutorRequest {
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
 export type TutorEvent =
   | { id: string; kind: 'delta'; text: string }
-  | { id: string; kind: 'done'; suggestion?: TutorSuggestion }
+  | { id: string; kind: 'done'; conversationId: string; turnId: string; suggestion?: TutorSuggestion }
   | { id: string; kind: 'error'; message: string }
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
@@ -87,6 +92,9 @@ export interface DesktopAPI {
   tutorConfig(value?: TutorConfigUpdate): Promise<Result<TutorConfig>>;
   tutorAsk(request: TutorRequest): Promise<Result<void>>;
   tutorCancel(id: string): Promise<Result<void>>;
+  tutorHistory(problem?: OjProblemRef): Promise<Result<TutorConversationInfo[]>>;
+  tutorOpen(id: string, problem?: OjProblemRef): Promise<Result<TutorConversation>>;
+  tutorClear(id: string, problem?: OjProblemRef): Promise<Result<boolean>>;
   onTutor(listener: (event: TutorEvent) => void): () => void;
   browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;
   debuggerInfo(): Promise<Result<ToolInfo | null>>;

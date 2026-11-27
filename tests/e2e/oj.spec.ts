@@ -216,7 +216,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
       expect(JSON.stringify(modelRequests)).not.toContain(message);
     }
     await expect.poll(() => tutor.getByRole('checkbox', { name: '附上当前代码' }).isEnabled()).toBe(true);
-    const denied = await page.evaluate(() => window.desktop.tutorAsk({ id: 'foreign-submission', mode: 'chat', question: '解释判题', history: [],
+    const denied = await page.evaluate(() => window.desktop.tutorAsk({ id: 'foreign-submission', mode: 'chat', question: '解释判题',
       oj: { problem: { contestId: 502, index: 0 }, submissionId: 9998 } }));
     expect(denied).toMatchObject({ ok: false, error: expect.stringContaining('当前账号') });
     expect(modelRequests).toHaveLength(2);
@@ -227,10 +227,33 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(1);
     expect(readContext(2).oj).toBeUndefined();
     expect(modelRequests[2].map(entry => entry.role)).toEqual(['system', 'user']);
+    await expect(tutor.getByRole('button', { name: '历史对话' })).toBeEnabled();
+    const scopes = await page.evaluate(async () => ({
+      regular: await window.desktop.tutorHistory(),
+      exercise: await window.desktop.tutorHistory({ contestId: 502, index: 0 }),
+    }));
+    expect(scopes.regular).toMatchObject({ ok: true, value: [expect.objectContaining({ title: '另一个普通问题' })] });
+    expect(scopes.exercise).toMatchObject({ ok: true, value: [expect.objectContaining({ title: expect.stringContaining('读懂这道题') })] });
+    if (!scopes.exercise.ok) throw new Error(scopes.exercise.error);
+    const exerciseChat = scopes.exercise.value[0].id;
+    expect(await page.evaluate(id => window.desktop.tutorOpen(id), exerciseChat)).toMatchObject({ ok: false });
     await page.getByRole('button', { name: '退出 OJ' }).click();
     await expect(page.getByRole('button', { name: '展开 OJ 登录' })).toBeVisible();
     await expect(attachment).toHaveCount(0);
     await expect(history).toHaveCount(0);
+    const anonymous = await page.evaluate(async id => {
+      const ref = { contestId: 502, index: 0 };
+      const problem = await window.desktop.oj.problem(ref);
+      return { problem, history: await window.desktop.tutorHistory(ref), open: await window.desktop.tutorOpen(id, ref) };
+    }, exerciseChat);
+    expect(anonymous).toMatchObject({ problem: { ok: true }, history: { ok: true, value: [] }, open: { ok: false } });
+    const restored = await page.evaluate(async ({ account, secret, id }) => {
+      const ref = { contestId: 502, index: 0 };
+      const login = await window.desktop.oj.login(account, secret);
+      const problem = await window.desktop.oj.problem(ref);
+      return { login, problem, open: await window.desktop.tutorOpen(id, ref) };
+    }, { account, secret, id: exerciseChat });
+    expect(restored).toMatchObject({ login: { ok: true }, problem: { ok: true }, open: { ok: true, value: { turns: [expect.anything(), expect.anything()] } } });
   } finally {
     if (app) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {});

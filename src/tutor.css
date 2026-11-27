@@ -56,14 +56,36 @@
   font-size: .91em;
 }
 .tutor-session span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tutor-session button { flex-shrink: 0; }
+.tutor-session-actions { display: flex; gap: 2px; flex: none; }
+.tutor-history { overflow: auto; flex: 1; min-height: 0; padding: 8px 11px; }
+.tutor-history-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+.tutor-history ul { display: grid; gap: 5px; padding: 0; margin: 8px 0 0; list-style: none; }
+.tutor-history li { min-width: 0; }
+.tutor-history li button {
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  gap: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.tutor-history li button:hover, .tutor-history li button[aria-current="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+.tutor-history li button > svg { flex: none; color: var(--accent); }
+.tutor-history li button > span { min-width: 0; }
+.tutor-history li :is(strong, time) { display: block; }
+.tutor-history li strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.tutor-history li time { margin-top: 3px; color: var(--muted); font-size: .88em; }
 .tutor-transcript { overflow: auto; flex: 1; min-height: 0; padding: 9px 13px; }
 .tutor-empty { padding: 22px 8px; text-align: center; line-height: 1.7; color: var(--muted); }
 .tutor-turn { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 18px; }
 .tutor-question, .tutor-reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; user-select: text; }
+.tutor-question-row { display: flex; align-items: flex-start; justify-content: flex-end; gap: 4px; }
+.tutor-question-edit { flex: none; margin-top: 4px; color: var(--muted); }
 .tutor-question {
-  align-self: flex-end;
-  max-width: 95%;
+  min-width: 0;
   padding: 7px 10px;
   border: 1px solid var(--accent-border);
   border-radius: 8px 8px 3px 8px;
@@ -91,6 +113,8 @@
 .tutor-shortcuts, .tutor-actions { display: flex; align-items: center; gap: 6px; }
 .tutor-shortcuts { flex-wrap: wrap; font-size: .92em; }
 .tutor-shortcuts button { padding: 4px 6px; background: var(--bg); border: 1px solid var(--line); }
+.tutor-editing { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: var(--muted); font-size: .92em; }
+.tutor-editing button { flex: none; color: var(--accent); }
 .tutor-actions { justify-content: space-between; }
 .tutor-form {
   display: grid;

@@ -194,6 +194,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
     field.value = '';
     void work(async () => {
       const name = unwrap(await api.login(username, value));
+      onClearContext();
       setUsername('');
       setAccount(name);
       setLoginOpen(false);
