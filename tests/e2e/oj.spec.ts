@@ -259,6 +259,19 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     if (!scopes.exercise.ok) throw new Error(scopes.exercise.error);
     const exerciseChat = scopes.exercise.value[0].id;
     expect(await page.evaluate(id => window.desktop.tutorOpen(id), exerciseChat)).toMatchObject({ ok: false });
+    const archive = await page.evaluate(() => window.desktop.tutorArchive());
+    expect(archive).toMatchObject({ ok: true, value: [
+      expect.objectContaining({ title: '另一个普通问题' }),
+      expect.objectContaining({ id: exerciseChat, context: expect.stringContaining('竞赛 #502 A') }),
+    ] });
+    if (!archive.ok) throw new Error(archive.error);
+    const { id, scopeKey } = archive.value.find(item => item.id === exerciseChat)!;
+    await tutor.getByRole('button', { name: '历史对话' }).click();
+    await tutor.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /竞赛 #502 A/ }).click();
+    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
+    await expect(tutor.getByText('回到原工程或原 OJ 题目后可继续这段对话。')).toBeVisible();
+    await tutor.getByRole('button', { name: '返回当前对话' }).click();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('另一个普通问题');
     await page.getByRole('button', { name: '题库', exact: true }).click();
     const search = page.getByRole('searchbox', { name: '搜索 OJ 题目' });
     await search.fill('1000');
@@ -273,6 +286,8 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(page.getByRole('button', { name: '展开 OJ 登录' })).toBeVisible();
     await expect(attachment).toHaveCount(0);
     await expect(history).toHaveCount(0);
+    expect(await page.evaluate(item => window.desktop.tutorArchiveOpen(item), { id, scopeKey })).toMatchObject({ ok: false });
+    await fs.unlink(path.join(data, 'tutor-sessions', scopeKey, 'scope.json'));
     const anonymous = await page.evaluate(async id => {
       const ref = { contestId: 502, index: 0 };
       const problem = await window.desktop.oj.problem(ref);
@@ -282,10 +297,14 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     const restored = await page.evaluate(async ({ account, secret, id }) => {
       const ref = { contestId: 502, index: 0 };
       const login = await window.desktop.oj.login(account, secret);
+      const contest = await window.desktop.oj.contest(ref.contestId);
+      const archive = await window.desktop.tutorArchive();
       const problem = await window.desktop.oj.problem(ref);
-      return { login, problem, open: await window.desktop.tutorOpen(id, ref) };
+      return { login, contest, problem, archive, open: await window.desktop.tutorOpen(id, ref) };
     }, { account, secret, id: exerciseChat });
-    expect(restored).toMatchObject({ login: { ok: true }, problem: { ok: true }, open: { ok: true, value: { turns: [expect.anything(), expect.anything()] } } });
+    expect(restored).toMatchObject({ login: { ok: true }, contest: { ok: true }, problem: { ok: true },
+      archive: { ok: true, value: expect.arrayContaining([expect.objectContaining({ id: exerciseChat })]) },
+      open: { ok: true, value: { turns: [expect.anything(), expect.anything()] } } });
   } finally {
     if (app) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {});

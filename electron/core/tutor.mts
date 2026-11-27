@@ -213,6 +213,7 @@ export class Tutor {
         emit({ id: request.id, kind: 'error', message });
       } else {
         const saved = conversation.save(answer, reply || suggestion?.explanation || '模型提出一处局部修改。');
+        await sessions.remember().catch(() => {});
         emit({ id: request.id, kind: 'done', suggestion, ...saved });
       }
     } finally {

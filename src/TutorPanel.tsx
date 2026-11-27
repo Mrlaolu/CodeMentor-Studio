@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Bot, CodeXml, CornerDownLeft, Diff, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
+import { ArrowLeft, Bot, CodeXml, CornerDownLeft, Diff, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
 import type { DesktopAPI, Settings, TutorCodeAttachment, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn } from '../shared/types';
 import { ojProblemKey, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource, tutorCode } from '../shared/tutor';
@@ -46,6 +46,7 @@ interface Props {
   attachment?: TutorCodeAttachment;
   exampleId?: string;
   ojDraft?: OjTutorDraft;
+  ojAccountRevision: number;
   canExplain: boolean;
   diagnosticLabel: string;
   hasCurrentRun: boolean;
@@ -54,7 +55,7 @@ interface Props {
   onPreview: (edit: ProposedEdit) => void;
 }
 
-export default function TutorPanel({ api, open, theme, file, attachment, exampleId, ojDraft, canExplain, diagnosticLabel, hasCurrentRun, getSource, onClose, onPreview }: Props) {
+export default function TutorPanel({ api, open, theme, file, attachment, exampleId, ojDraft, ojAccountRevision, canExplain, diagnosticLabel, hasCurrentRun, getSource, onClose, onPreview }: Props) {
   const [config, setConfig] = useState<TutorConfig>();
   const [configOpen, setConfigOpen] = useState(false);
   const [keyInput, setKeyInput] = useState('');
@@ -70,6 +71,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   const [error, setError] = useState('');
   const [conversations, setConversations] = useState<Record<string, ConversationView>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [archived, setArchived] = useState<(ConversationView & { context: string })>();
   const [clearing, setClearing] = useState(false);
   const [editing, setEditing] = useState<Edit>();
   const [running, setRunning] = useState(false);
@@ -79,7 +81,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   const lastDraft = useRef<OjTutorDraft | undefined>(undefined);
   const ojContext = includeOj ? ojDraft?.context : undefined;
   const scope = ojContext ? ojProblemKey(ojContext.problem) : 'general';
-  const view = conversations[scope] ?? emptyView;
+  const view = archived ?? conversations[scope] ?? emptyView;
   const blocked = running || clearing;
 
   useEffect(() => {
@@ -88,10 +90,12 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     setOmitCode(false);
     setError('');
     setHistoryOpen(false);
+    setArchived(undefined);
     if (!configOpen) requestAnimationFrame(() => composer.current?.focus());
   }, [attachment]);
 
   useEffect(() => { setOmitCode(false); }, [file]);
+  useEffect(() => { setArchived(undefined); setHistoryOpen(false); }, [ojAccountRevision]);
 
   function updateView(key: string, update: (previous: ConversationView) => ConversationView) {
     setConversations(previous => ({ ...previous, [key]: update(previous[key] ?? emptyView) }));
@@ -106,6 +110,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     setOmitCode(false);
     setEditing(undefined);
     setHistoryOpen(false);
+    setArchived(undefined);
     setError('');
     if (ojDraft) composer.current?.focus();
     else {
@@ -185,6 +190,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   }
 
   function startNew() {
+    setArchived(undefined);
     updateView(scope, () => emptyView);
     setEditing(undefined);
     setQuestion('');
@@ -211,7 +217,13 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     finally { setClearing(false); }
   }
 
-  function openConversation(conversation: TutorConversation) {
+  function openConversation(conversation: TutorConversation, active: boolean, context: string) {
+    if (!active) {
+      setArchived({ ...conversation, context, turns: conversation.turns.map(turn => ({ ...turn, state: 'done' })) });
+      closeHistory();
+      return;
+    }
+    setArchived(undefined);
     updateView(scope, current => ({
       ...conversation, turns: conversation.turns.map(turn => ({
         ...turn, state: 'done', edit: current.id === conversation.id ? current.turns.find(item => item.id === turn.id)?.edit : undefined,
@@ -272,7 +284,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   }
 
   async function send() {
-    if (pending.current || clearing) return;
+    if (pending.current || clearing || archived) return;
     if (!config?.model) { openConfig(); return; }
     setError('');
     const command = !editing && /^\/(报错|修改)(?:\s|$)/.exec(question.trim());
@@ -360,11 +372,15 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     </form> : historyOpen ? <TutorHistory key={scope} api={api} problem={ojContext?.problem}
       selected={view.id} onOpen={openConversation} onClose={closeHistory} /> : <>
       <div className="tutor-session">
-        <span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>
+        <span title={archived?.context || (config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined)}>
+          {archived?.context || config?.model || '未配置模型'}
+        </span>
         <div className="tutor-session-actions">
           <button type="button" className="icon-button" aria-label="历史对话" title="历史对话" disabled={blocked} onClick={() => setHistoryOpen(true)}><History size={15} /></button>
+          {archived ? <button type="button" className="icon-button" aria-label="返回当前对话" title="返回当前对话" onClick={() => setArchived(undefined)}><ArrowLeft size={15} /></button> : <>
           <button type="button" className="icon-button" aria-label="新建对话" title="新建对话" disabled={blocked} onClick={startNew}><Plus size={16} /></button>
           <button type="button" className="icon-button" aria-label="清空对话" title="清空对话" disabled={blocked || !view.turns.length} onClick={() => void clearConversation()}><Trash2 size={14} /></button>
+          </>}
         </div>
       </div>
       <div className="tutor-transcript" ref={transcript} aria-label="AI 对话">
@@ -373,7 +389,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         </div>}
         {view.turns.map(turn => <div className="tutor-turn" key={turn.id}>
           <div className="tutor-question-row">
-            {turn.state === 'done' && turn.mode !== 'hint' && <button type="button" className="icon-button tutor-question-edit"
+            {!archived && turn.state === 'done' && turn.mode !== 'hint' && <button type="button" className="icon-button tutor-question-edit"
               aria-label="编辑提问" title="编辑提问" disabled={blocked} onClick={() => editTurn(turn)}><Pencil size={13} /></button>}
             <div className="tutor-question">{turn.label}</div>
           </div>
@@ -387,7 +403,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
           {turn.edit && <div className="tutor-edit-card"><p>{turn.edit.suggestion.explanation || '模型提出一处局部修改。'}</p><button className="secondary" disabled={turn.edit.file !== file} onClick={() => onPreview(turn.edit!)}><Diff size={14} />预览修改</button></div>}
         </div>)}
       </div>
-      <div className="tutor-compose">
+      {archived ? <div className="tutor-compose muted">回到原工程或原 OJ 题目后可继续这段对话。</div> : <div className="tutor-compose">
         {editing ? <div className="tutor-editing">
           <span>使用当前附件，重发后另存为新对话</span><button type="button" onClick={cancelEdit}>取消编辑</button>
         </div> : null}
@@ -418,7 +434,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
             {running ? <button type="button" className="secondary" onClick={() => { if (pending.current) void api.tutorCancel(pending.current.id); }}><Square size={13} />停止生成</button> : <button className="primary" type="submit" disabled={clearing || !question.trim() && !selection} title="Ctrl+Enter">{editing ? '编辑并重发' : '发送'}<CornerDownLeft size={13} /></button>}
           </div>
         </form>
-      </div>
+      </div>}
     </>}
   </aside>;
 }

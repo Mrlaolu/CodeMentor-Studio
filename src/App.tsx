@@ -72,6 +72,7 @@ export default function App() {
   const [ojHistoryRequest, setOjHistoryRequest] = useState(0);
   const [ojView, setOjView] = useState<OjView>(null);
   const [ojDraft, setOjDraft] = useState<OjTutorDraft>();
+  const [ojAccountRevision, setOjAccountRevision] = useState(0);
   const [codeDraft, setCodeDraft] = useState<{ root: string; code: TutorCodeAttachment }>();
   const [tutorOpen, setTutorOpen] = useState(false);
   const [studyTab, setStudyTab] = useState<'oj' | 'ai'>('oj');
@@ -648,8 +649,8 @@ export default function App() {
           view={ojView} onView={next => { setOjView(next); if (next) setStudyTab('oj'); }} source={active} running={busy}
           historyRequest={ojHistoryRequest} onOpenSource={openOjSource} onSample={loadOjSample} onVerdict={setOjVerdictRow}
           onAsk={draft => { setOjDraft(draft); setTutorOpen(true); setStudyTab('ai'); }}
-          onClearContext={() => setOjDraft(undefined)} />}
-        <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} theme={settings.theme} file={sourceFile} ojDraft={ojDraft}
+          onClearContext={() => { setOjDraft(undefined); setOjAccountRevision(value => value + 1); }} />}
+        <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} theme={settings.theme} file={sourceFile} ojDraft={ojDraft} ojAccountRevision={ojAccountRevision}
           attachment={codeDraft && codeDraft.root === workspace?.root ? codeDraft.code : undefined}
           exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
           canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}

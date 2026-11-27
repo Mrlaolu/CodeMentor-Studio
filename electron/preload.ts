@@ -28,6 +28,8 @@ const api: DesktopAPI = {
   tutorCancel: id => invoke('tutor:cancel', id),
   tutorHistory: problem => invoke('tutor:history', problem),
   tutorOpen: (id, problem) => invoke('tutor:open', id, problem),
+  tutorArchive: problem => invoke('tutor:archive', problem),
+  tutorArchiveOpen: (item, problem) => invoke('tutor:archive-open', item, problem),
   tutorClear: (id, problem) => invoke('tutor:clear', id, problem),
   onTutor: listener => {
     const wrapped = (_: unknown, event: TutorEvent) => listener(event);

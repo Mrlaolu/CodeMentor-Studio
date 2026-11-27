@@ -97,6 +97,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     if (value !== undefined && name !== 'ELECTRON_RUN_AS_NODE') env[name] = value;
   }
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+  let debugConsolePid: number | undefined;
   try {
     app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), '--user-data-dir=' + profile], env });
     const page = await app.firstWindow();
@@ -189,12 +190,21 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
 
     const gdb = await page.evaluate(() => window.desktop.debuggerInfo());
     if (gdb.ok && gdb.value) {
+      const debugEvents = await page.evaluateHandle(() => {
+        const capture = { pid: undefined as number | undefined };
+        const dispose = window.desktop.onRun(event => {
+          if (event.kind === 'console') { capture.pid = event.consolePid; dispose(); }
+        });
+        return capture;
+      });
       const crashing = 'int main() {\n  volatile int *pointer = nullptr;\n  return *pointer;\n}\n';
       await fs.writeFile(file, crashing);
       await page.getByRole('button', { name: '重新载入当前文件' }).click();
       await expect(page.locator('.monaco-editor .view-lines').first()).toContainText('nullptr');
       await page.keyboard.press('F5');
       await expect(page.getByLabel('运行异常详情')).toContainText('SIGSEGV', { timeout: 45000 });
+      debugConsolePid = await debugEvents.evaluate(capture => capture.pid);
+      await debugEvents.dispose();
       await page.getByRole('button', { name: '折叠编译面板' }).click();
       const runStatus = page.locator('.status-bar .execution-state');
       await expect(runStatus).toContainText('运行异常');
@@ -264,6 +274,9 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-responses', hasKey: true } });
     expect(rendererErrors).toEqual([]);
   } finally {
+    if (debugConsolePid) {
+      try { process.kill(debugConsolePid); } catch { /* The test console may already be closed. */ }
+    }
     if (app) await app.close().catch(() => {});
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

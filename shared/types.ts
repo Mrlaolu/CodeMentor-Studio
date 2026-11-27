@@ -46,6 +46,7 @@ export interface TutorConfig { endpoint: string; model: string; protocol: TutorP
 export interface TutorConfigUpdate { endpoint: string; model: string; protocol?: TutorProtocol; key?: string; clearKey?: boolean }
 export interface TutorMessage { role: 'user' | 'assistant'; text: string }
 export interface TutorConversationInfo { id: string; title: string; updatedAt: string }
+export interface TutorArchiveItem extends TutorConversationInfo { scopeKey: string; context: string }
 export interface TutorCodeAttachment { file: string; text: string; line?: number }
 export interface TutorTurn { id: string; label: string; question: string; mode: TutorMode; reply: string; code?: TutorCodeAttachment }
 export interface TutorConversation { id: string; turns: TutorTurn[] }
@@ -95,6 +96,8 @@ export interface DesktopAPI {
   tutorCancel(id: string): Promise<Result<void>>;
   tutorHistory(problem?: OjProblemRef): Promise<Result<TutorConversationInfo[]>>;
   tutorOpen(id: string, problem?: OjProblemRef): Promise<Result<TutorConversation>>;
+  tutorArchive(problem?: OjProblemRef): Promise<Result<TutorArchiveItem[]>>;
+  tutorArchiveOpen(item: Pick<TutorArchiveItem, 'id' | 'scopeKey'>, problem?: OjProblemRef): Promise<Result<{ conversation: TutorConversation; active: boolean }>>;
   tutorClear(id: string, problem?: OjProblemRef): Promise<Result<boolean>>;
   onTutor(listener: (event: TutorEvent) => void): () => void;
   browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;

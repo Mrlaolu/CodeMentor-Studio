@@ -13,7 +13,7 @@ import { OjService } from './core/oj';
 import type { Tutor, TutorEvidence } from './core/tutor.mjs' with { "resolution-mode": "import" };
 import { normalizeLines } from '../shared/tutor';
 import { ojProblemKey, type OjProblemRef } from '../shared/oj';
-import type { Result, RunRequest, Settings, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
+import type { Result, RunRequest, Settings, TutorArchiveItem, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
 
 let window: BrowserWindow;
 let workspace: Workspace | null = null;
@@ -81,8 +81,16 @@ function setupIPC() {
   });
   handle('oj:problems', (page, search) => oj.problems(page, search));
   handle('oj:contests', () => oj.contests());
-  handle('oj:contest', id => oj.contest(id));
-  handle('oj:problem', ref => oj.problem(ref));
+  handle('oj:contest', async id => {
+    const contest = await oj.contest(id);
+    await rememberProblemHistory(contest.rows.map(row => row.ref));
+    return contest;
+  });
+  handle('oj:problem', async ref => {
+    const problem = await oj.problem(ref);
+    await rememberProblemHistory([problem.ref]);
+    return problem;
+  });
   handle('oj:image', file => oj.image(file));
   handle('oj:prepare', ref => oj.prepare(ref));
   handle('oj:submit', (ref, language, source, verification) => oj.submit(ref, language, source, verification));
@@ -151,11 +159,23 @@ function setupIPC() {
     cwd: workspace?.root ?? store.root,
     ...(problem === undefined ? {} : { oj: { problem: ojProblemKey(oj.tutorProblem(problem).ref), account: oj.account() } }),
   });
+  const loadSessions = async () => (await import('./core/tutor-sessions.mjs').catch(() => {
+    throw new Error('无法加载 Pi 的对话历史，请检查 IDE 安装。');
+  })).TutorSessions;
+  const rememberProblemHistory = async (problems: OjProblemRef[]) => {
+    const cwd = workspace?.root ?? store.root;
+    const account = oj.account();
+    try {
+      const TutorSessions = await loadSessions();
+      const accounts = account === null ? [null] : [account, null];
+      await Promise.all(problems.flatMap(problem => accounts.map(owner => new TutorSessions(store.root, {
+        cwd, oj: { problem: ojProblemKey(problem), account: owner },
+      }).remember())));
+    } catch { /* A legacy history index does not block opening an OJ problem. */ }
+  };
   const getSessions = async (problem?: OjProblemRef) => {
     const scope = sessionScope(problem);
-    const { TutorSessions } = await import('./core/tutor-sessions.mjs').catch(() => {
-      throw new Error('无法加载 Pi 的对话历史，请检查 IDE 安装。');
-    });
+    const TutorSessions = await loadSessions();
     if (JSON.stringify(scope) !== JSON.stringify(sessionScope(problem))) throw new Error('会话已切换，请重试。');
     return new TutorSessions(store.root, scope);
   };
@@ -166,6 +186,21 @@ function setupIPC() {
     return history;
   });
   handle('tutor:open', async (id: string, problem?: OjProblemRef) => (await getSessions(problem)).open(id));
+  handle('tutor:archive', async (problem?: OjProblemRef) => {
+    const account = oj.account();
+    const current = await getSessions(problem).catch(() => undefined);
+    const archived = await (await loadSessions()).archive(store.root, account, current);
+    if (account !== oj.account()) throw new Error('OJ 账号已切换，请重新打开历史。');
+    return archived;
+  });
+  handle('tutor:archive-open', async (item: Pick<TutorArchiveItem, 'id' | 'scopeKey'>, problem?: OjProblemRef) => {
+    const account = oj.account();
+    const opened = workspace;
+    const current = await getSessions(problem).catch(() => undefined);
+    const result = await (await loadSessions()).openArchive(store.root, account, item, current);
+    if (account !== oj.account() || opened !== workspace) throw new Error('会话已切换，请重新打开历史。');
+    return result;
+  });
   handle('tutor:clear', async (id: string, problem?: OjProblemRef) => {
     const scope = JSON.stringify(sessionScope(problem));
     const sessions = await getSessions(problem);

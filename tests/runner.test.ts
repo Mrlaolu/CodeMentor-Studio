@@ -27,6 +27,27 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, files: Recor
 }
 const request: RunRequest = { file:'main.cpp',mode:'file',action:'run',stdin:'' };
 const allOutput = (events:RunEvent[], stream='stdout') => events.filter(e=>e.stream===stream).map(e=>e.text).join('').replace(/\r\n/g,'\n');
+const consoleDriver = path.resolve('native/bin/console-input-test.exe');
+async function debugConsoleSummary(root: string, pid: number, expected: RegExp) {
+  const screen = path.join(root, 'debug-console.txt');
+  let text = '';
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await execute(consoleDriver, [String(pid), 'read', screen, ''], { windowsHide: true, timeout: 3000 });
+    text = await fs.readFile(screen, 'utf8');
+    if (/按任意键关闭/.test(text)) break;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  assert.match(text, expected);
+  assert.match(text, /运行用时：\d+ ms/);
+  assert.match(text, /按任意键关闭/);
+  await execute(consoleDriver, [String(pid), 'send', screen, '\n'], { windowsHide: true, timeout: 3000 });
+  for (let attempt = 0; attempt < 25; attempt++) {
+    try { process.kill(pid, 0); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return; throw error; }
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  assert.fail('The debug console should close after a keypress');
+}
 test('installed GCC and G++ are discovered with real version output', async () => { const info = await detectCompilers(defaults); assert.ok(info.cpp?.version.includes('g++')); assert.ok(info.c?.version.includes('gcc')); });
 test('C++ compiles in a Unicode/space/metacharacter path and compares actual sample output', {timeout:90000}, async t => {
   const ex=examples[0]; const f=await fixture(t,ex.files); await f.runner.start(f.ws,{...request,action:'test',stdin:ex.input,expected:ex.output},defaults);
@@ -74,18 +95,22 @@ test('GDB accepts console input and returns a project-relative crash stack', { t
   assert.equal(result.runtimeFailure?.signal, 'SIGSEGV');
   assert.equal(result.runtimeFailure?.source, 'gdb');
   assert.ok(result.runtimeFailure?.stack.some(frame => frame.file === 'main.c' && frame.line === 6), JSON.stringify(result));
+  await debugConsoleSummary(f.root, pid, /退出码：—（SIGSEGV）/);
 });
 
 test('GDB distinguishes a normal exit from a nonzero exit', { timeout: 90000 }, async t => {
   const gdb = await detectDebugger(defaults);
   if (!gdb) return t.skip('GDB is not installed');
   for (const code of [0, 13]) {
-    const f = await fixture(t, { 'main.c': `int main(void) { return ${code}; }` });
+    const f = await fixture(t, { 'main.c': `#include <stdio.h>\nint main(void) { puts("output-kept"); return ${code}; }` });
     await f.runner.start(f.ws, { ...request, file: 'main.c', action: 'debug' }, { ...defaults, gdbPath: gdb.path });
     const result = await f.done;
     assert.equal(result.exitCode, code, JSON.stringify(result));
     assert.equal(result.verdict, code === 0 ? 'finished' : 'runtime-error');
     if (code !== 0) assert.equal(result.runtimeFailure?.exitCode, code);
+    const pid = f.events.find(event => event.kind === 'console')?.consolePid;
+    assert.ok(pid);
+    await debugConsoleSummary(f.root, pid, new RegExp(`output-kept[\\s\\S]*退出码：${code}\\s`));
   }
 });
 test('incorrect output is a wrong answer, not a successful sample', {timeout:90000}, async t => { const f=await fixture(t,examples[0].files); await f.runner.start(f.ws,{...request,action:'test',stdin:'1 2\n',expected:'4\n'},defaults); assert.equal((await f.done).verdict,'wrong-answer'); });

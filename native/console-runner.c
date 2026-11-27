@@ -17,6 +17,41 @@ static void print_console(const wchar_t *text) {
     WriteConsoleW(console_output, text, (DWORD)wcslen(text), &written, NULL);
 }
 
+static void wait_for_key(HANDLE input) {
+    INPUT_RECORD event; DWORD count;
+    while (ReadConsoleInputW(input, &event, 1, &count))
+        if (count && event.EventType == KEY_EVENT && event.Event.KeyEvent.bKeyDown) break;
+}
+
+static int hold_debug_console(const wchar_t *target, const wchar_t *title) {
+    DWORD pid = wcstoul(target, NULL, 10);
+    HANDLE control = GetStdHandle(STD_INPUT_HANDLE), ready = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!pid || !AttachConsole(pid)) return 10;
+    SetConsoleCtrlHandler(NULL, TRUE);
+    SetConsoleTitleW(title);
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+    HANDLE input = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    console_output = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (input == INVALID_HANDLE_VALUE || console_output == INVALID_HANDLE_VALUE) return 11;
+    DWORD count;
+    if (!WriteFile(ready, "1", 1, &count, NULL) || count != 1) return 12;
+    char bytes[1024];
+    DWORD used = 0;
+    while (used < sizeof(bytes) && ReadFile(control, bytes + used, sizeof(bytes) - used, &count, NULL) && count) used += count;
+    wchar_t summary[1025];
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes, used, summary, 1024);
+    if (length > 0) {
+        summary[length] = L'\0';
+        FlushConsoleInputBuffer(input);
+        print_console(summary);
+        wait_for_key(input);
+    }
+    CloseHandle(input);
+    CloseHandle(console_output);
+    return 0;
+}
+
 static int publish(const wchar_t *report, const char *state, DWORD code, ULONGLONG duration, DWORD child_pid) {
     wchar_t temporary[32768];
     if (swprintf(temporary, 32768, L"%ls.tmp", report) < 0) return 0;
@@ -35,6 +70,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command_line, 
     (void)instance; (void)previous; (void)command_line; (void)show;
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 4 && wcscmp(argv[1], L"--debug-console") == 0) {
+        int result = hold_debug_console(argv[2], argv[3]);
+        LocalFree(argv);
+        return result;
+    }
     // Fixed positional protocol, passed as separate Node spawn arguments; never a shell command.
     if (!argv || argc != 5 || !*argv[1] || !*argv[2] || !*argv[3]) return 2;
     const wchar_t *program = argv[1], *cwd = argv[2], *report = argv[3], *title = argv[4];
@@ -84,8 +124,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command_line, 
     swprintf(summary, 256, L"\r\n--------------------------------\r\n程序已结束，退出码：%lu   运行用时：%llu ms\r\n按任意键关闭此窗口 . . .", (unsigned long)exit_code, (unsigned long long)duration);
     FlushConsoleInputBuffer(input);
     print_console(summary);
-    INPUT_RECORD event; DWORD count;
-    while (ReadConsoleInputW(input, &event, 1, &count)) if (count && event.EventType == KEY_EVENT && event.Event.KeyEvent.bKeyDown) break;
+    wait_for_key(input);
     CloseHandle(input); CloseHandle(console_output); LocalFree(argv);
     return 0;
 }

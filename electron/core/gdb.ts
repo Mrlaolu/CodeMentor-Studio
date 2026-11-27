@@ -3,13 +3,15 @@ import { promises as fs } from 'node:fs';
 import { GDBDebugSession } from 'cdt-gdb-adapter';
 import type { AttachRequestArguments, LaunchRequestArguments, IGDBProcessManager } from 'cdt-gdb-adapter';
 import { GDBBackendFactory } from 'cdt-gdb-adapter/dist/desktop/factories/GDBBackendFactory';
+import type { RequestArgRun } from 'cdt-gdb-adapter/dist/types/session';
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import type { RuntimeFailure, RuntimeFrame } from '../../shared/types';
 import { processFailure } from './runtime';
 import type { Workspace } from './workspace';
+import { holdDebugConsole } from './debug-console';
 
 type Fields = Record<string, unknown>;
-type DebugResult = { code: number | null; runtimeFailure?: RuntimeFailure };
+type DebugResult = { code: number | null; durationMs: number; runtimeFailure?: RuntimeFailure };
 
 const signalNames: Record<string, string> = {
   SIGSEGV: '访问无效内存',
@@ -54,6 +56,7 @@ class LocalDebugSession extends GDBDebugSession {
   private exitCode: number | null = null;
   private manager?: IGDBProcessManager;
   private disconnecting = false;
+  private entry?: () => void;
   private readonly listener: { dispose(): void };
 
   constructor(private readonly events: {
@@ -111,11 +114,31 @@ class LocalDebugSession extends GDBDebugSession {
 
   protected override handleGDBStopped(data: Fields) {
     super.handleGDBStopped(data);
+    if (this.entry && (data.reason === 'end-stepping-range' || data.reason === 'breakpoint-hit' ||
+        data.reason === 'signal-received' && ['0', 'SIGTRAP'].includes(String(data['signal-name'])))) {
+      const ready = this.entry;
+      this.entry = undefined;
+      ready();
+      return;
+    }
     if (data.reason === 'exited-normally') this.events.exited(0);
     else if (data.reason === 'exited') this.events.exited(parseExitCode(data['exit-code']) ?? this.exitCode);
     else if (data.reason === 'signal-received' || data.reason === 'exited-signalled') this.events.stopped(data);
     else this.events.failed(new Error('GDB 在程序结束前意外暂停。'));
   }
+
+  async startAtEntry() {
+    const ready = new Promise<void>(resolve => { this.entry = resolve; });
+    try { await this.gdb.sendCommand('-interpreter-exec console "starti"'); }
+    catch (error) {
+      if (!/undefined command.*starti/i.test((error as Error).message)) throw error;
+      await this.gdb.sendCommand('-break-insert -t main');
+      await this.gdb.sendCommand('-exec-run');
+    }
+    await ready;
+  }
+
+  resumeProgram() { return this.gdb.sendCommand('-exec-continue'); }
 
   async close() {
     this.disconnecting = true;
@@ -130,17 +153,24 @@ class LocalDebugSession extends GDBDebugSession {
   }
 }
 
-export async function debugProgram(workspace: Workspace, program: string, gdb: string, env: NodeJS.ProcessEnv, started: (pid: number) => void): Promise<DebugResult> {
+export async function debugProgram(workspace: Workspace, program: string, gdb: string, env: NodeJS.ProcessEnv,
+  consoleRunner: string, title: string, started: (pid: number) => void): Promise<DebugResult> {
   let complete!: (result: DebugResult) => void;
   let fail!: (error: Error) => void;
   const outcome = new Promise<DebugResult>((resolve, reject) => { complete = resolve; fail = reject; });
   // The debugger can exit before returning its launch response.
   void outcome.catch(() => {});
+  let pid = 0;
+  let clock = performance.now();
+  const duration = () => Math.max(0, Math.round(performance.now() - clock));
+  let keeper: Awaited<ReturnType<typeof holdDebugConsole>> | undefined;
+  let result: DebugResult | undefined;
   const session = new LocalDebugSession({
-    started,
-    exited: code => complete({ code, runtimeFailure: code === 0 ? undefined : processFailure(code, 'gdb') }),
+    started: value => { pid = value; },
+    exited: code => complete({ code, durationMs: duration(), runtimeFailure: code === 0 ? undefined : processFailure(code, 'gdb') }),
     failed: fail,
     stopped: data => {
+      const durationMs = duration();
       void (async () => {
         const signal = typeof data['signal-name'] === 'string' ? data['signal-name'].slice(0, 40) : 'signal';
         const thread = Number(data['thread-id']);
@@ -162,7 +192,7 @@ export async function debugProgram(workspace: Workspace, program: string, gdb: s
           if (frame?.file) stack.unshift(frame);
         }
         const meaning = signalNames[signal] ?? (typeof data['signal-meaning'] === 'string' ? data['signal-meaning'].slice(0, 200) : '程序收到异常信号');
-        return { code: null, runtimeFailure: { source: 'gdb', kind: 'signal', message: `${signal} · ${meaning}`, signal, exitCode: null, stack } } satisfies DebugResult;
+        return { code: null, durationMs, runtimeFailure: { source: 'gdb', kind: 'signal', message: `${signal} · ${meaning}`, signal, exitCode: null, stack } } satisfies DebugResult;
       })().then(complete, fail);
     },
   });
@@ -171,11 +201,22 @@ export async function debugProgram(workspace: Workspace, program: string, gdb: s
     await session.request('launch', {
       program, gdb, cwd: workspace.root,
       environment: { PATH: env.PATH ?? env.Path ?? '', LC_ALL: 'C', LANG: 'C' },
+      run: 'preserve' as RequestArgRun,
       gdbArguments: ['--nx', '-iex', 'set auto-load off', '-iex', 'set new-console on', '-iex', 'set confirm off'],
     } satisfies LaunchRequestArguments, 20000);
     await session.request('configurationDone', {}, 12000);
-    return await outcome;
+    const entered = await Promise.race([session.startAtEntry().then(() => true), outcome.then(() => false)]);
+    if (entered) {
+      if (!pid) throw new Error('GDB 未报告调试进程编号。');
+      keeper = await holdDebugConsole(consoleRunner, pid, title);
+      clock = performance.now();
+      started(keeper.pid);
+      await session.resumeProgram();
+    }
+    result = await outcome;
+    return result;
   } finally {
-    await session.close();
+    try { await session.close(); }
+    finally { keeper?.finish(result?.code ?? null, result?.durationMs ?? duration(), result?.runtimeFailure?.signal); }
   }
 }

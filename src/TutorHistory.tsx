@@ -1,27 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, MessageSquare } from 'lucide-react';
-import type { DesktopAPI, TutorConversation, TutorConversationInfo } from '../shared/types';
+import type { DesktopAPI, TutorArchiveItem, TutorConversation } from '../shared/types';
 import type { OjProblemRef } from '../shared/oj';
 
 interface Props {
   api: DesktopAPI;
   problem?: OjProblemRef;
   selected?: string;
-  onOpen: (conversation: TutorConversation) => void;
+  onOpen: (conversation: TutorConversation, active: boolean, context: string) => void;
   onClose: () => void;
 }
 
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function TutorHistory({ api, problem, selected, onOpen, onClose }: Props) {
-  const [items, setItems] = useState<TutorConversationInfo[]>();
+  const [items, setItems] = useState<TutorArchiveItem[]>();
   const [opening, setOpening] = useState<string>();
   const [error, setError] = useState('');
   const live = useRef(false);
 
   useEffect(() => {
     live.current = true;
-    void api.tutorHistory(problem).then(result => {
+    void api.tutorArchive(problem).then(result => {
       if (!live.current) return;
       if (result.ok) setItems(result.value);
       else setError(result.error);
@@ -29,14 +29,14 @@ export default function TutorHistory({ api, problem, selected, onOpen, onClose }
     return () => { live.current = false; };
   }, [api, problem]);
 
-  async function open(id: string) {
-    setOpening(id);
+  async function open(item: TutorArchiveItem) {
+    setOpening(item.id);
     setError('');
     try {
-      const result = await api.tutorOpen(id, problem);
+      const result = await api.tutorArchiveOpen({ id: item.id, scopeKey: item.scopeKey }, problem);
       if (!live.current) return;
       if (!result.ok) throw new Error(result.error);
-      onOpen(result.value);
+      onOpen(result.value.conversation, result.value.active, item.context);
     } catch (cause) {
       if (live.current) setError((cause as Error).message);
     } finally {
@@ -52,11 +52,11 @@ export default function TutorHistory({ api, problem, selected, onOpen, onClose }
     {error && <div className="tutor-error" role="alert">{error}</div>}
     {!items && !error && <p className="muted" role="status">正在读取…</p>}
     {items?.length === 0 && <p className="muted">这里还没有保存的对话。</p>}
-    {items?.length ? <ul>{items.map(item => <li key={item.id}>
+    {items?.length ? <ul>{items.map(item => <li key={item.scopeKey + item.id}>
       <button type="button" title={item.title} disabled={opening !== undefined} aria-current={selected === item.id}
-        onClick={() => void open(item.id)}>
+        onClick={() => void open(item)}>
         <MessageSquare size={15} aria-hidden="true" />
-        <span><strong>{item.title}</strong><time dateTime={item.updatedAt}>{date.format(new Date(item.updatedAt))}</time></span>
+        <span><strong>{item.title}</strong><time dateTime={item.updatedAt}>{item.context} · {date.format(new Date(item.updatedAt))}</time></span>
       </button>
     </li>)}</ul> : null}
   </section>;

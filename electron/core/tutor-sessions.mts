@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
-import { rmSync, unlinkSync } from 'node:fs';
+import { promises as fs, rmSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { SessionManager, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
-import type { TutorConversation, TutorMessage, TutorRequest, TutorTurn } from '../../shared/types.js';
+import type { TutorArchiveItem, TutorConversation, TutorMessage, TutorRequest, TutorTurn } from '../../shared/types.js';
+import { ojLabel } from '../../shared/oj.js';
 import { tutorCode } from '../../shared/tutor.js';
 
 interface Scope { cwd: string; oj?: { problem: string; account: string | null } }
+const scopeKey = (scope: Scope) => createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+const scopeKeyPattern = /^[a-f0-9]{64}$/;
+const storage = (root: string) => path.join(root, 'tutor-sessions');
 const turnMeta = 'codementor-turn';
 type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code'>;
 const title = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -29,9 +33,65 @@ function readTurns(entries: SessionEntry[]): TutorTurn[] {
 
 export class TutorSessions {
   private readonly directory: string;
+  readonly key: string;
   constructor(root: string, private readonly scope: Scope) {
-    const key = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
-    this.directory = path.join(root, 'tutor-sessions', key);
+    this.key = scopeKey(scope);
+    this.directory = path.join(storage(root), this.key);
+  }
+
+  async remember() {
+    if (!this.scope.oj) return;
+    const files = await fs.readdir(this.directory).catch(() => []);
+    if (!files.some(name => name.endsWith('.jsonl'))) return;
+    const { cwd, oj: { problem } } = this.scope;
+    await fs.writeFile(path.join(this.directory, 'scope.json'), JSON.stringify({ cwd, problem }), { flag: 'wx' })
+      .catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
+  }
+
+  private static async fromArchive(root: string, key: string, account: string | null) {
+    if (typeof key !== 'string' || !scopeKeyPattern.test(key)) return;
+    const directory = path.join(storage(root), key);
+    const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
+    const file = entries.find(entry => entry.isFile() && entry.name.endsWith('.jsonl'));
+    if (!file) return;
+    const metadata = entries.some(entry => entry.isFile() && entry.name === 'scope.json');
+    let scope: Scope;
+    try {
+      if (metadata) {
+        const { cwd, problem } = JSON.parse(await fs.readFile(path.join(directory, 'scope.json'), 'utf8')) as { cwd: string; problem: string };
+        if (typeof cwd !== 'string' || typeof problem !== 'string') return;
+        const anonymous = { cwd, oj: { problem, account: null } };
+        scope = scopeKey(anonymous) === key ? anonymous : { cwd, oj: { problem, account } };
+      } else {
+        const cwd = SessionManager.open(path.join(directory, file.name), directory).getHeader()?.cwd;
+        if (!cwd) return;
+        scope = { cwd };
+      }
+      if (scopeKey(scope) !== key) return;
+    } catch { return; }
+    return new TutorSessions(root, scope);
+  }
+
+  static async archive(root: string, account: string | null, current?: TutorSessions): Promise<TutorArchiveItem[]> {
+    const dirs = await fs.readdir(storage(root), { withFileTypes: true }).catch(() => []);
+    const results = await Promise.all(dirs.filter(dir => dir.isDirectory()).map(async dir => {
+      const session = dir.name === current?.key ? current : await this.fromArchive(root, dir.name, account);
+      if (!session) return [];
+      const project = session.scope.cwd === root ? '无工程' : path.basename(session.scope.cwd);
+      const problem = session.scope.oj?.problem;
+      const position = /^c(\d+)-(\d+)$/.exec(problem ?? '');
+      const context = position ? `${project} · 竞赛 #${position[1]} ${ojLabel({ contestId: Number(position[1]), index: Number(position[2]) })}`
+        : problem ? `${project} · OJ #${problem.slice(1)}` : project;
+      return (await session.list()).map(item => ({ ...item, scopeKey: session.key, context }));
+    }));
+    return results.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  static async openArchive(root: string, account: string | null, item: Pick<TutorArchiveItem, 'id' | 'scopeKey'>, current?: TutorSessions) {
+    const active = item?.scopeKey === current?.key && current !== undefined;
+    const sessions = active ? current : await this.fromArchive(root, item?.scopeKey, account);
+    if (!sessions) throw new Error('找不到这段对话，或需要登录原 OJ 账号。');
+    return { conversation: sessions.open(item.id), active };
   }
 
   async list() {

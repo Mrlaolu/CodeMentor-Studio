@@ -99,7 +99,8 @@ export class Runner {
       if (request.action === 'debug') {
         gdb = (await detectDebugger(settings, selected.path))?.path;
         if (!gdb) throw new Error('未找到 GDB。请在设置中选择 gdb.exe，或将其加入 PATH。');
-      } else if(request.execution==='console') {
+      }
+      if(request.execution==='console' || request.action === 'debug') {
         if(process.platform!=='win32'||!this.consoleRunner)throw new Error('当前环境不支持独立控制台运行。');
         await fs.access(this.consoleRunner).catch(()=>{throw new Error('缺少独立控制台运行器，请重新构建或安装 IDE。');});
       }
@@ -116,6 +117,7 @@ export class Runner {
     let verdict: RunEvent['verdict'] = 'runtime-error';
     let exitCode: number | null = null;
     let runtimeFailure: RuntimeFailure | undefined;
+    let debugDuration: number | undefined;
     try {
       this.emit({ kind: 'phase', phase: 'compiling' });
       this.emit({ kind: 'output', stream: 'system', text: `[编译] ${path.basename(compilerPath)} · ${sources.length} 个源文件 · ${cpp ? settings.standard : 'c17'}\n` });
@@ -134,12 +136,13 @@ export class Runner {
         this.emit({ kind: 'output', stream: 'system', text: '[启动] 正在等待本地进程准备就绪…\n' });
         if (gdb) {
           const { debugProgram } = await import('./gdb.js');
-          const run = await debugProgram(workspace, executable, gdb, env, pid => {
-            const title = `GDB · ${path.basename(request.file)}`;
+          const title = `GDB · ${path.basename(request.file)}`;
+          const run = await debugProgram(workspace, executable, gdb, env, this.consoleRunner!, title, pid => {
             this.emit({ kind: 'phase', phase: 'running' });
             this.emit({ kind: 'console', consolePid: pid, consoleTitle: title });
             this.emit({ kind: 'output', stream: 'system', text: '[GDB] 程序已在独立控制台启动，请在弹出窗口中输入。\n' });
           });
+          debugDuration = run.durationMs;
           exitCode = run.code;
           runtimeFailure = run.runtimeFailure;
           verdict = this.stopReason ?? (runtimeFailure ? 'runtime-error' : 'finished');
@@ -165,7 +168,7 @@ export class Runner {
       this.active = false;
       this.child = null;
       this.consoleChild = null;
-      this.emit({ kind: 'done', verdict, exitCode, diagnostics, runtimeFailure, durationMs: Date.now() - start });
+      this.emit({ kind: 'done', verdict, exitCode, diagnostics, runtimeFailure, durationMs: debugDuration ?? Date.now() - start });
     }
   }
   private externalConsole(executable:string,cwd:string,env:NodeJS.ProcessEnv,file:string):Promise<{code:number|null;stdout:string;stderr:string}> {
