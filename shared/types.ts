@@ -1,4 +1,4 @@
-import type { OjAPI } from './oj';
+import type { OjAPI, OjTutorRef } from './oj';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; code?: string };
 export interface FileEntry { path: string; name: string; directory: boolean; children?: FileEntry[] }
@@ -55,6 +55,7 @@ export interface TutorRequest {
   exampleId?: string;
   level?: HintLevel;
   includeEvidence?: boolean;
+  oj?: OjTutorRef;
 }
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
 export type TutorEvent =

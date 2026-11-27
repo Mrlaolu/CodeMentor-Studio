@@ -1,5 +1,5 @@
 import { CookieJar } from 'tough-cookie';
-import { OJ_HOME, type OjContestRow, type OjLanguage, type OjProblem, type OjProblemRef, type OjReceipt } from '../../shared/oj';
+import { OJ_HOME, ojProblemKey, type OjContent, type OjContestRow, type OjLanguage, type OjProblem, type OjProblemRef, type OjReceipt, type OjSubmission, type OjTutorContext, type OjTutorRef } from '../../shared/oj';
 import {
   attr, byId, cells, children, elements, hasAttr, isElement, label, link, mainOf, pageMessage,
   picturePath, plain, positive, problemQuery, problemRef, problemRows, sameProblem, statementContent, statusRows,
@@ -14,13 +14,19 @@ const target = (input: OjProblemRef) => {
   }
   throw new Error('无效的 OJ 题号。');
 };
-const problemKey = (ref: OjProblemRef) => JSON.stringify(problemQuery(ref));
 const newSession = () => ({ jar: new CookieJar(), account: null as string | null });
 type Session = ReturnType<typeof newSession>;
 type SubmissionWatch = { ref: OjProblemRef; language: OjLanguage; before: number; id?: number };
 type Form = { action: URL; fields: URLSearchParams; controls: Element[] };
 const formControls = new Set(['input', 'select', 'textarea', 'button', 'img']);
 const verificationNames = /^(?:vcode|verifycode|captcha|verification_code)$/i;
+const block = /^(p|div|br|pre|li|tr|td|th|blockquote|h[3-6])$/;
+function statementText(node: OjContent): string {
+  if (typeof node === 'string') return node;
+  if ('image' in node) return node.alt ? `[题图：${node.alt}]` : '[题图]';
+  const text = node.children.map(statementText).join('');
+  return block.test(node.tag) ? text + '\n' : text;
+}
 
 async function readBody(response: Response, limit: number) {
   const reader = response.body?.getReader();
@@ -47,6 +53,8 @@ export class OjService {
   private prepared?: { ref: OjProblemRef; form: Form; page: URL; languages: OjLanguage[]; verification?: string };
   private watches = new Map<string, SubmissionWatch>();
   private logs = new Map<number, URL>();
+  private openedProblems = new Map<string, OjTutorContext['problem']>();
+  private ownSubmissions = new Map<number, OjSubmission>();
 
   constructor(base = OJ_HOME) { this.base = new URL(base); }
   account() { return this.session.account; }
@@ -130,6 +138,8 @@ export class OjService {
     this.prepared = undefined;
     this.watches.clear();
     this.logs.clear();
+    this.openedProblems.clear();
+    this.ownSubmissions.clear();
   }
 
   async login(username: string, password: string) {
@@ -212,7 +222,8 @@ export class OjService {
 
   async problem(input: OjProblemRef): Promise<OjProblem> {
     const ref = target(input);
-    const page = await this.page(this.url('problem.php', problemQuery(ref)));
+    const session = this.session;
+    const page = await this.page(this.url('problem.php', problemQuery(ref)), session);
     const heading = elements(page.main, 'h2')[0];
     const sections: OjProblem['sections'] = [];
     const samples: OjProblem['samples'] = [];
@@ -233,8 +244,36 @@ export class OjService {
     const limits = label(heading.parentNode ?? heading).match(/(?:时间限制|Time Limit)\s*[:：]\s*.*?(?=\s*(?:提交|Submit|解决|Solved|\[)|$)/i)?.[0] ?? '';
     const submission = this.submissionPage(page, ref);
     const languageMask = Number(submission?.searchParams.get('langmask') ?? 0);
-    return { ref, title: label(heading), limits, sections, samples, submittable: Boolean(submission),
+    const title = label(heading);
+    if (session !== this.session) throw new Error('OJ 会话已切换。');
+    const statement = sections.filter(section => !samples.length || !/样例|sample/i.test(section.title))
+      .map(section => `${section.title}\n${section.content.map(statementText).join('').trim()}`).join('\n\n');
+    const key = ojProblemKey(ref);
+    this.openedProblems.delete(key);
+    this.openedProblems.set(key, { ref, title: title.slice(0, 300), limits: limits.slice(0, 160), statement: statement.slice(0, 7000),
+      samples: samples.slice(0, 3).map(sample => ({ input: sample.input.slice(0, 500), output: sample.output?.slice(0, 500) })) });
+    if (this.openedProblems.size > 20) this.openedProblems.delete(this.openedProblems.keys().next().value!);
+    return { ref, title, limits, sections, samples, submittable: Boolean(submission),
       suggestedLanguage: (languageMask & 2) && !(languageMask & 1) ? 'c' : 'cpp' };
+  }
+
+  async tutorContext(input: OjTutorRef): Promise<OjTutorContext> {
+    if (!input || typeof input !== 'object') throw new Error('无效的 OJ 教学上下文。');
+    const ref = target(input.problem);
+    const problem = this.openedProblems.get(ojProblemKey(ref));
+    if (!problem) throw new Error('请重新打开 OJ 题面，再发送给教学 AI。');
+    if (input.submissionId === undefined) return { problem };
+    if (!Number.isInteger(input.submissionId)) throw new Error('无效的 OJ 运行编号。');
+    const session = this.session;
+    const row = this.ownSubmissions.get(input.submissionId);
+    if (!session.account || !row || !sameProblem(row.ref, ref) || row.pending) {
+      throw new Error('请打开当前账号这道题的已完成判题记录，再让 AI 解释。');
+    }
+    const diagnostics = row.hasDetails ? await this.details(row.id).catch(() => undefined) : undefined;
+    if (session !== this.session) throw new Error('OJ 会话已切换，请重新打开判题记录。');
+    const { id, verdict, pending, time, memory, language } = row;
+    return { problem, submission: { id, verdict: verdict.slice(0, 160), pending, time: time.slice(0, 40),
+      memory: memory.slice(0, 40), language: language.slice(0, 80), diagnostics: diagnostics?.slice(0, 3500) } };
   }
 
   private async picture(url: URL, session = this.session) {
@@ -306,9 +345,23 @@ export class OjService {
     if (session !== this.session) throw new Error('OJ 会话已切换。');
     if (!elements(page.main, 'tr').some(row => cells(row).length >= 9)) throw new Error(pageMessage(page.main, '无法读取 OJ 判题记录。'));
     const rows = statusRows(page.main, this.base, account);
-    for (const { submission, details } of rows) if (details) this.logs.set(submission.id, details);
-    return rows.map(row => row.submission).filter(row => !ref || sameProblem(row.ref, ref) ||
-      (!row.ref && row.problem === ('id' in ref ? String(ref.id) : String.fromCharCode(65 + ref.index))));
+    const submissions: OjSubmission[] = [];
+    for (const { submission, details } of rows) {
+      if (ref && !sameProblem(submission.ref, ref) &&
+        (submission.ref || submission.problem !== ('id' in ref ? String(ref.id) : String.fromCharCode(65 + ref.index)))) continue;
+      if (ref && !submission.ref) submission.ref = ref;
+      if (!submission.ref) submission.ref = this.ownSubmissions.get(submission.id)?.ref ?? null;
+      this.ownSubmissions.delete(submission.id);
+      this.ownSubmissions.set(submission.id, submission);
+      if (details) this.logs.set(submission.id, details);
+      submissions.push(submission);
+    }
+    while (this.ownSubmissions.size > 120) {
+      const id = this.ownSubmissions.keys().next().value!;
+      this.ownSubmissions.delete(id);
+      this.logs.delete(id);
+    }
+    return submissions;
   }
 
   submissions(input?: OjProblemRef) { return this.ownRows(this.session, input ? target(input) : undefined); }
@@ -346,13 +399,13 @@ export class OjService {
       fields.set('language', language.id);
       fields.set('source', source.replace(/\r?\n|\r/g, '\r\n'));
       if (prepared.verification) fields.set(prepared.verification, verification.trim());
-      this.watches.set(problemKey(ref), watch);
+      this.watches.set(ojProblemKey(ref), watch);
       try {
         const receipt = await this.page(prepared.form.action, session, fields, prepared.page);
         this.assertAccount(receipt, session);
         const message = pageMessage(receipt.main, '');
         if (/验证码|verification code|password|too (?:short|long|frequent)|代码.{0,12}(?:太短|太长)|未获邀|请先登录|比赛.{0,8}(?:结束|开始)|contest.{0,20}(?:ended|not started)/i.test(message)) {
-          this.watches.delete(problemKey(ref));
+          this.watches.delete(ojProblemKey(ref));
           return { warning: message };
         }
         return await this.match(session, watch);
@@ -364,14 +417,16 @@ export class OjService {
 
   async follow(input: OjProblemRef) {
     const ref = target(input);
-    const watch = this.watches.get(problemKey(ref));
+    const watch = this.watches.get(ojProblemKey(ref));
     return watch ? this.match(this.session, watch) : {};
   }
 
   async details(id: number) {
     const address = this.logs.get(id);
     if (!address || !this.session.account) throw new Error('该记录没有公开给当前账号的诊断详情。');
-    const page = await this.page(address);
+    const session = this.session;
+    const page = await this.page(address, session);
+    if (session !== this.session) throw new Error('OJ 会话已切换。');
     const pre = elements(page.main, 'pre')[0] ?? elements(page.main, 'textarea')[0];
     if (!pre) throw new Error(pageMessage(page.main, 'OJ 没有返回可显示的诊断详情。'));
     return plain(pre).trim().slice(0, 60000);

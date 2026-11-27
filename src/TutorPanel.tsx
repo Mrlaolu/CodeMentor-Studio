@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Bot, CodeXml, CornerDownLeft, Diff, Settings2, Square, X } from 'lucide-react';
+import { Bot, CodeXml, CornerDownLeft, Diff, Settings2, Square, Trophy, X } from 'lucide-react';
 import type { DesktopAPI, TutorConfig, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion } from '../shared/types';
+import { ojProblemKey, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource } from '../shared/tutor';
 
 const TutorReply = lazy(() => import('./TutorReply'));
@@ -10,6 +11,7 @@ const modeLabel: Record<Exclude<PanelMode, 'chat' | 'diagnostics'>, string> = {
   selection: '讲解选区', revision: '生成修改建议',
 };
 export interface ProposedEdit { file: string; base: string; suggestion: TutorSuggestion }
+export interface OjTutorDraft { context: OjTutorRef; title: string; question: string }
 interface Turn {
   id: string;
   question: string;
@@ -17,12 +19,14 @@ interface Turn {
   state: 'streaming' | 'done' | 'error' | 'cancelled';
   error?: string;
   edit?: ProposedEdit;
+  ojScope?: string;
 }
 interface Props {
   api: DesktopAPI;
   open: boolean;
   file?: string;
   exampleId?: string;
+  ojDraft?: OjTutorDraft;
   canExplain: boolean;
   diagnosticLabel: string;
   hasCurrentRun: boolean;
@@ -32,7 +36,7 @@ interface Props {
   onPreview: (edit: ProposedEdit) => void;
 }
 
-export default function TutorPanel({ api, open, file, exampleId, canExplain, diagnosticLabel, hasCurrentRun, getSource, getSelection, onClose, onPreview }: Props) {
+export default function TutorPanel({ api, open, file, exampleId, ojDraft, canExplain, diagnosticLabel, hasCurrentRun, getSource, getSelection, onClose, onPreview }: Props) {
   const [config, setConfig] = useState<TutorConfig>();
   const [configOpen, setConfigOpen] = useState(false);
   const [keyInput, setKeyInput] = useState('');
@@ -43,11 +47,35 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, dia
   const [savingConfig, setSavingConfig] = useState(false);
   const [question, setQuestion] = useState('');
   const [includeSource, setIncludeSource] = useState(false);
+  const [includeOj, setIncludeOj] = useState(false);
   const [error, setError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [running, setRunning] = useState(false);
-  const pending = useRef<{ id: string; file?: string; source?: string } | null>(null);
+  const pending = useRef<{ id: string; file?: string; source?: string; ojScope?: string } | null>(null);
   const transcript = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const lastDraft = useRef<OjTutorDraft | undefined>(undefined);
+  const ojContext = includeOj ? ojDraft?.context : undefined;
+  const ojScope = ojContext ? ojProblemKey(ojContext.problem) : undefined;
+  const visibleTurns = turns.filter(turn => turn.ojScope === ojScope);
+
+  useEffect(() => {
+    if (lastDraft.current === ojDraft) return;
+    lastDraft.current = ojDraft;
+    setIncludeOj(Boolean(ojDraft));
+    setQuestion(ojDraft?.question ?? '');
+    setError('');
+    if (ojDraft) composer.current?.focus();
+    else {
+      setTurns(previous => previous.filter(turn => !turn.ojScope));
+      const active = pending.current;
+      if (active?.ojScope) {
+        pending.current = null;
+        setRunning(false);
+        void api.tutorCancel(active.id);
+      }
+    }
+  }, [ojDraft, api]);
 
   useEffect(() => {
     let live = true;
@@ -87,7 +115,7 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, dia
 
   useEffect(() => {
     if (open && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [open, turns]);
+  }, [open, turns, ojScope]);
 
   const openConfig = () => {
     setEndpoint(config?.endpoint ?? 'https://api.openai.com/v1');
@@ -136,16 +164,18 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, dia
     const request: TutorRequest = {
       id, mode, question: draft,
       file: source !== undefined || selection ? file : undefined,
-      source, selection, exampleId, includeEvidence: hasCurrentRun,
-      history: turns.filter(turn => turn.state === 'done' && turn.reply).slice(-4).flatMap(turn => [
+      source, selection, exampleId: ojContext ? undefined : exampleId,
+      includeEvidence: hasCurrentRun && (!ojContext || mode === 'diagnostics'),
+      oj: ojContext && (mode === 'diagnostics' ? { problem: ojContext.problem } : ojContext),
+      history: visibleTurns.filter(turn => turn.state === 'done' && turn.reply).slice(-4).flatMap(turn => [
         { role: 'user', text: turn.question.slice(0, 3000) },
         { role: 'assistant', text: turn.reply.slice(0, 3000) },
       ]),
     };
-    pending.current = { id, file: request.file, source };
+    pending.current = { id, file: request.file, source, ojScope };
     setRunning(true);
     const label = mode === 'chat' ? draft : [mode === 'diagnostics' ? diagnosticLabel : modeLabel[mode], draft].filter(Boolean).join(' · ');
-    setTurns(previous => [...previous.slice(-39), { id, question: label, reply: '', state: 'streaming' }]);
+    setTurns(previous => [...previous.slice(-39), { id, question: label, reply: '', state: 'streaming', ojScope }]);
     setQuestion('');
     const markFailed = (message: string) => {
       if (pending.current?.id !== id) return;
@@ -180,12 +210,12 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, dia
       {error && <div className="tutor-error" role="alert">{error}</div>}
       <div className="tutor-actions"><button type="button" disabled={savingConfig} onClick={() => { setKeyInput(''); setError(''); setConfigOpen(false); }}>取消</button><button type="submit" className="primary" disabled={savingConfig}>保存模型配置</button></div>
     </form> : <>
-      <div className="tutor-session"><span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>{turns.length > 0 && <button disabled={running} onClick={() => { setTurns([]); setError(''); }}>清空对话</button>}</div>
+      <div className="tutor-session"><span title={config?.model ? `问题和所选上下文发往 ${config.endpoint}` : undefined}>{config?.model || '未配置模型'}</span>{visibleTurns.length > 0 && <button disabled={running} onClick={() => { setTurns(previous => previous.filter(turn => turn.ojScope !== ojScope)); setError(''); }}>清空对话</button>}</div>
       <div className="tutor-transcript" ref={transcript} aria-label="AI 对话">
-        {!turns.length && !config?.model && <div className="tutor-empty">
+        {!visibleTurns.length && !config?.model && <div className="tutor-empty">
           <button className="secondary" onClick={openConfig}>配置模型</button>
         </div>}
-        {turns.map(turn => <div className="tutor-turn" key={turn.id}>
+        {visibleTurns.map(turn => <div className="tutor-turn" key={turn.id}>
           <div className="tutor-question">{turn.question}</div>
           {turn.reply && <Suspense fallback={<div className="tutor-reply">{turn.reply}</div>}>
             <TutorReply text={turn.reply} />
@@ -204,7 +234,12 @@ export default function TutorPanel({ api, open, file, exampleId, canExplain, dia
         </div>
         {error && <div className="tutor-error" role="alert">{error}</div>}
         <form className="tutor-form" onSubmit={event => { event.preventDefault(); void send('chat'); }}>
-          <textarea aria-label="向教学 AI 提问" value={question} onChange={event => setQuestion(event.target.value)} maxLength={3000}
+          {ojDraft && <label className="tutor-oj-context" title={`${ojDraft.title} · 发送时附上题面、公开样例${ojDraft.context.submissionId ? '和选中的判题结果' : ''}`}>
+            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => setIncludeOj(event.target.checked)} disabled={running} />
+            <Trophy size={13} aria-hidden="true" />
+            <span>{ojDraft.title}{ojDraft.context.submissionId ? ` · 判题 #${ojDraft.context.submissionId}` : ''}</span>
+          </label>}
+          <textarea ref={composer} aria-label="向教学 AI 提问" value={question} onChange={event => setQuestion(event.target.value)} maxLength={3000}
             placeholder="输入问题或想修改的地方…" onKeyDown={event => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                 event.preventDefault();

@@ -144,7 +144,8 @@ function setupIPC() {
     if (opened !== workspace) throw new Error('工程已切换，请重新提问。');
     await service.ask(request, opened, connection, event => {
       if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
-    }, request?.includeEvidence === true ? latestEvidence : undefined);
+    }, request?.includeEvidence === true ? latestEvidence : undefined,
+    request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!));
   });
   handle('tutor:cancel', async (id: string) => {
     if (typeof id === 'string') (await getTutor()).cancel(id);

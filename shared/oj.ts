@@ -6,6 +6,17 @@ export type OjProblemRef = { id: number } | { contestId: number; index: number }
 export const ojLabel = (problem: OjProblemRef) => 'id' in problem
   ? String(problem.id)
   : problem.index < 26 ? String.fromCharCode(65 + problem.index) : String(problem.index + 1);
+export const ojProblemKey = (problem: OjProblemRef) => 'id' in problem ? `p${problem.id}` : `c${problem.contestId}-${problem.index}`;
+
+export interface OjTutorRef {
+  problem: OjProblemRef;
+  submissionId?: number;
+}
+
+export interface OjTutorContext {
+  problem: Pick<OjProblem, 'ref' | 'title' | 'limits' | 'samples'> & { statement: string };
+  submission?: Pick<OjSubmission, 'id' | 'verdict' | 'pending' | 'time' | 'memory' | 'language'> & { diagnostics?: string };
+}
 
 export interface OjProblemRow {
   ref: OjProblemRef;

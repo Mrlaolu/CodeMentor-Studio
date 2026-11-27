@@ -4,12 +4,14 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { OJ_HOME } from '../../shared/oj';
+import { OJ_HOME, type OjTutorContext } from '../../shared/oj';
+import { normalizeLines } from '../../shared/tutor';
 
-test('OJ uses the editor buffer, keeps the contest target, and follows only the user’s verdict', async () => {
+test('OJ submits the editor buffer and sends only the selected problem and own verdict to the tutor', async () => {
   const account = 'student-test';
   const secret = 'temporary-fixture-password';
   const received: URLSearchParams[] = [];
+  const modelRequests: { role: string; content: string }[][] = [];
   const accountCookie = 'oj_session=authenticated';
   let resultReads = 0;
   let imageReads = 0;
@@ -19,7 +21,18 @@ test('OJ uses the editor buffer, keeps the contest target, and follows only the 
     const loggedIn = request.headers.cookie?.includes(accountCookie);
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
-    const body = new URLSearchParams(Buffer.concat(chunks).toString());
+    const raw = Buffer.concat(chunks).toString();
+    if (url.pathname === '/v1/chat/completions') {
+      const { messages } = JSON.parse(raw) as { messages: { role: string; content: string | { text: string }[] }[] };
+      modelRequests.push(messages.map(entry => ({ ...entry, content: typeof entry.content === 'string' ? entry.content : entry.content.map(part => part.text).join('') })));
+      const chunk = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({
+        id: 'oj-tutor-test', object: 'chat.completion.chunk', created: 1, model: 'oj-tutor-test',
+        choices: [{ index: 0, delta, finish_reason }],
+      }) + '\n\n';
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return response.end(chunk({ content: '已收到教学上下文。' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+    }
+    const body = new URLSearchParams(raw);
     const profile = loggedIn ? `<a href="userinfo.php?user=${account}">[${account}]</a><a href="logout.php">注销</a>` : '<a href="loginpage.php">登录</a>';
     const html = (main: string) => {
       response.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -103,6 +116,8 @@ test('OJ uses the editor buffer, keeps the contest target, and follows only the 
     await page.getByRole('searchbox', { name: '搜索 OJ 题目' }).fill('sum');
     await page.getByRole('button', { name: '搜索', exact: true }).click();
     await expect(page.getByRole('button', { name: /1001 Sum of two/ })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'OJ 账号' })).toHaveCount(0);
+    await page.getByRole('button', { name: '展开 OJ 登录' }).click();
     await page.getByRole('textbox', { name: 'OJ 账号' }).fill(account);
     await page.locator('[aria-label="OJ 密码"]').fill('incorrect');
     await page.getByRole('button', { name: '登录 OJ' }).click();
@@ -133,6 +148,36 @@ test('OJ uses the editor buffer, keeps the contest target, and follows only the 
     await statement.getByRole('button', { name: '载入样例' }).click();
     await expect(page.getByRole('textbox', { name: '标准输入' })).toHaveValue('1 2\n');
     await expect(page.getByRole('textbox', { name: '预期输出' })).toHaveValue('3\n');
+    expect(await page.evaluate(endpoint => window.desktop.tutorConfig({ endpoint, model: 'oj-tutor-test' }), fixtureOrigin + '/v1')).toMatchObject({ ok: true });
+    await statement.getByRole('button', { name: '问 AI', exact: true }).click();
+    const tutor = page.getByRole('complementary', { name: '教学 AI 侧栏' });
+    const switcher = page.getByRole('navigation', { name: '右侧面板' });
+    const attachment = tutor.getByRole('checkbox', { name: '附上 OJ 上下文' });
+    await expect(attachment).toBeChecked();
+    await expect(tutor.getByRole('textbox', { name: '向教学 AI 提问' })).toHaveValue(/读懂这道题/);
+    await expect(statement).toBeHidden();
+    expect(modelRequests).toHaveLength(0);
+    const readContext = (index: number) => JSON.parse(modelRequests[index].at(-1)!.content) as { oj?: OjTutorContext; code?: string };
+    await tutor.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('已收到教学上下文。');
+    const worksheetContext = readContext(0);
+    expect(worksheetContext.oj?.problem).toMatchObject({
+      ref: { contestId: 502, index: 0 }, title: 'Practice A',
+      limits: expect.stringContaining('32 MB'), statement: expect.stringContaining('Compute a + b.'),
+      samples: [{ input: '1 2\n', output: '3\n' }],
+    });
+    expect(worksheetContext.oj?.submission).toBeUndefined();
+    expect(worksheetContext.code).toBeUndefined();
+    const narrowWorkflow = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      const width = window.getBounds().width;
+      window.setSize(900, 650);
+      return width;
+    });
+    await expect.poll(() => page.locator('.main-workbench').evaluate(main => main.getBoundingClientRect().width)).toBeGreaterThan(340);
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 950), narrowWorkflow);
+    await switcher.getByRole('button', { name: '题面', exact: true }).click();
+    await expect(tutor).toBeHidden();
     await statement.getByRole('button', { name: '提交当前文件' }).click();
     const dialog = page.getByRole('dialog', { name: '提交到校内 OJ' });
     await expect(dialog).toContainText('竞赛 #502 · A');
@@ -149,8 +194,37 @@ test('OJ uses the editor buffer, keeps the contest target, and follows only the 
     await expect(history).not.toContainText('#9998');
     await history.getByRole('button', { name: '诊断详情', exact: true }).click();
     await expect(history).toContainText('missing semicolon');
+    await history.locator('.oj-history-row').filter({ hasText: '#2500' }).getByRole('button', { name: '解释判题' }).click();
+    await expect(attachment).toBeChecked();
+    await expect(tutor.getByText(/判题 #2500/)).toBeVisible();
+    expect(modelRequests).toHaveLength(1);
+    await tutor.getByRole('checkbox', { name: '附上当前代码' }).check();
+    await tutor.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
+    const judgedContext = readContext(1);
+    expect(normalizeLines(judgedContext.code ?? '')).toBe(source);
+    expect(judgedContext).toMatchObject({
+      oj: { problem: { ref: { contestId: 502, index: 0 } },
+        submission: { id: 2500, verdict: '编译错误', diagnostics: 'missing semicolon' } },
+    });
+    for (const message of [account, secret, accountCookie, 'ojInjected', 'other-account']) {
+      expect(JSON.stringify(modelRequests)).not.toContain(message);
+    }
+    await expect.poll(() => tutor.getByRole('checkbox', { name: '附上当前代码' }).isEnabled()).toBe(true);
+    const denied = await page.evaluate(() => window.desktop.tutorAsk({ id: 'foreign-submission', mode: 'chat', question: '解释判题', history: [],
+      oj: { problem: { contestId: 502, index: 0 }, submissionId: 9998 } }));
+    expect(denied).toMatchObject({ ok: false, error: expect.stringContaining('当前账号') });
+    expect(modelRequests).toHaveLength(2);
+    await attachment.uncheck();
+    await tutor.getByRole('checkbox', { name: '附上当前代码' }).uncheck();
+    await tutor.getByRole('textbox', { name: '向教学 AI 提问' }).fill('另一个普通问题');
+    await tutor.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(1);
+    expect(readContext(2).oj).toBeUndefined();
+    expect(modelRequests[2].map(entry => entry.role)).toEqual(['system', 'user']);
     await page.getByRole('button', { name: '退出 OJ' }).click();
-    await expect(page.getByRole('button', { name: '登录 OJ' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '展开 OJ 登录' })).toBeVisible();
+    await expect(attachment).toHaveCount(0);
     await expect(history).toHaveCount(0);
   } finally {
     if (app) {

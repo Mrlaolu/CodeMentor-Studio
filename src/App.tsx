@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trophy, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
-import OjPanel from './OjPanel';
-import TutorPanel, { type ProposedEdit } from './TutorPanel';
+import OjPanel, { type OjView } from './OjPanel';
+import TutorPanel, { type OjTutorDraft, type ProposedEdit } from './TutorPanel';
 import { ojLabel, ojVerdict, type OjProblemRef, type OjSubmission } from '../shared/oj';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
@@ -67,7 +67,11 @@ export default function App() {
   const [ojNavigator, setOjNavigator] = useState<HTMLElement | null>(null);
   const [ojVerdictRow, setOjVerdictRow] = useState<OjSubmission | null>(null);
   const [ojHistoryRequest, setOjHistoryRequest] = useState(0);
+  const [ojView, setOjView] = useState<OjView>(null);
+  const [ojDraft, setOjDraft] = useState<OjTutorDraft>();
   const [tutorOpen, setTutorOpen] = useState(false);
+  const [studyTab, setStudyTab] = useState<'oj' | 'ai'>('oj');
+  const showTutor = tutorOpen && (!ojView || studyTab === 'ai');
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomOpen, setBottomOpen] = useState(true);
   const [bottomTab, setBottomTab] = useState<CompilerTab>('diagnostics');
@@ -266,6 +270,10 @@ export default function App() {
     setMode('file');
     showCompilerTab('input');
   }
+  function toggleTutor() {
+    if (showTutor) setTutorOpen(false);
+    else { setTutorOpen(true); setStudyTab('ai'); }
+  }
   function showFileMenu(event: MouseEvent<HTMLElement>, entry?: FileEntry) {
     event.preventDefault();
     event.stopPropagation();
@@ -423,7 +431,7 @@ export default function App() {
       if (name === 'sample-input') showCompilerTab('input');
       else showRunDetails();
     }
-    else if (name === 'tutor') setTutorOpen(open => !open);
+    else if (name === 'tutor') toggleTutor();
     else if (name === 'events') setSidebar('events');
     else if (name === 'save-and-quit') { await saveAll(); api.setDirty(false); unwrap(await api.quit()); }
     else editor.current?.command(name);
@@ -484,14 +492,14 @@ export default function App() {
         {busy && <button className="icon-button stop-button" aria-label="停止运行" title="停止运行 (Ctrl+Shift+F5)" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={13} fill="currentColor" /></button>}
       </div>
       <div className="header-group panel-tools">
-        <button className={tutorOpen ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={tutorOpen} aria-label="教学 AI" title="教学 AI" onClick={() => setTutorOpen(open => !open)}><Bot size={16} /><span>教学 AI</span></button>
+        <button className={showTutor ? 'tutor-toggle on' : 'tutor-toggle'} aria-expanded={showTutor} aria-label="教学 AI" title="教学 AI" onClick={toggleTutor}><Bot size={16} /><span>教学 AI</span></button>
         <button className="icon-button" aria-label="打开设置" title="设置 (Ctrl+,)" onClick={() => commandRef.current('settings')}><Settings2 size={17} /></button>
       </div>
     </header>
     <div className="workspace-layout">
       <nav className="activity-rail" aria-label="工作区导航">
         <button className={sidebar === 'files' ? 'active' : ''} aria-label="工程文件" title="工程文件" onClick={() => setSidebar('files')}><Files size={21} /></button>
-        <button className={sidebar === 'oj' ? 'active' : ''} aria-label="校内 OJ" title="校内 OJ" onClick={() => setSidebar('oj')}><Trophy size={21} /></button>
+        <button className={sidebar === 'oj' ? 'active' : ''} aria-label="校内 OJ" title="校内 OJ" onClick={() => { setSidebar('oj'); setStudyTab('oj'); }}><Trophy size={21} /></button>
         <button className={sidebar === 'history' ? 'active' : ''} aria-label="版本历史" title="版本历史" onClick={() => setSidebar('history')}><History size={21} /></button>
         <button className={sidebar === 'events' ? 'active' : ''} aria-label="学习记录" title="学习记录" onClick={() => setSidebar('events')}><ListChecks size={21} /></button>
       </nav>
@@ -592,15 +600,24 @@ export default function App() {
           </div>}
         </section>}
       </main>
-      {api?.oj && <OjPanel api={api.oj} navigator={ojNavigator} visible={sidebar === 'oj'} source={active} running={busy}
-        historyRequest={ojHistoryRequest} onOpenSource={openOjSource} onSample={loadOjSample} onVerdict={setOjVerdictRow} />}
-      <TutorPanel key={workspace?.root ?? ''} api={api} open={tutorOpen} file={sourceFile}
-        exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
-        canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
-        diagnosticLabel={runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
-        getSource={() => sourceFile ? editor.current?.text() : undefined}
-        getSelection={() => sourceFile ? editor.current?.selection() : undefined}
-        onClose={() => setTutorOpen(false)} onPreview={showEdit} />
+      <div className="study-dock" hidden={!ojView && !tutorOpen}>
+        {ojView && tutorOpen && <nav className="study-switcher" aria-label="右侧面板">
+          <button type="button" aria-pressed={!showTutor} onClick={() => setStudyTab('oj')}>{ojView === 'problem' ? '题面' : '提交记录'}</button>
+          <button type="button" aria-pressed={showTutor} onClick={() => setStudyTab('ai')}>教学 AI</button>
+        </nav>}
+        {api?.oj && <OjPanel api={api.oj} navigator={ojNavigator} visible={sidebar === 'oj'} panelVisible={!showTutor}
+          view={ojView} onView={next => { setOjView(next); if (next) setStudyTab('oj'); }} source={active} running={busy}
+          historyRequest={ojHistoryRequest} onOpenSource={openOjSource} onSample={loadOjSample} onVerdict={setOjVerdictRow}
+          onAsk={draft => { setOjDraft(draft); setTutorOpen(true); setStudyTab('ai'); }}
+          onClearContext={() => setOjDraft(undefined)} />}
+        <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} file={sourceFile} ojDraft={ojDraft}
+          exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
+          canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
+          diagnosticLabel={runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
+          getSource={() => sourceFile ? editor.current?.text() : undefined}
+          getSelection={() => sourceFile ? editor.current?.selection() : undefined}
+          onClose={() => setTutorOpen(false)} onPreview={showEdit} />
+      </div>
     </div>
     {fileMenu && <ExplorerMenu x={fileMenu.x} y={fileMenu.y} trigger={fileMenu.trigger} onDismiss={() => setFileMenu(null)} items={[
       ...(menuEntry ? [{ label: '复制', icon: <Copy size={15} />, disabled: busy, run: () => { setCopiedPath(menuEntry.path); notify(`已复制 ${menuEntry.path}`); } }] : []),

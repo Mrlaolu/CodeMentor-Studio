@@ -1,4 +1,33 @@
-.app-shell { --tutor-width: clamp(320px, 27vw, 416px); }
+.app-shell { --study-width: clamp(280px, 30vw, 490px); }
+.study-dock {
+  position: relative;
+  display: flex;
+  flex: 0 0 var(--study-width);
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+}
+.study-dock[hidden] { display: none; }
+.study-switcher {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 8px;
+  height: 34px;
+  display: flex;
+  gap: 3px;
+  align-items: stretch;
+}
+.study-switcher button {
+  border-radius: 0;
+  padding: 3px 8px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.study-switcher button[aria-pressed="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.study-dock:has(.study-switcher) > aside > .panel-heading { padding-left: 145px; justify-content: flex-end; }
+.study-dock:has(.study-switcher) > aside > .panel-heading > span:first-child { display: none; }
 .tutor-toggle {
   padding: 5px 8px;
   min-height: 29px;
@@ -9,16 +38,14 @@
 .tutor-panel {
   display: flex;
   flex-direction: column;
-  width: var(--tutor-width);
+  flex: 1;
   min-width: 0;
   min-height: 0;
-  flex-shrink: 0;
-  border-left: 1px solid var(--line);
   background: var(--panel);
 }
 .tutor-panel[hidden] { display: none; }
 .app-shell:has(.tutor-panel:not([hidden])) > .toast {
-  right: calc(var(--tutor-width) + 18px);
+  right: calc(var(--study-width) + 18px);
 }
 .tutor-heading { flex-shrink: 0; }
 .tutor-session {
@@ -76,6 +103,18 @@
   background: var(--bg);
 }
 .tutor-form:focus-within { border-color: var(--accent); }
+.tutor-oj-context {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 5px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.tutor-oj-context > :is(input, svg) { flex: none; }
+.tutor-oj-context span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tutor-form textarea { width: 100%; min-height: 52px; height: 64px; border: 0; outline: 0; }
 .tutor-form .tutor-actions { padding: 0 3px 3px; }
 .tutor-check { display: flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -87,15 +126,6 @@
 .tutor-error { color: var(--error); line-height: 1.5; overflow-wrap: anywhere; }
 .tutor-preview { flex-wrap: wrap; }
 @media(max-width: 1050px) {
-  .tutor-panel {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    z-index: 20;
-    width: min(370px, 90vw);
-    box-shadow: -7px 0 20px var(--shadow);
-  }
   .app-shell:has(.tutor-panel:not([hidden])) > .toast {
     top: 57px;
     bottom: auto;

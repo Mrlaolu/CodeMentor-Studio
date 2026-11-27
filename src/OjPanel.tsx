@@ -1,20 +1,21 @@
 import { createElement, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, FilePlus2, LoaderCircle, LogOut, RefreshCw, Send, X } from 'lucide-react';
-import { ojLabel, ojVerdict, type OjAPI, type OjCatalog, type OjContest, type OjContestRow, type OjContent, type OjProblem, type OjProblemRef, type OjProblemRow, type OjReceipt, type OjSubmission, type OjSubmitForm } from '../shared/oj';
+import { ArrowLeft, Bot, Check, ChevronLeft, ChevronRight, CircleAlert, FilePlus2, LoaderCircle, LogIn, LogOut, RefreshCw, Search, Send, X } from 'lucide-react';
+import { ojLabel, ojProblemKey, ojVerdict, type OjAPI, type OjCatalog, type OjContest, type OjContestRow, type OjContent, type OjProblem, type OjProblemRef, type OjProblemRow, type OjReceipt, type OjSubmission, type OjSubmitForm } from '../shared/oj';
 import type { Result } from '../shared/types';
+import type { OjTutorDraft } from './TutorPanel';
 
 const unwrap = <T,>(result: Result<T>): T => {
   if (!result.ok) throw new Error(result.error);
   return result.value;
 };
-const keyOf = (ref: OjProblemRef) => 'id' in ref ? `p${ref.id}` : `c${ref.contestId}-${ref.index}`;
 const titleOf = (ref: OjProblemRef) => 'id' in ref ? `题库 #${ref.id}` : `竞赛 #${ref.contestId} · ${ojLabel(ref)}`;
 const units = (value: string, unit: string) => /^\d+$/.test(value) ? `${value} ${unit}` : /^-+$/.test(value) ? '—' : value;
 const isSource = (path: string) => /\.(?:c|cpp|cc|cxx|c\+\+)$/i.test(path);
 const contestStatus = (value: string) => value.replace(/^Running$/i, '进行中').replace(/^Ended@/i, '已结束 · ').replace(/^Pending$/i, '未开始');
 const week = /第\s*[\d一二三四五六七八九十]+\s*周|作业|课后练习|上机/i;
 const pageSize = 40;
+const sampleHeading = /样例输入|样例输出|Sample Input|Sample Output/i;
 
 function OjImage({ api, path, alt }: { api: OjAPI; path: string; alt: string }) {
   const [source, setSource] = useState('');
@@ -42,9 +43,13 @@ function renderContent(nodes: OjContent[], api: OjAPI) {
 
 type Source = { path: string; content: string };
 type SubmitDialog = OjSubmitForm & { problem: OjProblem; source: Source };
+export type OjView = 'problem' | 'history' | null;
 type Props = {
   api: OjAPI;
   visible: boolean;
+  panelVisible: boolean;
+  view: OjView;
+  onView: (view: OjView) => void;
   navigator: HTMLElement | null;
   source?: Source;
   running: boolean;
@@ -52,10 +57,14 @@ type Props = {
   onOpenSource: (ref: OjProblemRef, kind: 'c' | 'cpp') => Promise<void>;
   onSample: (input: string, output?: string) => void;
   onVerdict: (row: OjSubmission | null) => void;
+  onAsk: (draft: OjTutorDraft) => void;
+  onClearContext: () => void;
 };
 
-export default function OjPanel({ api, visible, navigator, source, running, historyRequest, onOpenSource, onSample, onVerdict }: Props) {
+export default function OjPanel({ api, visible, panelVisible, view, onView, navigator, source, running, historyRequest,
+  onOpenSource, onSample, onVerdict, onAsk, onClearContext }: Props) {
   const [account, setAccount] = useState<string | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false);
   const [username, setUsername] = useState('');
   const password = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'problems' | 'contests' | 'history'>('problems');
@@ -68,7 +77,6 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
   const [contestFilter, setContestFilter] = useState('');
   const [weekly, setWeekly] = useState(true);
   const [contestPage, setContestPage] = useState(1);
-  const [view, setView] = useState<'problem' | 'history' | null>(null);
   const [contestTitle, setContestTitle] = useState('');
   const [problem, setProblem] = useState<OjProblem>();
   const [newKind, setNewKind] = useState<'c' | 'cpp'>('cpp');
@@ -96,7 +104,10 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
     catch (caught) {
       setError({ text: (caught as Error).message, zone });
       const current = await api.account().catch(() => undefined);
-      if (current?.ok && !current.value) setAccount(null);
+      if (account && current?.ok && !current.value) {
+        clearAccount();
+        setLoginOpen(true);
+      }
     } finally {
       setWorking(false);
       workingRef.current = false;
@@ -117,11 +128,12 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
   }
 
   async function showHistory(scope?: OjProblemRef) {
-    setView('history');
+    onView('history');
     setDetails(undefined);
     setHistoryScope(scope);
     setHistory([]);
     if (account) setHistory(unwrap(await api.submissions(scope)));
+    else setLoginOpen(true);
   }
 
   useEffect(() => {
@@ -184,6 +196,7 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
       const name = unwrap(await api.login(username, value));
       setUsername('');
       setAccount(name);
+      setLoginOpen(false);
       if (view === 'history') setHistory(unwrap(await api.submissions(historyScope)));
       else if (tab === 'problems') await getCatalog();
       else if (tab === 'contests') {
@@ -193,28 +206,33 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
     });
   }
 
+  function clearAccount() {
+    setWatching(false);
+    setAccount(null);
+    setUsername('');
+    setHistory([]);
+    setDetails(undefined);
+    setReceipt(undefined);
+    setWatch(undefined);
+    setDialog(undefined);
+    setContest(undefined);
+    setProblem(undefined);
+    onView(null);
+    onVerdict(null);
+    onClearContext();
+  }
+
   function logout() {
     void work(async () => {
-      setWatching(false);
       unwrap(await api.logout());
-      setAccount(null);
-      setUsername('');
-      setHistory([]);
-      setDetails(undefined);
-      setReceipt(undefined);
-      setWatch(undefined);
-      setDialog(undefined);
-      setContest(undefined);
-      setProblem(undefined);
-      setView(null);
-      onVerdict(null);
+      clearAccount();
       if (tab === 'problems') await getCatalog();
     });
   }
 
   function openProblem(ref: OjProblemRef) {
     void work(async () => {
-      setView('problem');
+      onView('problem');
       setProblem(undefined);
       setDetails(undefined);
       const value = unwrap(await api.problem(ref));
@@ -222,6 +240,22 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
       setNewKind(value.suggestedLanguage);
       setContestTitle('contestId' in ref ? contest?.data.title ?? '' : '');
     }, 'detail');
+  }
+
+  function askAbout(problem: OjProblem, row?: OjSubmission) {
+    onAsk({
+      context: { problem: problem.ref, submissionId: row?.id },
+      title: problem.title,
+      question: row ? '请解释这次 OJ 判题结果，根据已有信息分析原因，并给出我可以在本地验证的步骤。'
+        : '请帮我读懂这道题的输入、输出和样例，给我一个可以先尝试的解题思路。',
+    });
+  }
+
+  function explainSubmission(row: OjSubmission) {
+    if (!row.ref || row.pending) return;
+    const ref = row.ref;
+    if (problem && ojProblemKey(problem.ref) === ojProblemKey(ref)) askAbout(problem, row);
+    else void work(async () => askAbout(unwrap(await api.problem(ref)), row), 'detail');
   }
 
   function startSubmit() {
@@ -264,7 +298,7 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
   }
 
   const problemRows = (rows: OjProblemRow[]) => rows.map(row =>
-    <button type="button" key={keyOf(row.ref)} className={problem && keyOf(problem.ref) === keyOf(row.ref) ? 'oj-row active' : 'oj-row'}
+    <button type="button" key={ojProblemKey(row.ref)} className={problem && ojProblemKey(problem.ref) === ojProblemKey(row.ref) ? 'oj-row active' : 'oj-row'}
       onClick={() => openProblem(row.ref)} disabled={working}>
       <span className="oj-row-number">{ojLabel(row.ref)}</span><span className="oj-row-title">{row.title}</span>{row.solved && <Check size={13} aria-label="已通过" />}
     </button>);
@@ -278,18 +312,24 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
     <button type="button" aria-label="下一页" disabled={working || current >= last} onClick={() => go(current + 1)}><ChevronRight size={15} /></button>
   </div>;
   const navigatorContent = visible && navigator && createPortal(<>
-    <div className="panel-heading"><span>校内 OJ</span><button className="icon-button" type="button" aria-label="刷新 OJ" onClick={refresh} disabled={working}><RefreshCw size={14} /></button></div>
-    {account ? <div className="oj-account"><span title={account}>{account}</span><button className="icon-button" type="button" aria-label="退出 OJ" title="退出 OJ" disabled={working} onClick={logout}><LogOut size={15} /></button></div>
-      : <form className="oj-login" onSubmit={login}>
+    <div className="panel-heading oj-nav-heading">
+      <span>校内 OJ</span>
+      <div className="oj-heading-controls">
+        {account ? <button className="icon-button" type="button" aria-label="退出 OJ" title={`已登录 ${account} · 点击退出`} disabled={working} onClick={logout}><LogOut size={14} /></button>
+          : <button className="oj-login-toggle" type="button" aria-label="展开 OJ 登录" aria-expanded={loginOpen} onClick={() => setLoginOpen(open => !open)}><LogIn size={14} />登录</button>}
+        <button className="icon-button" type="button" aria-label="刷新 OJ" title="刷新 OJ" onClick={refresh} disabled={working}><RefreshCw size={14} /></button>
+      </div>
+    </div>
+    {!account && loginOpen && <form className="oj-login" onSubmit={login}>
         <label>OJ 账号<input aria-label="OJ 账号" placeholder="学号" value={username} onChange={event => setUsername(event.target.value)} autoComplete="off" maxLength={80} required /></label>
         <label>OJ 密码<input aria-label="OJ 密码" placeholder="密码" ref={password} type="password" autoComplete="off" maxLength={256} required /></label>
         <button className="primary" disabled={working} type="submit">登录 OJ</button>
         <small>校内 OJ 使用 HTTP。请在可信校园网络中登录。</small>
       </form>}
     <div className="oj-nav-buttons" aria-label="OJ 导航">
-      <button type="button" className={tab === 'problems' ? 'active' : ''} disabled={working} onClick={() => catalog ? (setTab('problems'), setError(undefined)) : void work(() => getCatalog())}>题库</button>
-      <button type="button" className={tab === 'contests' ? 'active' : ''} disabled={working} onClick={() => contests ? (setTab('contests'), setError(undefined)) : void work(getContests)}>竞赛</button>
-      <button type="button" className={tab === 'history' ? 'active' : ''} disabled={working} onClick={() => { setTab('history'); void work(() => showHistory(), 'detail'); }}>我的提交</button>
+      <button type="button" aria-pressed={tab === 'problems'} disabled={working} onClick={() => catalog ? (setTab('problems'), setError(undefined)) : void work(() => getCatalog())}>题库</button>
+      <button type="button" aria-pressed={tab === 'contests'} disabled={working} onClick={() => contests ? (setTab('contests'), setError(undefined)) : void work(getContests)}>竞赛</button>
+      <button type="button" aria-pressed={tab === 'history'} disabled={working} onClick={() => { setTab('history'); void work(() => showHistory(), 'detail'); }}>我的提交</button>
     </div>
     {error?.zone === 'nav' && <p className="oj-error" role="alert"><CircleAlert size={14} />{error.text}</p>}
     {tab === 'problems' && <>
@@ -298,8 +338,8 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
         if (/^#?\d{1,9}$/.test(search.trim()) && Number(search.replace('#', '')) > 0) openProblem({ id: Number(search.replace('#', '')) });
         else void work(() => getCatalog(1, search));
       }}>
-        <input type="search" aria-label="搜索 OJ 题目" placeholder="题名 / 题号" maxLength={120} value={search} onChange={event => setSearch(event.target.value)} />
-        <button type="submit" disabled={working}>搜索</button>
+        <input type="search" aria-label="搜索 OJ 题目" placeholder="题名或题号" maxLength={120} value={search} onChange={event => setSearch(event.target.value)} />
+        <button className="icon-button" type="submit" aria-label="搜索" title="搜索题库" disabled={working}><Search size={15} /></button>
       </form>
       <div className="oj-list">{catalog?.rows.length ? problemRows(catalog.rows) : catalog && <p className="empty-note">未找到题目。</p>}</div>
       {catalog && pager(page, catalog.lastPage, next => void work(() => getCatalog(next)))}
@@ -327,60 +367,82 @@ export default function OjPanel({ api, visible, navigator, source, running, hist
   </>, navigator);
 
   const submission = receipt?.submission;
-  const currentReceipt = watch && problem && keyOf(watch) === keyOf(problem.ref) ? receipt : undefined;
+  const currentReceipt = watch && problem && ojProblemKey(watch) === ojProblemKey(problem.ref) ? receipt : undefined;
+  const firstExample = problem?.samples.length ? problem.sections.findIndex(section => sampleHeading.test(section.title)) : -1;
   const sourceChanged = dialog && (source?.path !== dialog.source.path || source.content !== dialog.source.content);
   return <>{navigatorContent}
-    {view && <aside className="oj-workbench" aria-label={view === 'problem' ? 'OJ 题面' : 'OJ 判题记录'}>
+    {view && <aside className="oj-workbench" hidden={!panelVisible} aria-label={view === 'problem' ? 'OJ 题面' : 'OJ 判题记录'}>
       <div className="panel-heading">
         <span>{view === 'problem' ? 'OJ 题面' : historyScope ? `${titleOf(historyScope)} · 提交记录` : '我的提交'}</span>
         <div className="oj-heading-controls">
           {view === 'history' && account && <button type="button" className="icon-button" aria-label="刷新提交记录" disabled={working} onClick={() => void work(() => showHistory(historyScope), 'detail')}><RefreshCw size={14} /></button>}
-          <button type="button" className="icon-button" aria-label="关闭 OJ 面板" onClick={() => { setError(undefined); setView(null); }}><X size={16} /></button>
+          <button type="button" className="icon-button" aria-label="关闭 OJ 面板" onClick={() => { setError(undefined); onView(null); }}><X size={16} /></button>
         </div>
       </div>
       {error?.zone === 'detail' && <p className="oj-error" role="alert"><CircleAlert size={14} />{error.text}</p>}
       {view === 'problem' && problem && <>
-        <div className="oj-problem-actions">
-          <div className="oj-source-actions">
-            <select aria-label="解题文件语言" value={newKind} disabled={working} onChange={event => setNewKind(event.target.value as 'c' | 'cpp')}>
-              <option value="cpp">C++</option><option value="c">C</option>
-            </select>
-            <button type="button" className="secondary" disabled={working || running} onClick={() => void work(() => onOpenSource(problem.ref, newKind), 'detail')}><FilePlus2 size={14} />打开解题文件</button>
-            {problem.samples[0] && <button type="button" className="secondary" disabled={running} onClick={() => onSample(problem.samples[0].input, problem.samples[0].output)}>载入样例</button>}
+        <header className="oj-problem-head">
+          <div className="oj-problem-meta">
+            <span title={contestTitle}>{contestTitle || titleOf(problem.ref)}</span>
+            {account && <button type="button" disabled={working} onClick={() => void work(() => showHistory(problem.ref), 'detail')}>本题提交</button>}
           </div>
-          <div className="oj-source-actions">
+          <h2>{problem.title}</h2>
+          {problem.limits && <p className="oj-context">{problem.limits}</p>}
+          <div className="oj-problem-actions">
+            <div className="oj-file-controls">
+              <select aria-label="解题文件语言" value={newKind} disabled={working} onChange={event => setNewKind(event.target.value as 'c' | 'cpp')}>
+                <option value="cpp">C++</option><option value="c">C</option>
+              </select>
+              <button type="button" aria-label="打开解题文件" title="创建或打开解题文件" disabled={working || running} onClick={() => void work(() => onOpenSource(problem.ref, newKind), 'detail')}><FilePlus2 size={14} />写代码</button>
+            </div>
+            <button className="oj-ask" type="button" disabled={working} onClick={() => askAbout(problem)}><Bot size={15} />问 AI</button>
             <button type="button" className="primary" disabled={working || !account || !problem.submittable || !source || !isSource(source.path) || !source.content.trim()}
-              title={!account ? '请先登录 OJ' : !problem.submittable ? 'OJ 未开放提交' : '提交当前编辑器中的 C/C++ 源码'} onClick={startSubmit}><Send size={14} />提交当前文件</button>
-            {account && <button type="button" className="secondary" disabled={working} onClick={() => void work(() => showHistory(problem.ref), 'detail')}>本题提交</button>}
+              aria-label="提交当前文件" title={!account ? '请先登录 OJ' : !problem.submittable ? 'OJ 未开放提交' : '提交当前编辑器中的 C/C++ 源码'} onClick={startSubmit}><Send size={14} />提交</button>
           </div>
-        </div>
+        </header>
         {currentReceipt && <div className="oj-receipt" role="status">
           <div>{submission ? <><strong title={submission.verdict} className={submission.accepted ? 'oj-ok' : submission.pending ? 'muted' : 'oj-bad'}>{ojVerdict(submission)}</strong>
             <small>#{submission.id} · {units(submission.time, 'ms')} · {units(submission.memory, 'KB')}</small></>
             : <span>{currentReceipt.warning || (watching ? '正在查找运行编号…' : '尚未确认判题记录')}</span>}</div>
-          {!watching && watch && (!submission || submission.pending) && <button type="button" disabled={working} onClick={() => void work(async () => updateReceipt(unwrap(await api.follow(watch))), 'detail')}>刷新结果</button>}
-          {submission?.hasDetails && <button type="button" disabled={working} onClick={() => void work(async () => {
-            setDetails({ id: submission.id, text: unwrap(await api.details(submission.id)) });
-          }, 'detail')}>诊断详情</button>}
+          <div className="oj-history-actions">
+            {!watching && watch && (!submission || submission.pending) && <button type="button" disabled={working} onClick={() => void work(async () => updateReceipt(unwrap(await api.follow(watch))), 'detail')}>刷新结果</button>}
+            {submission?.hasDetails && <button type="button" disabled={working} onClick={() => void work(async () => {
+              setDetails({ id: submission.id, text: unwrap(await api.details(submission.id)) });
+            }, 'detail')}>诊断详情</button>}
+            {submission && !submission.pending && <button type="button" disabled={working} onClick={() => askAbout(problem, submission)}><Bot size={14} />解释判题</button>}
+          </div>
         </div>}
-        <article className="oj-statement" key={keyOf(problem.ref)}>
-          {contestTitle && <p className="oj-context">{contestTitle}</p>}
-          <h2>{problem.title}</h2>
-          {problem.limits && <p className="oj-context">{problem.limits}</p>}
-          {problem.sections.map((section, i) => <section key={i} className={/样例|sample/i.test(section.title) ? 'oj-sample' : ''}>
-            <h3>{section.title}</h3><div className="oj-section-content">{renderContent(section.content, api)}</div>
-          </section>)}
+        <article className="oj-statement" key={ojProblemKey(problem.ref)}>
+          {problem.sections.map((section, i) => {
+            if (i === firstExample) return <section key={i} className="oj-examples">
+              <h3>样例</h3>
+              {problem.samples.map((sample, index) => <div className="oj-example" key={index}>
+                <div className="oj-example-grid">
+                  <div><span>输入</span><pre>{sample.input}</pre></div>
+                  {sample.output !== undefined && <div><span>输出</span><pre>{sample.output}</pre></div>}
+                </div>
+                <button type="button" disabled={running} onClick={() => onSample(sample.input, sample.output)}>
+                  {problem.samples.length > 1 ? `载入样例 ${index + 1}` : '载入样例'}
+                </button>
+              </div>)}
+            </section>;
+            if (firstExample >= 0 && sampleHeading.test(section.title)) return null;
+            return <section key={i}>
+              <h3>{section.title}</h3><div className="oj-section-content">{renderContent(section.content, api)}</div>
+            </section>;
+          })}
         </article>
       </>}
       {view === 'history' && <div className="oj-history">
         {!account ? <p className="empty-note">登录 OJ 后可查看自己的提交。</p> : <>
-          {historyScope && <button className="oj-back" type="button" onClick={() => { setView('problem'); setDetails(undefined); }}><ArrowLeft size={14} />返回题面</button>}
+          {historyScope && <button className="oj-back" type="button" onClick={() => { onView('problem'); setDetails(undefined); }}><ArrowLeft size={14} />返回题面</button>}
           {history.map(row => <div className="oj-history-row" key={row.id}>
             <div><span>#{row.id}</span><strong title={row.verdict} className={row.accepted ? 'oj-ok' : row.pending ? 'muted' : 'oj-bad'}>{ojVerdict(row)}</strong></div>
             <small>{row.problem} · {row.language} · {units(row.time, 'ms')} · {units(row.memory, 'KB')} · {row.submittedAt}</small>
             <div className="oj-history-actions">
               {row.ref && <button type="button" disabled={working} onClick={() => openProblem(row.ref!)}>打开题目</button>}
               {row.hasDetails && <button type="button" disabled={working} onClick={() => void work(async () => setDetails({ id: row.id, text: unwrap(await api.details(row.id)) }), 'detail')}>诊断详情</button>}
+              {row.ref && !row.pending && <button type="button" disabled={working} onClick={() => explainSubmission(row)}><Bot size={14} />解释判题</button>}
             </div>
           </div>)}
           {!history.length && !working && <p className="empty-note">暂无提交记录。</p>}
