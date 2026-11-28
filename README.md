@@ -6,7 +6,7 @@
 
 ## 使用安装版
 
-1. 运行 `release/v0.3.2/CodeMentor-Studio-0.3.2-Setup.exe`，选择安装位置。安装后从开始菜单或桌面启动 CodeMentor Studio。
+1. 从源码运行 `npm run package` 后，打开 `release/v0.3.6/CodeMentor-Studio-0.3.6-Setup.exe` 并选择安装位置。安装后从开始菜单或桌面启动 CodeMentor Studio。
 2. 在设置中检查 GCC、G++ 和 GDB。IDE 使用本机安装的 MinGW-w64 工具链，可以从 PATH 检测，也可以手动选择对应的可执行文件。
 3. 打开已有工程，或选择一个空文件夹，再点击“新建文件”。
 4. F5 用 GDB 调试运行，Ctrl+F5 普通运行。两者都通过独立 Windows 控制台接收输入。F7 仅编译。多文件工程可选择“整个工程”。
@@ -88,4 +88,4 @@ node scripts/verify-package.mjs # 核对应用和 clangd 资源与构建一致
 
 工程模式编译工程目录下所有 C/C++ 源文件，应只包含一个程序入口；多个独立练习请用“当前文件”模式或分开目录。链接错误没有行号时显示在编译结果表，并可查看完整编译日志。原生控制台由自研 Windows 运行器创建，不经过命令解释器；构建运行器需要本机 GCC。
 
-详细资料：[架构](docs/architecture.md)、[桌面基础 IPC 契约](docs/api-spec.md)、[v0.1.2 测试报告](docs/test-report-v0.1.2.md)、[备份恢复](docs/backup.md)、[第三方声明](THIRD_PARTY_NOTICES.md)、[AI 使用记录](docs/ai-usage-log.md)。
+详细资料：[项目进展与阶段成果](docs/project-progress.md)、[架构](docs/architecture.md)、[桌面基础 IPC 契约](docs/api-spec.md)、[v0.1.2 测试报告](docs/test-report-v0.1.2.md)、[备份恢复](docs/backup.md)、[第三方声明](THIRD_PARTY_NOTICES.md)、[AI 使用记录](docs/ai-usage-log.md)。
