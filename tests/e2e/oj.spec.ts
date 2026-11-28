@@ -183,7 +183,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(tutor.getByRole('textbox', { name: '向教学 AI 提问' })).toHaveValue(/读懂这道题/);
     await expect(statement).toBeHidden();
     expect(modelRequests).toHaveLength(0);
-    const readContext = (index: number) => JSON.parse(modelRequests[index].at(-1)!.content) as { oj?: OjTutorContext; code?: string };
+    const readContext = (index: number) => JSON.parse(modelRequests[index].at(-1)!.content) as { oj?: OjTutorContext; code?: string; codeRef?: string };
     await tutor.getByRole('button', { name: '发送', exact: true }).click();
     await expect(tutor.getByLabel('AI 对话')).toContainText('已收到教学上下文。');
     const worksheetContext = readContext(0);
@@ -228,7 +228,9 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await tutor.getByRole('button', { name: '发送', exact: true }).click();
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
     const judgedContext = readContext(1);
-    expect(normalizeLines(judgedContext.code ?? '')).toBe(source);
+    expect(judgedContext.code).toBeUndefined();
+    expect(judgedContext.codeRef).toBe('previous');
+    expect(modelRequests[1][1]).toEqual(modelRequests[0][1]);
     expect(judgedContext).toMatchObject({
       oj: { problem: { ref: { contestId: 502, index: 0 } },
         submission: { id: 2500, verdict: '编译错误', diagnostics: 'missing semicolon' } },

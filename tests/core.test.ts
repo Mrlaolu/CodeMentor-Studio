@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Workspace, hashText } from '../electron/core/workspace';
 import { Store } from '../electron/core/store';
+import type { TutorEvent } from '../shared/types';
 
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-core-'));
@@ -12,6 +15,93 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const project = path.join(root, '中文 工程'); await fs.mkdir(project);
   return { root, project, ws: await Workspace.open(project, path.join(root, 'data')) };
 }
+test('Responses tutor preserves request prefixes and only appends changed code', async t => {
+  const [{ Tutor }, { TutorSessions }] = await Promise.all([
+    import('../electron/core/tutor.mjs'),
+    import('../electron/core/tutor-sessions.mjs'),
+  ]);
+  const { root, project, ws } = await fixture(t);
+  const file = 'cache-example.c';
+  await ws.create(file, false);
+  const requests: { prompt_cache_key?: string; input: { role?: string; content?: { text?: string }[] }[] }[] = [];
+  const server = createServer(async (request, response) => {
+    let raw = '';
+    for await (const part of request.setEncoding('utf8')) raw += part;
+    requests.push(JSON.parse(raw));
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const item = { type: 'message', role: 'assistant', id: 'msg_fixture', content: [] };
+    for (const event of [
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'OK' },
+      { type: 'response.output_item.done', output_index: 0, item: { ...item, content: [{ type: 'output_text', text: 'OK' }] } },
+      { type: 'response.completed', response: { id: 'resp_fixture', status: 'completed' } },
+    ]) response.write('data: ' + JSON.stringify(event) + '\n\n');
+    response.end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise<void>(resolve => {
+    server.closeAllConnections();
+    server.close(() => resolve());
+  }));
+  const { port } = server.address() as { port: number };
+  const tutor = new Tutor();
+  const sessions = new TutorSessions(root, { cwd: project });
+  const connection = { endpoint: 'http://127.0.0.1:' + port + '/v1', protocol: 'openai-responses' as const, model: 'test-model', key: 'fixture-key' };
+  async function ask(question: string, source?: string, conversationId?: string, editTurnId?: string) {
+    const events: TutorEvent[] = [];
+    await tutor.ask({ id: randomUUID(), mode: 'chat', question, file: source === undefined ? undefined : file, source, conversationId, editTurnId },
+      ws, connection, sessions, event => events.push(event));
+    const done = events.find(event => event.kind === 'done');
+    assert.ok(done, 'Tutor should complete and save the turn');
+    return done.conversationId;
+  }
+  function userMessages(request: typeof requests[number]) {
+    return request.input.filter(item => item.role === 'user').map(item => JSON.parse(item.content?.[0]?.text ?? '{}'));
+  }
+  const original = 'int version_before(void) { return 1; }\n/* ' + 'a'.repeat(23_900) + ' */';
+  const changed = 'int version_after(void) { return 2; }';
+  const conversationId = await ask('Question 1', original);
+  for (let i = 2; i <= 6; i++) await ask('Question ' + i, original, conversationId);
+
+  for (const [index, request] of requests.entries()) {
+    const messages = userMessages(request);
+    assert.deepEqual(messages[0], { question: 'Question 1', file, code: original });
+    assert.equal(messages.filter(message => Object.hasOwn(message, 'code')).length, 1);
+    assert.equal(request.prompt_cache_key, requests[0].prompt_cache_key);
+    if (index > 0) assert.deepEqual(request.input.slice(0, requests[index - 1].input.length), requests[index - 1].input);
+  }
+  assert.ok(requests[0].prompt_cache_key);
+  assert.deepEqual(userMessages(requests[1]), [
+    { question: 'Question 1', file, code: original }, { question: 'Question 2', file, codeRef: 'previous' },
+  ]);
+
+  await ask('Changed code', changed, conversationId);
+  assert.deepEqual(requests[6].input.slice(0, requests[5].input.length), requests[5].input);
+  assert.deepEqual(userMessages(requests[6]).at(-1), { question: 'Changed code', file, code: changed });
+  await ask('No code attached', undefined, conversationId);
+  assert.deepEqual(userMessages(requests[7]).at(-1), { question: 'No code attached' });
+  const saved = sessions.open(conversationId).turns;
+  assert.equal(saved[0].code?.text, original);
+  assert.equal(saved[1].code?.text, original);
+  const otherId = await ask('A different conversation', original);
+  assert.notEqual(otherId, conversationId);
+  assert.notEqual(requests[8].prompt_cache_key, requests[0].prompt_cache_key);
+  assert.deepEqual(userMessages(requests[8]), [{ question: 'A different conversation', file, code: original }]);
+  const forkId = await ask('Edited second question', original, conversationId, saved[1].id);
+  assert.notEqual(forkId, conversationId);
+  assert.notEqual(requests[9].prompt_cache_key, requests[0].prompt_cache_key);
+  await ask('Continue the fork', original, forkId);
+  assert.equal(requests[10].prompt_cache_key, requests[9].prompt_cache_key);
+  assert.deepEqual(userMessages(requests[10]), [
+    { question: 'Question 1', file, code: original },
+    { question: 'Edited second question', file, codeRef: 'previous' },
+    { question: 'Continue the fork', file, codeRef: 'previous' },
+  ]);
+});
+
 test('UTF-8 project: create folders, read, save, rename and collect source files', async t => {
   const { ws } = await fixture(t);
   await ws.create('src', true); await ws.create('src/main.cpp', false);

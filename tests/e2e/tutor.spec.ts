@@ -368,7 +368,7 @@ test('Pi history survives restart, edits fork earlier turns and confirmed clear 
     await expect(turn('旧的追问')).toHaveCount(0);
     await expect(turn('旧分支后续')).toHaveCount(0);
     expect(modelRequests.at(-1)!.slice(1, -1)).toEqual([
-      { role: 'user', content: '基础问题' }, { role: 'assistant', content: '回答 基础问题' },
+      { role: 'user', content: JSON.stringify({ question: '基础问题' }) }, { role: 'assistant', content: '回答 基础问题' },
     ]);
     await send('新分支后续');
     expect(JSON.stringify(modelRequests.at(-1))).toContain('修改后的追问');

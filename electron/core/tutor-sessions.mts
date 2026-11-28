@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, rmSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { SessionManager, type SessionEntry } from '@earendil-works/pi-coding-agent';
@@ -12,11 +12,17 @@ const scopeKey = (scope: Scope) => createHash('sha256').update(JSON.stringify(sc
 const scopeKeyPattern = /^[a-f0-9]{64}$/;
 const storage = (root: string) => path.join(root, 'tutor-sessions');
 const turnMeta = 'codementor-turn';
-type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code'>;
+type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code'> & {
+  prompt?: string;
+  includesSource?: boolean;
+  cacheKey?: string;
+};
+type SavedTurn = TutorTurn & Pick<TurnMeta, 'prompt' | 'includesSource' | 'cacheKey'>;
+const historyBytes = 48_000;
 const title = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 80);
 
-function readTurns(entries: SessionEntry[]): TutorTurn[] {
-  const turns: TutorTurn[] = [];
+function readTurns(entries: SessionEntry[]): SavedTurn[] {
+  const turns: SavedTurn[] = [];
   for (const [index, entry] of entries.entries()) {
     if (entry.type !== 'message' || entry.message.role !== 'user' || typeof entry.message.content !== 'string') continue;
     const metadata = entries[index - 1];
@@ -26,9 +32,27 @@ function readTurns(entries: SessionEntry[]): TutorTurn[] {
     const data = metadata.data as TurnMeta | undefined;
     if (typeof data?.question !== 'string' || typeof data.mode !== 'string') continue;
     const reply = answer.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
-    turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, code: data.code, reply });
+    turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, code: data.code, reply,
+      prompt: data.prompt, includesSource: data.includesSource, cacheKey: data.cacheKey });
   }
   return turns;
+}
+
+function recentMessages(turns: SavedTurn[], currentPrompt: string, file?: string) {
+  const messages: TutorMessage[] = [];
+  let bytes = Buffer.byteLength(currentPrompt);
+  let previousSource: string | undefined;
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const turn = turns[index];
+    if (!turn.reply) continue;
+    const prompt = turn.prompt ?? turn.label.slice(0, 3000);
+    const reply = turn.prompt === undefined ? turn.reply.slice(0, 3000) : turn.reply;
+    bytes += Buffer.byteLength(prompt) + Buffer.byteLength(reply) + 64;
+    if (bytes > historyBytes) break;
+    if (previousSource === undefined && turn.includesSource && turn.code?.file === file) previousSource = turn.code?.text;
+    messages.push({ role: 'assistant', text: reply }, { role: 'user', text: prompt });
+  }
+  return { history: messages.reverse(), previousSource };
 }
 
 export class TutorSessions {
@@ -102,14 +126,15 @@ export class TutorSessions {
 
   open(id: string): TutorConversation {
     const session = this.get(id);
-    return { id, turns: readTurns(session.getBranch()) };
+    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply }) => ({ id, label, question, mode, code, reply }));
+    return { id, turns };
   }
 
   clear(id: string) {
     unlinkSync(this.get(id).getSessionFile()!);
   }
 
-  prepare(request: TutorRequest) {
+  prepare(request: TutorRequest, fullPrompt: string, referencePrompt?: string) {
     const session = request.conversationId === undefined ? undefined : this.get(request.conversationId);
     const previousLeaf = session?.getLeafId();
     const branch = session?.getBranch() ?? [];
@@ -125,24 +150,28 @@ export class TutorSessions {
     }
     const forkPoint = editing ? branch[editIndex - 1].parentId : null;
     const turns = readTurns(editing ? branch.slice(0, editIndex - 1) : branch);
-    const history: TutorMessage[] = turns.filter(turn => turn.reply).slice(-4).flatMap(turn => [
-      { role: 'user', text: turn.label.slice(0, 3000) },
-      { role: 'assistant', text: turn.reply.slice(0, 3000) },
-    ]);
+    const cacheKey = !session || editing ? randomUUID() : turns.at(-1)?.cacheKey ?? session.getSessionId();
+    const recent = recentMessages(turns, referencePrompt ?? fullPrompt, request.file);
+    const reuseSource = referencePrompt !== undefined && recent.previousSource === request.source;
+    const prompt = reuseSource ? referencePrompt : fullPrompt;
+    const history = referencePrompt === undefined || reuseSource ? recent.history : recentMessages(turns, fullPrompt).history;
     return {
+      cacheKey,
+      prompt,
       history,
       save: (answer: AssistantMessage, reply: string) => {
         const previous = session && this.get(session.getSessionId());
         if (previous && previous.getLeafId() !== previousLeaf) throw new Error('对话已更新，请重新打开后再发送。');
-        let target = previous;
+        const target = !previous || editing && !forkPoint
+          ? SessionManager.create(this.scope.cwd, this.directory, { parentSession: previous?.getSessionFile() })
+          : previous;
         try {
-          if (!target || editing && !forkPoint) {
-            target = SessionManager.create(this.scope.cwd, this.directory, { parentSession: previous?.getSessionFile() });
-          } else if (forkPoint) target.createBranchedSession(forkPoint);
+          if (forkPoint) target.createBranchedSession(forkPoint);
           const label = request.label?.trim() || request.question.trim() || '教学请求';
           if (editing) target.appendSessionInfo('编辑 · ' + title(label));
           target.appendCustomEntry(turnMeta, {
-            question: request.question.trim(), mode: request.mode, code: tutorCode(request),
+            question: request.question.trim(), mode: request.mode, code: tutorCode(request), prompt, cacheKey,
+            includesSource: request.mode !== 'selection' && request.source !== undefined && !reuseSource,
           } satisfies TurnMeta);
           const turnId = target.appendMessage({ role: 'user', content: label, timestamp: Date.now() });
           target.appendMessage({ ...answer, content: [{ type: 'text', text: reply }] });
