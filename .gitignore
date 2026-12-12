@@ -18,3 +18,7 @@ coverage/
 *.bundle
 vendor/
 .npm-cache/
+/learning-data.sqlite*
+/learning-export*/
+/learner-*.json
+/codementor-events*.json

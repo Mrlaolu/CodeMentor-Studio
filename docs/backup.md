@@ -1,29 +1,47 @@
-# Git 备份与恢复
+# 交付备份与恢复
 
-用户已选择本地 Git 与独立备份，不推送远程服务。源码分支为 `codex/desktop-ide`，当前交付版本标记为 `ide-v0.2.3`；先前版本的标签和备份继续保留。
+[首页](../README.md) · [构建与打包](development.md) · [学习数据](learning-sync.md)
 
-备份位于源码目录之外：`C:/Users/Mrlaolu/Documents/ChatGPT/毕业设计备份/IDE-v0.2.3-2026-11-25`。实际提交编号、文件大小和 SHA-256 以该目录的 `backup-manifest.json` 与 `SHA256SUMS.txt` 为准。
+## 源码和安装包
 
-备份内容：
+[备份脚本](../scripts/backup.mjs)以当前 Git HEAD 和 [package.json](../package.json) 中的版本为准。它只备份本地内容，不执行远程推送。先检查 `git status --short`，确认应交付的改动已经提交，并将研究数据、密钥和个人文件留在仓库之外。工作区有未提交或未跟踪文件时脚本会停止。
 
-- `codementor-studio.bundle`：全部 Git 分支与标签，可克隆恢复。
-- `source.zip`：对应提交的源码快照，含说明、测试和许可，不含 node_modules。
-- `CodeMentor-Studio-0.2.3-Setup.exe`：可直接运行的 Windows 安装程序，内含 clangd、原生控制台运行器和 Pi 库。
-- `restore-check/`：从 bundle 实际克隆出来的源码，经过 HEAD、干净状态和 git fsck 校验。
-- `backup-manifest.json`、`SHA256SUMS.txt`：恢复和完整性校验记录。
-
-恢复到一个新的目标文件夹：
+在干净的 Windows 工作区执行以下命令。备份目标必须是仓库外尚不存在的目录。没有指定路径时，默认使用上级目录下按版本与日期命名的文件夹。
 
 ```powershell
-git clone "C:/Users/Mrlaolu/Documents/ChatGPT/毕业设计备份/IDE-v0.2.3-2026-11-25/codementor-studio.bundle" "C:/你的新目录/CodeMentor-Studio"
+npm run package
+node scripts/verify-package.mjs
+npm run backup -- ../CodeMentor-backup-01
 ```
 
-进入恢复目录后执行 `npm ci`、`npm run setup:clangd`、`npm run build`、`npm start`。clangd 下载脚本校验官方固定版本与 SHA-256。安装包本身已含 clangd，可直接离线安装。GCC/G++ 需独立安装或配置，教学 AI 的模型服务与 API Key 在软件里另行配置。
+| 产物 | 如何验证 |
+| --- | --- |
+| `codementor-studio.bundle` | 包含本地 Git 引用。脚本执行 bundle 校验并克隆到 `restore-check` |
+| `source.zip` | 当前提交的源码快照，适合只读查看 |
+| `CodeMentor-Studio-<版本>-Setup.exe` | 从打包输出目录复制。打包和校验应使用同一份源码 |
+| `backup-manifest.json`、`SHA256SUMS.txt` | 记录提交、分支、大小、SHA-256 和恢复检查结果。清单含本地路径，公开前复核 |
 
-后续修改先提交，再重新备份到一个尚不存在的新目录：
+## 从独立备份恢复
+
+在备份目录执行。先核对三份交付文件的 SHA-256，再将仓库克隆到新位置，确认 HEAD 与清单一致。
 
 ```powershell
-npm run backup -- "C:/你的备份目录/新的版本目录"
+$manifest = Get-Content -LiteralPath ./backup-manifest.json -Raw | ConvertFrom-Json
+foreach ($file in $manifest.files) {
+    if ((Get-FileHash -LiteralPath $file.name -Algorithm SHA256).Hash -ne $file.sha256) {
+        throw "校验失败 $($file.name)"
+    }
+}
+git clone ./codementor-studio.bundle ../CodeMentor-restored
+git -C ../CodeMentor-restored fsck --full
+if ((git -C ../CodeMentor-restored rev-parse HEAD) -ne $manifest.commit) { throw '恢复版本不一致' }
 ```
 
-脚本拒绝工作区有未提交修改或将备份放回源码目录；不覆盖已有备份。Git bundle 备份版本历史，编译器、node_modules 和用户个人练习不在源码备份范围内。
+恢复后在新仓库按[开发指南](development.md)安装依赖和构建。仅使用桌面程序可直接运行已校验的安装包，另行配置 GCC、G++、GDB 和模型服务。
+
+## 个人资料和数据库需要单独备份
+
+- 用户工程位于自己选择的文件夹。先保存并关闭 IDE，再单独备份工程及 Electron 的 `userData`。通过 `--user-data-dir` 指定过配置目录时以该目录为准。
+- `settings.json` 含信任记录。迁移后需核对信任路径。代码历史、AI 对话、学习日志和队列可能含个人信息。模型密钥依赖 Windows 加密环境，换机时准备重新配置。
+- 服务端数据库以 `CODEMENTOR_LEARNING_DB` 指向的文件为准。运行中请用 SQLite 一致性备份工具。离线复制前停止写入进程并关闭连接，保留同一时点的数据库和仍存在的 WAL 等关联文件。恢复到独立路径后，先检查完整性与记录数，再切换服务。
+- 训练导出省略账号、编辑和检查记录，无法恢复完整数据库。个人数据备份与公开源码分开保存。

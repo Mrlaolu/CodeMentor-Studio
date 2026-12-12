@@ -1,64 +1,54 @@
-# 桌面 IDE 架构
+# 桌面架构与数据流
 
-## 范围与需求映射
+[首页](../README.md) · [接口契约](api-spec.md) · [行为指标](learning-behavior.md) · [服务部署](learning-sync.md)
 
-输入为 2026-10-27《毕业设计 教育 IDE 与 Agent 系统 规划方案 AI 版》。用户明确要求先完成 IDE，因此本阶段实现桌面 M02/M03/M04；本地公开样例和事件是桌面扩展能力，不宣称已经实现 M01/M05/M06/M07/M08/M10/M11/M12 或教师 Web 端。
+## 模块与边界
 
 ```text
-React IDE（sandbox renderer，无 Node）
-  ├─ Monaco：编辑/语义补全与片段/查找替换/Diff
-  ├─ 界面缩放/独立字号/样例输入与输出
-  ├─ 编译结果表：文件/行/列/类型/信息 + 只读编译日志
-  └─ window.desktop（受限 preload，contextIsolation）
-            │ IPC：校验发送窗口和主 frame
-Electron Main
-  ├─ 原生目录选择/信任确认/回收站/菜单
-  ├─ Workspace：限定根目录、UTF-8、冲突检测、原子替换、快照
-  ├─ Store：偏好、信任、最近工程、本地学习元数据
-  ├─ ClangdService → 本地 clangd：受限 JSON-RPC，C/C++ 补全与实时诊断
-  └─ RunnerHost → 独立进程 Runner：GCC/G++ → 临时二进制 → Windows 原生运行器或 CDT GDB 适配器
+React + Monaco
+    │  window.desktop
+    ▼
+Electron preload ── IPC ──► 主进程
+                           ├─ Workspace / Store ──► 工程、快照、设置、事件日志
+                           ├─ ClangdService ──────► clangd
+                           ├─ RunnerHost ─────────► Runner worker ─► GCC/G++、GDB、控制台
+                           ├─ OjService ──────────► 校内 OJ
+                           ├─ Tutor / TutorSessions ─► Pi、模型服务、本地对话
+                           └─ LearningSession ────► TaskActivity / LearningSync
+                                                        │ 本地 SQLite 队列
+                                                        ▼
+                                              HTTP 接收服务 ─► SQLite ─► 离线训练
 ```
 
-`electron/core` 不依赖 Electron GUI，可直接用真实文件系统和编译器测试。`shared` 定义 DTO 与三个示例。`src` 负责视图状态，不直接调用 Node 或 shell。构建输出为 `dist` 和 `dist-electron`，由 electron-builder 打包为 Windows NSIS 安装程序。
+| 修改目标 | 代码入口 | 职责 |
+| --- | --- | --- |
+| 工作台、编辑与侧栏 | [App](../src/App.tsx)、[Editor](../src/Editor.tsx)、[学习记录面板](../src/LearningPanel.tsx) | 布局、编辑器生命周期、事件列表与同步状态 |
+| 桌面能力 | [preload](../electron/preload.ts)、[主进程](../electron/main.ts) | 暴露命名方法、校验调用方、原生对话框、组装服务 |
+| 文件与偏好 | [Workspace](../electron/core/workspace.ts)、[Store](../electron/core/store.ts) | 路径约束、版本冲突、快照、设置和事件队列 |
+| 编译与运行 | [RunnerHost](../electron/core/runner-host.ts)、[Runner](../electron/core/runner.ts)、[控制台](../native/console-runner.c) | 独立工作进程、诊断、任务终止、交互输入与结果回传 |
+| 在线练习 | [OJ 面板](../src/OjPanel.tsx)、[OjService](../electron/core/oj.ts) | 校内网页会话、解析、题库与竞赛映射、提交、判题跟踪 |
+| 教学对话 | [TutorPanel](../src/TutorPanel.tsx)、[Tutor](../electron/core/tutor.mts)、[TutorSessions](../electron/core/tutor-sessions.mts) | 附件、证据、流式生成、历史与分支 |
+| 统计与同步 | [LearningSession](../electron/core/learning-session.ts)、[TaskActivity](../electron/core/learning.ts)、[LearningSync](../electron/core/learning-sync.ts) | 账号与任务生命周期、指标计算、本地持久队列与重试 |
+| 服务端与训练 | [接收服务](../server/learning.ts)、[训练导出](../server/learning-export.ts)、[离线分类器](../scripts/train-learning.mjs) | 事务写入、分账号导出、按学习者留出评估 |
 
-## 文件与权限
+## 从保存到崩溃定位
 
-打开工程必须经过原生目录对话框或已授权的最近工程列表。Renderer 只传递相对路径。Workspace 拒绝 `..`、绝对路径、NTFS ADS、Windows 保留设备名、受保护目录及符号链接/junction；读写前解析真实路径并限制在根目录。拒绝二进制、非 UTF-8 与超大文件。删除通过回收站并显示原生确认。
+渲染进程启用上下文隔离和沙箱，关闭 Node 集成。主进程核验 IPC 发送窗口与主框架。工程通过目录选择或最近工程打开，文件操作使用工程内相对路径。Workspace 检查真实路径、符号链接、设备名和目录边界。文件树最多 3,000 项，深度限制 12，单次编译最多 100 个源文件。
 
-保存使用 SHA-256 的读取版本做乐观并发检测，在写入临时文件后再次检查磁盘版本，再 rename 替换原文件。快照记录保存前后的实际内容，每个路径保留 30 份。渲染端串行保存，避免自动保存与手动保存竞争。仍属于单用户桌面应用，不能作为阻挡拥有同用户权限、恶意并发修改文件系统的攻击者的安全边界。
+保存时比对读取时的 SHA-256 与磁盘版本，通过临时文件替换并保留历史。设置、信任列表串行写入，替换成功后再更新内存。clangd 使用编辑器缓冲区提供补全和实时诊断，编译器读取磁盘文件。
 
-## 编译与运行
+首次执行前需要信任工程。RunnerHost 启动独立进程，编译器通过参数数组调用。样例测试使用管道，输入后发送 EOF，默认时限 10 秒，可设为 1 至 60 秒，输出上限 1 MiB。普通运行与 GDB 调试使用独立控制台。GDB 通过 CDT 适配器取得信号和调用栈。定位崩溃时检查工程内栈帧和源码版本，避免把旧异常标在已修改的代码上。进程隔离便于停止和清理任务，本地程序仍以用户权限执行。
 
-编译器从 PATH 或用户选择的绝对路径探测，使用 `spawn(..., { shell: false })` 和独立参数，避免把文件名拼入 shell。临时产物在 userData/builds 中，任务结束清理。运行时 PATH 添加编译器目录以寻找 MinGW 运行库。
+## 从题面到教学回复
 
-默认编译限时 30 秒，启动等待 45 秒。Ctrl+F5 通过自研的 native/console-runner.c 打开独立 Windows 控制台，等待输入不限时。结束后先向 IDE 报告退出码，再等待按键关闭。F5 通过 Eclipse CDT GDB Debug Adapter 启动本机 GDB，调试程序在独立控制台中运行。Runner 在进程暂停时采集实际信号和调用栈。Shift+F5 根据工作区内的栈帧与源码版本定位。IDE 主动停止会终止执行进程树。
+OjService 在主进程维护 Cookie。竞赛题位用于访问竞赛，题库 ID 用于命名文件和关联任务。AI 请求按用户选择附带题面、样例、本人判题结果或本地运行证据。API Key 由 [TutorConfigStore](../electron/core/tutor-config.ts) 通过 Electron safeStorage 保存，切换服务地址时不沿用原密钥。
 
-样例面板右侧“编译运行”使用受控管道，默认 10 秒（设置 1—60 秒），输出总量最多 1 MiB；空输入也发送 EOF，stdout/stderr 分别显示在专用输出区域，可选比较预期答案。它与 F5 人工输入分开，F5 不会注入练习的预置样例，也不会覆盖上次样例输出。普通程序的输出显示在其独立控制台。诊断优先 UTF-8，对中文 Windows 旧 MinGW 输出回退 GB18030；没有行号的驱动/链接器错误也作为诊断显示。
+Pi 对话按工程和 OJ 上下文组织。近期历史回放会保留原始提问内容。普通追问可引用仍在上下文中的相同文件快照。编辑旧问题会分支。修改建议必须能定位到唯一的替换位置，用户查看 Monaco 差异并确认后才能应用。
 
-## 显示与语义补全
+## 从用户操作到样本
 
-窗口支持调整大小，最小 900×600；Electron webContents zoomFactor 实现 75%—150% 整体缩放。界面字号和 Monaco 字号独立保存，Diff 与样例输入/输出跟随代码字号；较窄窗口收起学习侧栏，保留编辑与编译操作。
+1. LearningSession 接收编辑计数、检查阶段、提问和回复事件。任务键来自当前工程文件或 OJ 题库 ID。检测到账号切换或登录失效时，先按原账号保存编辑计数，再清空任务和未完成的检查。迟到的回复不能写入新任务。
+2. TaskActivity 在提问前生成指标。成功回复后的首个同任务动作提供监督标签。模型是否收到新的统计摘要由“启用行为辅导”控制。
+3. Store 维护本机事件日志。登录期间，LearningSync 另将白名单数据排队，发送前再次验证。接收端用事务和唯一键处理重试。训练导出按账号分组，仅保留含有效配对的组。
 
-内置官方 LLVM clangd 23.1.0（Apache-2.0 WITH LLVM-exception）。固定下载 URL 与 SHA-256 保存在 scripts/fetch-clangd.ps1；安装包包含程序、内建头文件与许可，不包含 GCC 编译器。Monaco 注册 C/C++ CompletionItemProvider，通过受限 preload 发送授权相对路径、当前内容和 UTF-16 位置；主进程使用 Content-Length JSON-RPC 帧与 clangd 通信。
-
-服务按工程启动，使用 IDE 已选 GCC/G++、语言标准与工程 include 路径生成 compilationDatabaseChanges。仅允许所检测的驱动参与系统头文件查询。未保存的代码通过 didChange 同步，publishDiagnostics 按文档版本匹配后送入 Monaco 标记与“实时问题”面板。显式编译的诊断来自实际 GCC/G++。
-
-官方资料：https://clangd.llvm.org/installation 、https://clangd.llvm.org/extensions 、https://github.com/clangd/clangd/releases/tag/23.1.0 。
-
-本地执行需要明确工程信任。其权限与用户相同，没有 CPU 配额、内存/磁盘/网络沙箱保证。未来在线判题需接入独立 Judge0 服务，对不可信代码执行资源隔离；本阶段没有将本地 Runner 冒充隔离判题器。
-
-## 桌面安全
-
-`contextIsolation=true`、`nodeIntegration=false`、`sandbox=true`、`webSecurity=true`。preload 仅暴露命名方法，不开放任意 IPC/channel 或 shell。IPC 检查 sender 与主 frame URL；阻止新窗口、导航、webview、权限申请。生产只加载打包 HTML；CSP 禁止外部脚本和网络服务。开发 URL 仅允许未打包模式的固定 loopback 地址。
-
-## 教学 AI
-
-v0.2.0 在桌面侧栏加入教学问答。Electron 主进程通过 Pi AI 和 Pi Agent Core 读取流式响应。API Key 由 Windows 加密存储。代码与选区按用户选择发送。调用模型时，运行上下文可包含真实编译诊断、运行类型、异常、项目调用栈和定位操作。主进程验证源码版本后提供证据。
-
-修改建议工具返回可唯一定位的替换文本。Monaco 用只读对比展示建议，确认应用前再检查编辑器与磁盘版本。独立教师端与自适应教学评估仍是后续模块。
-
-## 后续接入点
-
-将本地事件模型扩展为带 `request_id/source_code_hash/problem_id/policy_version` 的服务 DTO。在线提交走认证业务 API，由后端调度 Judge0；Agent 只依据当前有效提交证据产生建议，修改代码仍需用户确认。教师端、数据库迁移和模型服务独立开发。本阶段没有数据库，所以没有虚构迁移或表结构落地情况。
-
-参考实现约束核验：Electron 官方 Security 文档（https://www.electronjs.org/docs/latest/tutorial/security）、Monaco 包内 API 定义、Windows AllocConsole / CreateProcessW 官方文档（https://learn.microsoft.com/en-us/windows/console/allocconsole）、electron-builder NSIS（https://www.electron.build/nsis/）。
+本地日志、AI 对话、待传队列和服务端记录有各自的保留范围。详见[数据与同步](learning-sync.md)。教师管理端、独立账号签发服务及线上预测模型尚未实现。

@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { learningAckHeader, learningBatchSize, learningUploadUrl, validLearningUpload,
+  type LearningUpload, type UploadedLearningRecord } from '../../shared/learning-upload';
+import type { LearningSyncStatus } from '../../shared/types';
+
+const batchDelayMs = 2_000;
+const editIntervalMs = 5_000;
+type EditGroup = { operatorId: string; startedAt: string; edits: number; inserted: number; deleted: number };
+
+export class LearningSync {
+  private readonly db: DatabaseSync;
+  private queuedEdits?: EditGroup;
+  private editTimer?: ReturnType<typeof setTimeout>;
+  private sendTimer?: ReturnType<typeof setTimeout>;
+  private sending = false;
+  private waitingToRetry = false;
+  private retryMs = batchDelayMs;
+  private closed = false;
+
+  constructor(file: string, private readonly endpoint = learningUploadUrl) {
+    this.db = new DatabaseSync(file);
+    this.db.exec(`PRAGMA busy_timeout=3000;
+      CREATE TABLE IF NOT EXISTS outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        operator_id TEXT NOT NULL,
+        payload TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS outbox_quarantine (
+        id INTEGER PRIMARY KEY,
+        operator_id TEXT NOT NULL,
+        payload TEXT NOT NULL
+      ) STRICT;`);
+    this.schedule(0);
+  }
+
+  status(operatorId: string | null): LearningSyncStatus {
+    if (!operatorId) return { available: true, signedIn: false, pending: 0, retrying: false };
+    const { count, quarantined } = this.db.prepare(`
+      SELECT (SELECT COUNT(*) FROM outbox WHERE operator_id = ?) AS count,
+             (SELECT COUNT(*) FROM outbox_quarantine WHERE operator_id = ?) AS quarantined
+    `).get(operatorId, operatorId)!;
+    const pending = Number(count) + Number(this.queuedEdits?.operatorId === operatorId);
+    return { available: true, signedIn: true, pending, quarantined: Number(quarantined), retrying: pending > 0 && this.waitingToRetry };
+  }
+
+  edit(operatorId: string, inserted: number, deleted: number) {
+    if (this.queuedEdits && this.queuedEdits.operatorId !== operatorId) this.flushEdits();
+    if (!this.queuedEdits) {
+      this.queuedEdits = { operatorId, startedAt: new Date().toISOString(), edits: 0, inserted: 0, deleted: 0 };
+      this.editTimer = setTimeout(() => this.flushEdits(), editIntervalMs);
+    }
+    this.queuedEdits.edits++;
+    this.queuedEdits.inserted += inserted;
+    this.queuedEdits.deleted += deleted;
+  }
+
+  flushEdits() {
+    clearTimeout(this.editTimer);
+    this.editTimer = undefined;
+    if (!this.queuedEdits) return;
+    const { operatorId, startedAt, edits, inserted, deleted } = this.queuedEdits;
+    this.queuedEdits = undefined;
+    this.record(operatorId, { version: 1, kind: 'edits', eventId: randomUUID(), edits, inserted, deleted }, startedAt);
+  }
+
+  record(operatorId: string, record: UploadedLearningRecord, capturedAt = new Date().toISOString()) {
+    const upload: LearningUpload = { operatorId, capturedAt, record };
+    if (!validLearningUpload(upload)) return;
+    try {
+      this.db.prepare('INSERT INTO outbox (operator_id, payload) VALUES (?, ?)').run(operatorId, JSON.stringify(upload));
+      this.schedule();
+    } catch {
+      console.warn('学习同步队列写入失败');
+    }
+  }
+
+  private schedule(delay = batchDelayMs) {
+    if (this.closed || this.sending || this.sendTimer) return;
+    this.sendTimer = setTimeout(() => {
+      this.sendTimer = undefined;
+      void this.send();
+    }, delay);
+  }
+
+  private readBatch() {
+    const rows = this.db.prepare('SELECT id, operator_id, payload FROM outbox ORDER BY id LIMIT ?').all(learningBatchSize);
+    const ids: number[] = [];
+    const records: LearningUpload[] = [];
+    const invalid: number[] = [];
+    for (const row of rows) {
+      let value: unknown;
+      try { value = JSON.parse(String(row.payload)); }
+      catch { value = null; }
+      if (validLearningUpload(value) && value.operatorId === row.operator_id) {
+        ids.push(Number(row.id));
+        records.push(value);
+      } else invalid.push(Number(row.id));
+    }
+    // Preserve unreadable rows locally without letting them block later batches.
+    if (invalid.length) {
+      const where = 'WHERE id IN (' + invalid.map(() => '?').join(',') + ')';
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        this.db.prepare('INSERT INTO outbox_quarantine SELECT id, operator_id, payload FROM outbox ' + where).run(...invalid);
+        this.db.prepare('DELETE FROM outbox ' + where).run(...invalid);
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    return { ids, records, hasMore: rows.length === learningBatchSize };
+  }
+
+  private async send() {
+    this.sending = true;
+    let next: number | undefined;
+    try {
+      const { ids, records, hasMore } = this.readBatch();
+      if (!records.length) {
+        if (hasMore) next = 0;
+        return;
+      }
+      const response = await fetch(this.endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: 1, records }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(12_000),
+      });
+      await response.body?.cancel();
+      if (response.status !== 204 || response.headers.get(learningAckHeader) !== '1') throw new Error('Upload not acknowledged');
+      if (this.closed) return;
+      this.db.prepare(`DELETE FROM outbox WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+      this.waitingToRetry = false;
+      this.retryMs = batchDelayMs;
+      next = 0;
+    } catch {
+      this.waitingToRetry = true;
+      this.retryMs = Math.min(this.retryMs * 2, 60_000);
+      next = this.retryMs;
+    } finally {
+      this.sending = false;
+      if (next !== undefined) this.schedule(next);
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.flushEdits();
+    clearTimeout(this.sendTimer);
+    this.db.close();
+  }
+}

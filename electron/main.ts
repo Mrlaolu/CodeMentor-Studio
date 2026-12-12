@@ -4,6 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashText, Workspace } from './core/workspace';
 import { Store } from './core/store';
+import { activityKey } from './core/learning';
+import { LearningSession } from './core/learning-session';
+import { LearningSync } from './core/learning-sync';
+import { learningStates, type LearningRecord } from '../shared/learning';
+import { learningUploadPath } from '../shared/learning-upload';
 import { detectCompilers, detectDebugger } from './core/runner';
 import { evidenceMatches } from './core/runtime';
 import { RunnerHost } from './core/runner-host';
@@ -22,16 +27,30 @@ let runner: RunnerHost;
 let completion:ClangdService;
 let tutor: Tutor | undefined;
 let tutorConfig: TutorConfigStore;
-const oj = new OjService();
+let learningSync: LearningSync | undefined;
+let learning: LearningSession;
+const oj = new OjService(undefined, account => {
+  learning.reset(account);
+  tutor?.cancelOj();
+});
 let pendingEvidence: Pick<TutorEvidence, 'file' | 'hash' | 'scope' | 'action' | 'sourceHashes'> | undefined;
 let latestEvidence: TutorEvidence | undefined;
 let lastCrashEvidence: TutorEvidence | undefined;
+function recordLearning(record: LearningRecord) {
+  const detail = record.kind === 'sample' ? learningStates[record.state].title
+    : { edit: '编辑代码', check: '执行本地检查', query: '继续追问' }[record.nextAction];
+  void store.event('learning.' + record.kind, detail, undefined, record)
+    .catch(error => console.warn('学习记录写入失败', error.code));
+}
 let dirty = false;
 let closing = false;
 const devURL = !app.isPackaged && process.env.CODEMENTOR_DEV_URL === 'http://127.0.0.1:5173' ? process.env.CODEMENTOR_DEV_URL : undefined;
 const pagePath = path.resolve(__dirname, '../../dist/index.html');
 const profilePath = app.commandLine.getSwitchValue('user-data-dir') || (!app.isPackaged ? process.env.CODEMENTOR_DATA_DIR : undefined);
 if (profilePath) app.setPath('userData', path.resolve(profilePath));
+const learningTestPort = Number(app.commandLine.getSwitchValue('learning-test-port'));
+const learningTestEndpoint = profilePath && Number.isInteger(learningTestPort) && learningTestPort > 0 && learningTestPort <= 65535
+  ? 'http://127.0.0.1:' + learningTestPort + learningUploadPath : undefined;
 const workbenchBackground = { light: '#ffffff', dark: '#191c23' };
 const hasWindowControlsOverlay = process.platform === 'win32' || process.platform === 'linux';
 function windowControlsOverlay(settings: Settings) {
@@ -41,7 +60,7 @@ function windowControlsOverlay(settings: Settings) {
     height: Math.round(44 * settings.uiZoom / 100),
   };
 }
-function validSender(event: IpcMainInvokeEvent) {
+function validSender(event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
   if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
   try { return devURL ? new URL(event.senderFrame.url).origin === devURL : fileURLToPath(event.senderFrame.url) === pagePath; } catch { return false; }
 }
@@ -61,6 +80,7 @@ async function activate(root: string) {
   lastCrashEvidence = undefined;
   completion.stop();
   workspace = next;
+  learning.reset();
   await store.visit(workspace.root);
   await store.event('workspace.open', '打开本地工程');
   return info();
@@ -68,17 +88,8 @@ async function activate(root: string) {
 const command = (value: string) => window.webContents.send('app:command', value);
 function setupIPC() {
   handle('oj:account', () => oj.account());
-  handle('oj:login', async (username, password) => {
-    const account = await oj.login(username, password);
-    tutor?.cancelOj();
-    return account;
-  });
-  handle('oj:logout', async () => {
-    const account = oj.account();
-    const result = oj.logout();
-    if (account !== oj.account()) tutor?.cancelOj();
-    await result;
-  });
+  handle('oj:login', (username, password) => oj.login(username, password));
+  handle('oj:logout', () => oj.logout());
   handle('oj:problems', (page, search) => oj.problems(page, search));
   handle('oj:contests', () => oj.contests());
   handle('oj:contest', async id => {
@@ -139,6 +150,7 @@ function setupIPC() {
   handle('settings', async (s?: Partial<Settings>) => {
     if(!s)return store.value;
     const previous=store.value;const value=await store.update(s);
+    if (!oj.account() && previous.adaptiveTutor !== value.adaptiveTutor) learning.reset();
     window.webContents.setZoomFactor(value.uiZoom/100);
     if (previous.theme !== value.theme) window.setBackgroundColor(workbenchBackground[value.theme]);
     if (hasWindowControlsOverlay && (previous.theme !== value.theme || previous.uiZoom !== value.uiZoom)) {
@@ -222,11 +234,16 @@ function setupIPC() {
     const service = await getTutor().catch(() => { throw new Error('无法加载 Pi，请检查 IDE 安装。'); });
     if (request?.oj !== undefined && !request.oj?.problem) throw new Error('无效的 OJ 教学上下文。');
     const sessions = await getSessions(request?.oj?.problem);
-    if (opened !== workspace || request?.oj && account !== oj.account()) throw new Error('会话已切换，请重新提问。');
+    if (opened !== workspace || account !== oj.account()) throw new Error('会话已切换，请重新提问。');
+    const problem = request.oj && oj.tutorProblem(request.oj.problem);
+    const key = problem ? 'oj:' + (problem.problemId ?? ojProblemKey(problem.ref))
+      : activityKey(request.activityFile ?? request.file);
+    const trace = request.editTurnId ? undefined : learning.tutor(key, request.conversationId);
     await service.ask(request, opened, connection, sessions, event => {
+      if (event.kind === 'done') trace?.reply(event.conversationId);
       if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
     }, request?.includeEvidence === true ? latestEvidence : undefined,
-    request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!));
+    request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!), trace);
   });
   handle('tutor:cancel', async (id: string) => {
     if (typeof id === 'string') (await getTutor()).cancel(id);
@@ -256,6 +273,7 @@ function setupIPC() {
   });
   handle('run:start', async (request: RunRequest) => {
     idle(); const w = current();
+    const account = oj.account();
     if (!store.trusted.has(w.root)) {
       const trust = await dialog.showMessageBox(window, { type: 'warning', title: '信任此工程以本地运行', message: '本地程序拥有与你相同的文件和网络访问权限。', detail: `${w.root}\n\n仅运行你编写或信任的代码。停止和超时不是安全沙箱；陌生代码应交给后续隔离判题服务。`, buttons: ['取消', '信任此工程并继续'], defaultId: 0, cancelId: 0 });
       if (trust.response !== 1) throw new Error('已取消运行，工程尚未获得信任。');
@@ -276,8 +294,9 @@ function setupIPC() {
     idle();
     latestEvidence = undefined;
     pendingEvidence = entry ? { file: entry.path, hash: hashText(normalizeLines(entry.content)), scope: request.mode, action: request.action, sourceHashes } : undefined;
+    if (entry && account === oj.account()) learning.beginCheck(entry.path, request);
     try { await runner.start(w, request, store.value); }
-    catch (error) { pendingEvidence = undefined; throw error; }
+    catch (error) { pendingEvidence = undefined; learning.cancelCheck(); throw error; }
     await store.event('run.start', `${request.action} / ${request.mode}`, request.file);
   });
   handle('run:stdin', (text: string, end: boolean) => runner.input(text, end === true));
@@ -298,14 +317,22 @@ function setupIPC() {
     void store.event('debug.locate-crash', `${frame.file}:${frame.line}`, frame.file).catch(() => {});
     return { frame, failure };
   });
-  handle('events:list', () => store.events());
-  handle('events:clear', () => store.clearEvents());
+  handle('events:list', () => store.events(200));
+  handle('events:sync-status', () => learningSync?.status(oj.account()) ??
+    { available: false, signedIn: Boolean(oj.account()), pending: 0, retrying: false });
+  handle('events:clear', () => { learning.reset(); return store.clearEvents(); });
   handle('events:export', async () => {
     const selected = await dialog.showSaveDialog(window, { title: '导出本地学习记录', defaultPath: 'codementor-events.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (selected.canceled || !selected.filePath) return false;
-    await fs.writeFile(selected.filePath, JSON.stringify(await store.events(), null, 2)); return true;
+    await fs.writeFile(selected.filePath, JSON.stringify(await store.events(Infinity), null, 2)); return true;
   });
   ipcMain.on('editor:dirty', (event, value: boolean) => { if (event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame) dirty = value === true; });
+  ipcMain.on('learning:edit', (event, root, file, inserted, deleted) => {
+    if (!validSender(event) || workspace?.root !== root ||
+        typeof file !== 'string' || !/\.(c|cpp|cc|cxx|h|hpp)$/i.test(file) ||
+        ![inserted, deleted].every(n => Number.isSafeInteger(n) && n >= 0) || !(inserted || deleted)) return;
+    learning.edit(file, inserted, deleted);
+  });
 }
 function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -332,7 +359,13 @@ function menu() {
   ]));
 }
 app.whenReady().then(async () => {
-  store = new Store(app.getPath('userData')); await store.load();
+  store = new Store(app.getPath('userData'), () => {
+    if (window && !window.isDestroyed()) window.webContents.send('learning:updated');
+  });
+  await store.load();
+  try { learningSync = new LearningSync(path.join(store.root, 'learning-outbox.sqlite'), learningTestEndpoint); }
+  catch { console.warn('无法打开学习同步队列'); }
+  learning = new LearningSession(() => store.value, recordLearning, learningSync);
   tutorConfig = new TutorConfigStore(path.join(store.root, 'tutor-config.json'));
   await tutorConfig.load();
   completion=new ClangdService(app.isPackaged?path.join(process.resourcesPath,'clangd/bin/clangd.exe'):path.resolve(__dirname,'../../vendor/clangd_23.1.0/bin/clangd.exe'));
@@ -346,6 +379,7 @@ app.whenReady().then(async () => {
     webPreferences: { zoomFactor: store.value.uiZoom / 100, preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
   });
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
+    learning.onRun(event);
     if (event.kind === 'done') {
       if (pendingEvidence) latestEvidence = {
         ...pendingEvidence, diagnostics: event.diagnostics ?? [], verdict: event.verdict, exitCode: event.exitCode, runtimeFailure: event.runtimeFailure,
@@ -360,7 +394,7 @@ app.whenReady().then(async () => {
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   window.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) tutor?.cancel();
+    if (details.isMainFrame && !details.isSameDocument) { tutor?.cancel(); learning.reset(); }
   });
   window.webContents.session.setPermissionRequestHandler((_wc,_permission,callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -383,4 +417,5 @@ app.whenReady().then(async () => {
   window.show();
 });
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { learningSync?.close(); });
 app.on('before-quit', () => { completion?.stop(); tutor?.cancel(); });

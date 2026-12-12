@@ -339,6 +339,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
         <label>OJ 账号<input aria-label="OJ 账号" placeholder="学号" value={username} onChange={event => setUsername(event.target.value)} autoComplete="off" maxLength={80} required /></label>
         <label>OJ 密码<input aria-label="OJ 密码" placeholder="密码" ref={password} type="password" autoComplete="off" maxLength={256} required /></label>
         <button className="primary" disabled={working} type="submit">登录 OJ</button>
+        <p className="empty-note">登录后，编辑、运行和求助的统计会关联 OJ 账号并自动同步。</p>
         <small>校内 OJ 使用 HTTP。请在可信校园网络中登录。</small>
       </form>}
     <div className="oj-nav-buttons" aria-label="OJ 导航">

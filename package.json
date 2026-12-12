@@ -1,6 +1,6 @@
 {
   "name": "codementor-studio",
-  "version": "0.3.7",
+  "version": "0.3.9",
   "private": true,
   "description": "面向 C/C++ 编程学习的桌面 IDE",
   "author": "CodeMentor Studio contributors",
@@ -10,8 +10,9 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/clean-build.mjs && node scripts/build-native.mjs && tsc -p tsconfig.electron.json && vite build",
     "start": "electron .",
+    "learning:serve": "node dist-electron/server/learning.js",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/build-native.mjs --tests && tsc -p tsconfig.electron.json && tsx --test tests/core.test.ts tests/runner.test.ts tests/clangd.test.ts",
+    "test": "node scripts/build-native.mjs --tests && tsc -p tsconfig.electron.json && tsx --test tests/core.test.ts tests/runner.test.ts tests/clangd.test.ts tests/learning.test.ts",
     "setup:clangd": "powershell -NoProfile -File scripts/fetch-clangd.ps1",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
@@ -59,7 +60,7 @@
     "appId": "cn.codementor.studio",
     "productName": "CodeMentor Studio",
     "directories": {
-      "output": "release/v0.3.7"
+      "output": "release/v0.3.9"
     },
     "files": [
       "dist/**/*",

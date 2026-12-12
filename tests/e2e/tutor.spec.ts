@@ -109,6 +109,10 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     }, project);
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await expect(page.getByRole('tab', { name: 'main.cpp' })).toBeVisible();
+    await page.getByRole('button', { name: '学习记录', exact: true }).click();
+    const tracking = page.getByRole('checkbox', { name: '启用行为辅导' });
+    await expect(tracking).not.toBeChecked();
+    await tracking.check();
     await page.getByRole('button', { name: '教学 AI', exact: true }).click();
     await page.getByRole('button', { name: '配置模型', exact: true }).click();
     await page.getByLabel('API 基础地址').fill(endpoint);
@@ -143,11 +147,18 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     const selected = JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content);
     expect(selected.selection).toEqual({ text: original.trimEnd(), line: 1 });
     expect(selected.question).toBe('这行代码是怎么运行的？');
+    expect(selected.learning).toMatchObject({ state: '回复后直接追问', metrics: { edits: 0, failures: 0 } });
     expect(selected).not.toHaveProperty('code');
     expect(requests.at(-1)!.body.messages.some(message => message.role === 'assistant' && message.content === '第一段回复，已完成')).toBe(true);
 
     await page.getByRole('button', { name: '编译', exact: true }).click();
     await expect(page.locator('.execution-state')).toContainText('编译失败', { timeout: 45000 });
+    await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('// try again');
+    await page.getByRole('button', { name: '编译', exact: true }).click();
+    await expect.poll(async () => (await fs.readFile(path.join(profile, 'events.jsonl'), 'utf8')).split('"type":"run.done"').length - 1).toBe(2);
+    await expect(page.locator('.execution-state')).toContainText('编译失败');
     await ask.fill('/报错');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.getByText('来自编译器的诊断', { exact: true })).toBeVisible();
@@ -155,6 +166,27 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     expect(evidence).toMatchObject({ verdict: 'compile-error', file: 'main.cpp' });
     expect(evidence.diagnostics[0]).toMatchObject({ line: 1, severity: 'error' });
     expect(evidence.diagnostics[0].message).toContain('expected');
+    expect(JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content).learning).toMatchObject({
+      state: '修改后仍遇到失败', metrics: { buildChecks: 2, failures: 2, failedRechecks: 1 },
+    });
+    await expect(page.locator('.event-item').getByText('修改后仍遇到失败', { exact: true })).toBeVisible();
+    const exportPath = path.join(temp, 'learning-export.json');
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as typeof dialog.showSaveDialog;
+    }, exportPath);
+    await page.getByRole('button', { name: '导出 JSON' }).click();
+    await expect.poll(() => fs.readFile(exportPath, 'utf8').catch(() => '')).toContain('"failedRechecks": 1');
+    const exported = JSON.parse(await fs.readFile(exportPath, 'utf8'));
+    expect(exported).toContainEqual(expect.objectContaining({ learning: expect.objectContaining({ nextAction: 'query' }) }));
+    expect(JSON.stringify(exported)).not.toContain('// try again');
+    await tracking.uncheck();
+    await page.getByRole('button', { name: '清除', exact: true }).click();
+    await expect(page.getByText('尚无学习记录')).toBeVisible();
+    await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Shift+Home');
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original);
 
     await expect(page.getByRole('combobox', { name: '提示等级' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '获取提示' })).toHaveCount(0);
@@ -165,6 +197,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     const preview = page.getByRole('button', { name: '预览修改' });
     await expect(preview).toBeVisible();
     expect(requests.at(-1)!.body.tools?.map(tool => tool.function.name)).toEqual(['propose_edit']);
+    expect(JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content)).not.toHaveProperty('learning');
     await preview.click();
     await expect(page.locator('.monaco-diff-editor')).toBeVisible();
     await page.screenshot({ path: 'artifacts/tutor-preview.png' });

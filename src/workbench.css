@@ -152,6 +152,7 @@
 .history-item small { display: block; color: var(--muted); margin-top: 4px; }
 .history-item.selected { background: var(--accent-bg); }
 .event-actions { display: flex; justify-content: space-between; gap: 4px; margin: 8px; }
+.learning-toggle { display: flex; align-items: center; gap: 6px; margin: 12px 8px 0; cursor: pointer; }
 .event-item { display: grid; gap: 4px; border-top: 1px solid var(--line); padding: 8px 12px; overflow-wrap: anywhere; }
 .event-item > small, .event-item > span { color: var(--muted); }
 

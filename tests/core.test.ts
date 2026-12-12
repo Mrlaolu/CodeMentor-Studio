@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Workspace, hashText } from '../electron/core/workspace';
 import { Store } from '../electron/core/store';
+import { TaskActivity } from '../electron/core/learning';
 import type { TutorEvent } from '../shared/types';
 
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
@@ -50,10 +51,12 @@ test('Responses tutor preserves request prefixes and only appends changed code',
   const tutor = new Tutor();
   const sessions = new TutorSessions(root, { cwd: project });
   const connection = { endpoint: 'http://127.0.0.1:' + port + '/v1', protocol: 'openai-responses' as const, model: 'test-model', key: 'fixture-key' };
-  async function ask(question: string, source?: string, conversationId?: string, editTurnId?: string) {
+  async function ask(question: string, source?: string, conversationId?: string, editTurnId?: string, activity?: TaskActivity) {
     const events: TutorEvent[] = [];
     await tutor.ask({ id: randomUUID(), mode: 'chat', question, file: source === undefined ? undefined : file, source, conversationId, editTurnId },
-      ws, connection, sessions, event => events.push(event));
+      ws, connection, sessions, event => events.push(event), undefined, undefined, activity && {
+        observe: () => activity.snapshot(Date.now(), conversationId), sent: () => activity.query(Date.now(), conversationId),
+      });
     const done = events.find(event => event.kind === 'done');
     assert.ok(done, 'Tutor should complete and save the turn');
     return done.conversationId;
@@ -100,6 +103,17 @@ test('Responses tutor preserves request prefixes and only appends changed code',
     { question: 'Edited second question', file, codeRef: 'previous' },
     { question: 'Continue the fork', file, codeRef: 'previous' },
   ]);
+  const activity = new TaskActivity(Date.now(), () => {});
+  activity.edit(Date.now(), 2, 0);
+  const observedId = await ask('With learning context', original, undefined, undefined, activity);
+  activity.reply(Date.now(), observedId, 'sample');
+  await ask('Immediate follow-up', original, observedId, undefined, activity);
+  const [before, after] = requests.slice(-2);
+  assert.deepEqual(after.input.slice(0, before.input.length), before.input);
+  assert.equal(after.prompt_cache_key, before.prompt_cache_key);
+  assert.equal(userMessages(before)[0].learning.state, '已编辑代码');
+  assert.equal(userMessages(after).at(-1).learning.state, '回复后直接追问');
+  assert.equal(userMessages(after).at(-1).codeRef, 'previous');
 });
 
 test('UTF-8 project: create folders, read, save, rename and collect source files', async t => {
@@ -192,6 +206,38 @@ test('settings persist validated values, recent projects and workspace trust', a
   await assert.rejects(() => store.update({ timeoutMs: 0 })); await assert.rejects(() => store.update({ standard: '-bad' as any }));
   await store.update({ recentWorkspaces: ['unapproved'] }); assert.deepEqual(store.value.recentWorkspaces,[project]);
 });
+test('failed settings writes do not grant trust or leak into later queued updates', async t => {
+  const { root, project } = await fixture(t);
+  const store = new Store(root);
+  await store.load();
+  const blocked = path.join(root, 'settings.tmp');
+  await fs.mkdir(blocked);
+  await assert.rejects(store.trust(project));
+  await assert.rejects(store.update({ fontSize: 21 }));
+  assert.equal(store.trusted.has(project), false);
+  assert.equal(store.value.fontSize, 14);
+  await fs.rmdir(blocked);
+  await Promise.all([store.visit(project), store.update({ theme: 'dark' }), store.update({ autoSave: false })]);
+  const restored = new Store(root);
+  await restored.load();
+  assert.deepEqual(restored.value, { ...store.value, theme: 'dark', autoSave: false, recentWorkspaces: [project], fontSize: 14 });
+  assert.equal(restored.trusted.has(project), false);
+});
+
+test('partial and malformed JSONL rows do not hide earlier events or swallow the next append', async t => {
+  const { root } = await fixture(t);
+  const store = new Store(root);
+  const log = path.join(root, 'events.jsonl');
+  await store.event('first', 'ok');
+  await fs.appendFile(log, 'null\n{"time":"x","type":"x","detail":"x","learning":{"kind":"sample"}}\n{"type":');
+  assert.deepEqual((await store.events(1)).map(row => row.type), ['first']);
+  await store.event('second', 'ok');
+  assert.deepEqual((await store.events(Infinity)).map(row => row.type), ['second', 'first']);
+  await fs.appendFile(log, 'x'.repeat(2 * 1024 * 1024) + '\n'.repeat(1000));
+  await store.event('third', 'ok');
+  assert.deepEqual((await store.events(2)).map(row => row.type), ['third', 'second']);
+});
+
 test('damaged settings are preserved for recovery and defaults still load', async t => {
   const { root } = await fixture(t); await fs.writeFile(path.join(root,'settings.json'), '{broken'); const store = new Store(root); await store.load();
   assert.equal(store.value.fontSize,14); assert.ok((await fs.readdir(root)).some(f=>f.startsWith('settings-recovery-')));

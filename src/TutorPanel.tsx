@@ -323,6 +323,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     const request: TutorRequest = {
       id, mode, question: draft, label, conversationId: view.id, editTurnId: editing?.id,
       file: excerpt ? selection?.file : source !== undefined ? file : undefined,
+      activityFile: excerpt ? selection?.file : file,
       source, selection: excerpt, exampleId: ojContext ? undefined : exampleId,
       includeEvidence: hasCurrentRun && (!ojContext || mode === 'diagnostics'),
       oj: ojContext && (mode === 'diagnostics' ? { problem: ojContext.problem } : ojContext),

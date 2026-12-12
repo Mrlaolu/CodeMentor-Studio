@@ -56,10 +56,12 @@ export class OjService {
   private prepared?: { ref: OjProblemRef; form: Form; page: URL; languages: OjLanguage[]; verification?: string };
   private watches = new Map<string, SubmissionWatch>();
   private logs = new Map<number, URL>();
-  private openedProblems = new Map<string, OjTutorContext['problem']>();
+  private openedProblems = new Map<string, OjTutorContext['problem'] & Pick<OjProblem, 'problemId'>>();
   private ownSubmissions = new Map<number, OjSubmission>();
 
-  constructor(base = OJ_HOME) { this.base = new URL(base); }
+  constructor(base = OJ_HOME, private readonly accountChanged?: (account: string | null) => void) {
+    this.base = new URL(base);
+  }
   account() { return this.session.account; }
 
   private url(path: string, query?: Record<string, string>) {
@@ -137,12 +139,14 @@ export class OjService {
   }
 
   private clearSession() {
+    const previous = this.session.account;
     this.session = newSession();
     this.prepared = undefined;
     this.watches.clear();
     this.logs.clear();
     this.openedProblems.clear();
     this.ownSubmissions.clear();
+    if (previous) this.accountChanged?.(null);
   }
 
   async login(username: string, password: string) {
@@ -169,6 +173,7 @@ export class OjService {
       if (account.toLowerCase() !== username.trim().toLowerCase()) throw new Error('登录后显示的账号与输入的账号不一致。');
       session.account = account;
       this.session = session;
+      this.accountChanged?.(account);
       return account;
     } finally { this.changingAccount = false; }
   }
@@ -266,7 +271,7 @@ export class OjService {
       .map(section => `${section.title}\n${section.content.map(statementText).join('').trim()}`).join('\n\n');
     const key = ojProblemKey(ref);
     this.openedProblems.delete(key);
-    this.openedProblems.set(key, { ref, title: title.slice(0, 300), limits: limits.slice(0, 160), statement: statement.slice(0, 7000),
+    this.openedProblems.set(key, { ref, problemId, title: title.slice(0, 300), limits: limits.slice(0, 160), statement: statement.slice(0, 7000),
       samples: samples.slice(0, 3).map(sample => ({ input: sample.input.slice(0, 500), output: sample.output?.slice(0, 500) })) });
     if (this.openedProblems.size > 20) this.openedProblems.delete(this.openedProblems.keys().next().value!);
     return { ref, problemId, title, limits, sections, samples, submittable: Boolean(submission),

@@ -1,39 +1,62 @@
-# 桌面 IPC 契约 v0.1.2
+# 桌面 IPC 与学习服务接口
 
-类型源为 `shared/types.ts`，具体绑定为 `electron/preload.ts` 与 `electron/main.ts`。所有 invoke 返回 `{ok:true,value:T}` 或 `{ok:false,error:string}`，界面统一显示错误。路径是已打开工程内的相对路径，不接受任意绝对路径。
+[架构](architecture.md) · [部署与验收](learning-sync.md)
 
-| preload 方法 | IPC | 作用 |
-|---|---|---|
-| bootstrap | app:bootstrap | 版本与偏好 |
-| openWorkspace(recent?) | workspace:open | 原生目录授权/已授权最近工程 |
-| createProject(exampleId) | workspace:create | 在选择的父目录新建独立示例工程 |
-| tree | workspace:tree | 有界目录树 |
-| readFile(path) | file:read | UTF-8 文本、SHA-256 |
-| saveFile(path,content,expectedHash) | file:save | 并发校验、快照、原子保存 |
-| createEntry(path,directory) | file:create | 排他创建 |
-| renameEntry(path,target) | file:rename | 非覆盖重命名 |
-| trashEntry(path) | file:trash | 确认后回收站删除 |
-| history(path) | file:history | 最近 30 个实际保存版本 |
-| settings(value?) | settings | 读取/白名单验证更新偏好 |
-| compiler | compiler:detect | GCC/G++ 路径与版本 |
-| browseCompiler(kind) | compiler:browse | 原生选择编译器 |
-| completion(request) | completion:request | 授权工程内 C/C++ 文件的语义补全 |
-| completionStatus | completion:status | clangd 路径与真实服务状态 |
-| browseClangd | completion:browse | 原生选择 clangd.exe 并重启服务 |
-| run(request) | run:start | 当前文件/整个工程，build/run/test |
-| stdin(text,end?) | run:stdin | 逐行输入或 EOF |
-| stop | run:stop | 停止活动任务与进程树 |
-| events / exportEvents / clearEvents | events:* | 本地事件查询/原生另存/清除 |
-| quit | app:quit | 已保存后的正常退出 |
+## 桌面调用
 
-`RunRequest`：`{file, mode:'file'|'project', action:'build'|'run'|'test', stdin, expected?, execution?:'console'|'capture', closeInput?:boolean}`。界面 F5 固定使用 console，忽略样例 stdin 并弹出独立控制台。样例面板按钮使用 capture、closeInput=true，即使空输入也发送 EOF；仅勾选比较时使用 test。输入和预期输出各最多 64 KiB。未指定 execution 的内部运行接口保留 capture 兼容性。
+入口为 `window.desktop`。参数与返回类型以 [DesktopAPI](../shared/types.ts) 和 [OjAPI](../shared/oj.ts) 为准，通道映射见 [preload](../electron/preload.ts)，处理逻辑见 [main](../electron/main.ts)。请求响应式方法返回 `Promise<Result<T>>`。成功读取 `value`，失败显示 `error`。事件订阅返回取消订阅函数。
 
-显示偏好：`uiZoom` 为 75—150 整数百分比，主进程应用到 Electron zoomFactor；`uiFontSize` 为 11—18；`fontSize` 为 11—32。`completionEnabled` 为布尔值，`clangdPath` 为空时使用内置模块。更改标准、编译器路径或补全配置会重启 clangd。
+| 模块 | 方法 | 约束与结果 |
+| --- | --- | --- |
+| 应用 | `bootstrap`、`settings`、`openMenu`、`quit`、`onCommand` | 版本、偏好、原生菜单和快捷键命令 |
+| 工程 | `openWorkspace`、`openOjWorkspace`、`tree` | 打开已授权工程或 OJ 练习目录，返回有界目录树 |
+| 文件 | `readFile`、`saveFile`、`createEntry`、`renameEntry`、`copyEntry`、`trashEntry`、`history` | 工程内相对路径。保存需提供预期哈希。删除需确认 |
+| 语言服务 | `completion`、`liveDiagnostics`、`completionStatus`、`browseClangd` | 编辑缓冲区、补全、诊断和服务状态 |
+| 工具链 | `compiler`、`browseCompiler`、`debuggerInfo`、`browseDebugger` | 自动检测或手动选择 GCC、G++、GDB |
+| 运行 | `run`、`stdin`、`stop`、`locateCrash`、`onRun` | 同时一个任务。使用 `run:event` 中的 `done` 判断最终结果 |
+| 教学 AI | `tutorConfig`、`tutorAsk`、`tutorCancel`、`onTutor` | 按请求 ID 关联 `tutor:event`，配置读取仅返回是否已有密钥 |
+| AI 历史 | `tutorHistory`、`tutorOpen`、`tutorArchive`、`tutorArchiveOpen`、`tutorClear` | 区分当前上下文与可访问的历史索引 |
+| 校内 OJ | `oj.account/login/logout`、`oj.problems/contests/contest/problem/image` | 登录后以 OJ 个人页返回的账号为准 |
+| 判题 | `oj.prepare/submit/submissions/follow/details` | 准备表单、确认后提交、跟踪判题、查询个人详情 |
+| 本地事件 | `events`、`exportEvents`、`clearEvents`、`onLearningRecord` | 列表最近 200 条，导出当前保留的全部有效事件，变更后通知重新读取 |
+| 同步状态 | `learningSyncStatus` | 返回队列可用性、登录状态、当前账号待传数、重试状态、可选隔离数 |
+| 单向通知 | `setDirty`、`recordEdit` | 未保存标记、工程与文件定位、插入和删除数量，无返回值 |
 
-`CompletionRequest`：`{file,content,line,column}`，位置从 1 开始，列按 UTF-16 计数；内容最多 2 MiB。返回条目包含 label、insertText、kind、snippet、detail、range 和 sortText。主进程仅代理固定的 LSP 补全流程，不接受任意命令或 LSP 方法。禁用时返回空列表，异常以标准 Result 错误返回，基础代码片段仍可使用。
+`run` 的 `action` 为 `build`、`run`、`test` 或 `debug`，`mode` 为 `file` 或 `project`。控制台交互与管道采集分别使用 `console` 和 `capture`。最终事件可含编译诊断、判定、退出码、耗时及 `runtimeFailure`。
 
-事件 `run:event`：`phase`（compiling/starting/running）、`console`（consolePid/consoleTitle）、`output`（stdout/stderr/system）、`done`（verdict、exitCode、durationMs、diagnostics）。用时包含编译。`app:command` 将原生菜单命令交给 Renderer。`editor:dirty` 用于关闭窗口时保护未保存修改。
+## 学习记录 HTTP v1
 
-`Diagnostic`：`{file,line,column,severity,message}`。没有源位置的链接器/驱动错误仍显示在结果表，使用空文件名和 0 行/列，在界面显示为“—”；原始信息保存在只读日志，不伪造定位。`test` 的 verdict 只针对用户提供的公开样例，允许 passed/wrong-answer，不能当作在线隐藏测试成绩。
+服务只提供健康检查与批量写入。字段定义和运行时校验见 [learning-upload.ts](../shared/learning-upload.ts)，指标见 [learning.ts](../shared/learning.ts)。
 
-当前无 HTTP API、登录令牌、远程模型调用、Judge0 管理密钥或数据库迁移。后续共享业务 API 按原始方案另外实现。
+- `GET /healthz` 返回 200 和 `{"service":"codementor-learning","version":1}`。此请求不验证落库。
+- `POST /v1/learning/batches` 接受 `Content-Type: application/json`，不接受带 Origin 的网页请求。每批 1 至 30 条，正文最多 64 KiB。以下是合成数据示例。
+
+```json
+{
+  "version": 1,
+  "records": [{
+    "operatorId": "demo-A",
+    "capturedAt": "2026-12-12T01:00:00.000Z",
+    "record": {
+      "version": 1,
+      "kind": "edits",
+      "eventId": "fbd8fdf1-6021-4e7b-ab9b-b7828f218ccd",
+      "edits": 2,
+      "inserted": 6,
+      "deleted": 1
+    }
+  }]
+}
+```
+
+账号为去除首尾空白后长度 1 至 80 的字符串，不允许控制字符。时间使用 UTC ISO 字符串，带三位毫秒。每层对象均限制字段，任一记录无效则整批拒绝。`edits` 和 `check` 使用 `eventId`，`sample` 和 `outcome` 使用 `sampleId`。两类 ID 均为小写 UUID v4。
+
+| 返回 | 含义与客户端行为 |
+| --- | --- |
+| 204 且含 `X-CodeMentor-Learning: 1` | 事务提交成功，删除本批队列项。重复键按首次写入保留 |
+| 400 | JSON 或字段校验失败 |
+| 404 | 方法或路径未匹配 |
+| 413 / 415 | 超过字节限制 / 媒体类型或 Origin 不符合要求 |
+| 503 | 处理或写入失败，可稍后重试 |
+
+唯一键是 `(operator_id, kind, record_id)`。仅收到 HTTP 成功状态但没有确认头，客户端也会保留并重试。Origin 过滤无法证明账号归属，服务端当前信任客户端报告的账号。

@@ -64,15 +64,17 @@ export type EditorHandle = {
   text: () => string;
   apply: (expected: string, replacement: string) => boolean;
 };
-export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onPosition, onAttachSelection, handle }: {
+export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onEdit, onPosition, onAttachSelection, handle }: {
   id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; liveDiagnostics: LiveDiagnostic[]; original?: string; proposal?: string;
   onChange: (value: string) => void; onPosition: (line: number, column: number) => void; handle: React.RefObject<EditorHandle | null>;
   onAttachSelection: (code: TutorCodeAttachment) => void;
+  onEdit: (inserted: number, deleted: number) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
+  const editRef = useRef(onEdit); editRef.current = onEdit;
   const onPositionRef = useRef(onPosition); onPositionRef.current = onPosition;
   const attachRef = useRef(onAttachSelection); attachRef.current = onAttachSelection;
   useEffect(() => {
@@ -116,6 +118,7 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
     const active = editor.current;
     const previous = viewStates.get(id); if (previous) active.restoreViewState(previous);
     const fileModel = model;
+    let applyingSuggestion = false;
     handle.current = {
       command: name => { if (name === 'find') void active.getAction('actions.find')?.run(); if (name === 'replace') void active.getAction('editor.action.startFindReplaceAction')?.run(); if (name === 'undo') active.trigger('user', 'undo', null); if (name === 'redo') active.trigger('user', 'redo', null); },
       reveal: (line, column) => { active.setPosition({ lineNumber: line, column }); active.revealLineInCenter(line); active.focus(); },
@@ -123,12 +126,21 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
       apply: (expected, replacement) => {
         if (fileModel.getValue() !== expected) return false;
         fileModel.pushStackElement();
-        fileModel.pushEditOperations([], [{ range: fileModel.getFullModelRange(), text: replacement }], () => null);
+        applyingSuggestion = true;
+        try { fileModel.pushEditOperations([], [{ range: fileModel.getFullModelRange(), text: replacement }], () => null); }
+        finally { applyingSuggestion = false; }
         fileModel.pushStackElement();
         return true;
       },
     };
-    const subscription = model.onDidChangeContent(() => onChangeRef.current(model!.getValue()));
+    const subscription = model.onDidChangeContent(event => {
+      onChangeRef.current(fileModel.getValue());
+      if (!event.isFlush && !applyingSuggestion && language === 'cpp') {
+        let inserted = 0, deleted = 0;
+        for (const change of event.changes) { inserted += change.text.length; deleted += change.rangeLength; }
+        if (inserted || deleted) editRef.current(inserted, deleted);
+      }
+    });
     const cursor = active.onDidChangeCursorPosition(e => onPositionRef.current(e.position.lineNumber, e.position.column));
     const attach = language === 'cpp' && !diff.current ? selectionAction(active, fileModel, path, code => attachRef.current(code)) : undefined;
     active.focus();

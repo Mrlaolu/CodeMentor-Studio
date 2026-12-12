@@ -1,4 +1,5 @@
 import type { OjAPI, OjProblemRef, OjTutorRef } from './oj';
+import type { LearningRecord } from './learning';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; code?: string };
 export interface FileEntry { path: string; name: string; directory: boolean; children?: FileEntry[] }
@@ -6,6 +7,7 @@ export interface FileData { path: string; content: string; hash: string }
 export interface WorkspaceInfo { root: string; name: string; tree: FileEntry[]; trusted: boolean }
 export interface Snapshot { id: string; time: string; hash: string; content: string }
 export interface Settings {
+  adaptiveTutor?: boolean;
   compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
   gdbPath: string;
   uiZoom: number; uiFontSize: number; completionEnabled: boolean; clangdPath: string;
@@ -37,7 +39,8 @@ export interface CompletionRequest { file: string; content: string; line: number
 export interface LiveDiagnostic extends Diagnostic { endLine: number; endColumn: number }
 export interface CompletionItem { label: string; insertText: string; detail?: string; kind?: number; snippet?: boolean; sortText?: string; range?: {startLineNumber:number;startColumn:number;endLineNumber:number;endColumn:number} }
 export interface CompletionStatus { state: 'disabled'|'ready'|'starting'|'missing'|'error'; path: string; message: string }
-export interface LearningEvent { time: string; type: string; file?: string; detail: string }
+export interface LearningEvent { time: string; type: string; file?: string; detail: string; learning?: LearningRecord }
+export interface LearningSyncStatus { available: boolean; signedIn: boolean; pending: number; retrying: boolean; quarantined?: number }
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
 export type TutorMode = 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
 export type HintLevel = 1 | 2 | 3;
@@ -51,6 +54,7 @@ export interface TutorCodeAttachment { file: string; text: string; line?: number
 export interface TutorTurn { id: string; label: string; question: string; mode: TutorMode; reply: string; code?: TutorCodeAttachment }
 export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
+  activityFile?: string;
   id: string;
   mode: TutorMode;
   question: string;
@@ -108,6 +112,9 @@ export interface DesktopAPI {
   stdin(text: string, end?: boolean): Promise<Result<void>>;
   stop(): Promise<Result<void>>;
   events(): Promise<Result<LearningEvent[]>>;
+  learningSyncStatus(): Promise<Result<LearningSyncStatus>>;
+  recordEdit(root: string, file: string, inserted: number, deleted: number): void;
+  onLearningRecord(listener: () => void): () => void;
   exportEvents(): Promise<Result<boolean>>;
   clearEvents(): Promise<Result<void>>;
   quit(): Promise<Result<void>>;

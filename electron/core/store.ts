@@ -1,14 +1,28 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Settings, LearningEvent } from '../../shared/types';
+import type { LearningRecord } from '../../shared/learning';
+import { validLearningRecord } from '../../shared/learning-upload';
 import { compilerMinHeight, panelMin, panelMax } from '../../shared/panels';
 
 export const defaults: Settings = { compilerCpp: '', compilerC: '', gdbPath: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+function parseEvent(line: string): LearningEvent | undefined {
+  let row;
+  try { row = JSON.parse(line); }
+  catch { return; }
+  if (!row || typeof row.time !== 'string' || typeof row.type !== 'string' || typeof row.detail !== 'string' ||
+      (row.file !== undefined && typeof row.file !== 'string')) return;
+  if (row.learning !== undefined && (!validLearningRecord(row.learning) ||
+      !['sample', 'outcome'].includes(row.learning.kind))) return;
+  return row;
+}
+
 export class Store {
   value: Settings = { ...defaults, recentWorkspaces: [] };
   trusted = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
-  constructor(readonly root: string) {}
+  private eventQueue: Promise<void> = Promise.resolve();
+  constructor(readonly root: string, private readonly eventsChanged?: () => void) {}
   async load() {
     await fs.mkdir(this.root, { recursive: true });
     try {
@@ -25,6 +39,10 @@ export class Store {
       output[key] = input[key];
     }
     if (input.autoSave !== undefined) output.autoSave = Boolean(input.autoSave);
+    if (input.adaptiveTutor !== undefined) {
+      if (typeof input.adaptiveTutor !== 'boolean') throw new Error('行为辅导开关无效。');
+      output.adaptiveTutor = input.adaptiveTutor;
+    }
     if (input.fontSize !== undefined) { if (!Number.isInteger(input.fontSize) || input.fontSize < 11 || input.fontSize > 32) throw new Error('编辑器字号范围为 11—32。'); output.fontSize = input.fontSize; }
     if (input.uiZoom !== undefined) { if (!Number.isInteger(input.uiZoom) || input.uiZoom < 75 || input.uiZoom > 150) throw new Error('界面缩放范围为 75%—150%。'); output.uiZoom = input.uiZoom; }
     if (input.uiFontSize !== undefined) { if (!Number.isInteger(input.uiFontSize) || input.uiFontSize < 11 || input.uiFontSize > 18) throw new Error('界面字号范围为 11—18。'); output.uiFontSize = input.uiFontSize; }
@@ -45,29 +63,73 @@ export class Store {
     if (input.theme !== undefined) { if (!['dark', 'light'].includes(input.theme)) throw new Error('无效主题。'); output.theme = input.theme; }
     return output;
   }
-  async update(input: Partial<Settings>) { this.value = { ...this.value, ...this.validate(input) }; await this.persist(); return this.value; }
-  async visit(root: string) { this.value.recentWorkspaces = [root, ...this.value.recentWorkspaces.filter(p => p !== root)].slice(0, 10); await this.persist(); }
-  async trust(root: string) { this.trusted.add(root); await this.persist(); }
-  private persist() {
-    const content = JSON.stringify({ settings: this.value, trusted: [...this.trusted] }, null, 2);
+  async update(input: Partial<Settings>) {
+    const changes = this.validate(input);
+    return this.persist(settings => Object.assign(settings, changes));
+  }
+  async visit(root: string) {
+    await this.persist(settings => {
+      settings.recentWorkspaces = [root, ...settings.recentWorkspaces.filter(p => p !== root)].slice(0, 10);
+    });
+  }
+  async trust(root: string) {
+    await this.persist((_settings, trusted) => trusted.add(root));
+  }
+  private persist(change: (settings: Settings, trusted: Set<string>) => void) {
     const next = this.queue.then(async () => {
+      const settings = { ...this.value };
+      const trusted = new Set(this.trusted);
+      change(settings, trusted);
+      const content = JSON.stringify({ settings, trusted: [...trusted] }, null, 2);
       const temp = path.join(this.root, 'settings.tmp');
       await fs.writeFile(temp, content);
       await fs.rename(temp, path.join(this.root, 'settings.json'));
+      this.value = settings;
+      this.trusted = trusted;
+      return settings;
     });
-    this.queue = next.catch(() => {}); return next;
+    this.queue = next.then(() => {}, () => {});
+    return next;
   }
-  async event(type: string, detail: string, file?: string) {
-    const row: LearningEvent = { time: new Date().toISOString(), type, detail, ...(file ? { file } : {}) };
+  private enqueueEvent(write: () => Promise<void>) {
+    const next = this.eventQueue.then(write).then(() => this.eventsChanged?.());
+    this.eventQueue = next.catch(() => {});
+    return next;
+  }
+  event(type: string, detail: string, file?: string, learning?: LearningRecord) {
+    const row: LearningEvent = { time: new Date().toISOString(), type, detail, ...(file ? { file } : {}), learning };
+    return this.enqueueEvent(() => this.appendEvent(row));
+  }
+  private async appendEvent(row: LearningEvent) {
     const target = path.join(this.root, 'events.jsonl');
-    // Keep metadata only. Code and stdin are never written into learning events.
-    const size = await fs.stat(target).then(s => s.size, () => 0);
-    if (size > 2 * 1024 * 1024) { const rows = (await fs.readFile(target, 'utf8')).trim().split('\n').slice(-1000); await fs.writeFile(target, rows.join('\n') + '\n'); }
-    await fs.appendFile(target, JSON.stringify(row) + '\n');
+    const line = JSON.stringify(row) + '\n';
+    const file = await fs.open(target, 'a+');
+    try {
+      const { size } = await file.stat();
+      if (size <= 2 * 1024 * 1024) {
+        // A crash can leave the previous row without its final newline.
+        const tail = Buffer.alloc(1);
+        if (size) await file.read(tail, 0, 1, size - 1);
+        await file.appendFile(size && tail[0] !== 10 ? '\n' + line : line);
+        return;
+      }
+    } finally {
+      await file.close();
+    }
+    const rows = (await fs.readFile(target, 'utf8')).trimEnd().split('\n').slice(-1000);
+    await fs.writeFile(target + '.tmp', rows.join('\n') + '\n' + line);
+    await fs.rename(target + '.tmp', target);
   }
-  async events(): Promise<LearningEvent[]> {
+  async events(limit = 200): Promise<LearningEvent[]> {
+    await this.eventQueue;
     const raw = await fs.readFile(path.join(this.root, 'events.jsonl'), 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
-    return raw.trim().split('\n').filter(Boolean).map(s => JSON.parse(s) as LearningEvent).slice(-200).reverse();
+    const lines = raw.split('\n');
+    const result: LearningEvent[] = [];
+    for (let i = lines.length - 1; i >= 0 && result.length < limit; i--) {
+      const row = lines[i] && parseEvent(lines[i]);
+      if (row) result.push(row);
+    }
+    return result;
   }
-  async clearEvents() { await fs.writeFile(path.join(this.root, 'events.jsonl'), ''); }
+  clearEvents() { return this.enqueueEvent(() => fs.writeFile(path.join(this.root, 'events.jsonl'), '')); }
 }

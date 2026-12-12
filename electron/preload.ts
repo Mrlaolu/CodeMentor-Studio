@@ -47,8 +47,15 @@ const api: DesktopAPI = {
   locateCrash: frameIndex => invoke('run:locate-crash', frameIndex),
   stdin: (text,end) => invoke('run:stdin', text,end), stop: () => invoke('run:stop'),
   events: () => invoke('events:list'), exportEvents: () => invoke('events:export'), clearEvents: () => invoke('events:clear'),
+  learningSyncStatus: () => invoke('events:sync-status'),
   quit: () => invoke('app:quit'),
   setDirty: dirty => ipcRenderer.send('editor:dirty', dirty),
+  recordEdit: (root, file, inserted, deleted) => ipcRenderer.send('learning:edit', root, file, inserted, deleted),
+  onLearningRecord: listener => {
+    const updated = () => listener();
+    ipcRenderer.on('learning:updated', updated);
+    return () => ipcRenderer.removeListener('learning:updated', updated);
+  },
   onRun: listener => { const wrapped = (_: unknown, e: RunEvent) => listener(e); ipcRenderer.on('run:event', wrapped); return () => ipcRenderer.removeListener('run:event', wrapped); },
   onCommand: listener => { const wrapped = (_: unknown, command: string) => listener(command); ipcRenderer.on('app:command', wrapped); return () => ipcRenderer.removeListener('app:command', wrapped); },
 };

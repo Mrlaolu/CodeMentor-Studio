@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { OJ_HOME, type OjTutorContext } from '../../shared/oj';
 import { normalizeLines } from '../../shared/tutor';
+import { learningUploadUrl } from '../../shared/learning-upload';
 
 test('OJ submits the editor buffer and sends only the selected problem and own verdict to the tutor', async () => {
   const account = 'student-test';
@@ -113,13 +114,14 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key !== 'ELECTRON_RUN_AS_NODE' && value !== undefined)) as Record<string, string>;
     const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;
     app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), `--user-data-dir=${data}`], env });
-    await app.evaluate((_, { host, redirectTo }) => {
+    await app.evaluate((_, { host, redirectTo, uploadUrl }) => {
       const originalFetch = globalThis.fetch;
       globalThis.fetch = (input, init) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.href === uploadUrl) return Promise.resolve(new Response(null, { status: 204, headers: { 'X-CodeMentor-Learning': '1' } }));
         return originalFetch(url.origin === host ? redirectTo + url.pathname + url.search : input, init);
       };
-    }, { host: new URL(OJ_HOME).origin, redirectTo: fixtureOrigin });
+    }, { host: new URL(OJ_HOME).origin, redirectTo: fixtureOrigin, uploadUrl: learningUploadUrl });
     const page = await app.firstWindow();
     await page.getByRole('button', { name: '校内 OJ', exact: true }).click();
     await expect(page.getByRole('button', { name: /1000 Practice A/ })).toBeVisible();

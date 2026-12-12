@@ -6,6 +6,7 @@ import type { Diagnostic, RunEvent, RunRequest, RuntimeFailure, RuntimeFrame, Tu
 import type { OjTutorContext } from '../../shared/oj.js';
 import { examples } from '../../shared/examples.js';
 import { maxTutorSource, normalizeLines, uniqueEdit } from '../../shared/tutor.js';
+import { learningStates, type LearningSample } from '../../shared/learning.js';
 import { hashText, type Workspace } from './workspace.js';
 import { evidenceMatches } from './runtime.js';
 import type { TutorSessions } from './tutor-sessions.mjs';
@@ -108,15 +109,22 @@ export class Tutor {
   cancelOj() { if (this.active?.oj) this.cancel(); }
 
   async ask(request: TutorRequest, workspace: Workspace | null, connection: Connection, sessions: TutorSessions,
-    emit: (event: TutorEvent) => void, evidence?: TutorEvidence, getOjContext?: () => Promise<OjTutorContext>) {
+    emit: (event: TutorEvent) => void, evidence?: TutorEvidence, getOjContext?: () => Promise<OjTutorContext>,
+    learning?: { includeInPrompt?: boolean; observe: () => LearningSample | undefined; sent: (sample: LearningSample) => void }) {
     if (this.active) throw new Error('已有 AI 请求正在处理。');
     const controller = new AbortController();
     const task = { id: request?.id, controller, oj: request?.oj !== undefined };
     this.active = task;
     const timeout = setTimeout(() => controller.abort('timeout'), 90_000);
     try {
-      const { system, context } = await prepare(request, workspace, evidence, getOjContext);
+      const prepared = await prepare(request, workspace, evidence, getOjContext);
       if (controller.signal.aborted) return emit({ id: task.id, kind: 'cancelled' });
+      const sample = learning?.observe();
+      const promptSample = learning?.includeInPrompt === false ? undefined : sample;
+      const context = { ...prepared.context, learning: promptSample && {
+        state: learningStates[promptSample.state].title, metrics: promptSample.metrics, lastVerdict: promptSample.lastVerdict, guidance: learningStates[promptSample.state].guidance,
+      } };
+      const system = prepared.system + (promptSample ? '\nlearning 是当前任务可观察到的操作摘要。结合它调整解释的具体程度，以学生当前问题和提示等级为先。不要推断动机或评判学生。' : '');
       const referencePrompt = request.mode === 'chat' && context.code !== undefined
         ? JSON.stringify({ ...context, code: undefined, codeRef: 'previous' }) : undefined;
       const conversation = sessions.prepare(request, JSON.stringify(context), referencePrompt);
@@ -200,7 +208,10 @@ export class Tutor {
         reply += delta;
         if (delta) emit({ id: request.id, kind: 'delta', text: delta });
       });
-      try { await agent.prompt(conversation.prompt); }
+      try {
+        if (sample) learning?.sent(sample);
+        await agent.prompt(conversation.prompt);
+      }
       finally {
         unsubscribe();
         controller.signal.removeEventListener('abort', onAbort);

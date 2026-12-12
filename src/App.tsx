@@ -4,13 +4,14 @@ import Editor, { disposeModels, setEditorTheme, type EditorHandle } from './Edit
 import ExplorerMenu from './ExplorerMenu';
 import OjPanel, { type OjView } from './OjPanel';
 import PanelDivider from './PanelDivider';
+import LearningPanel from './LearningPanel';
 import SampleOutput from './SampleOutput';
 import TutorPanel, { type OjTutorDraft, type ProposedEdit } from './TutorPanel';
 import { ojVerdict, type OjSubmission } from '../shared/oj';
 import { compilerMinHeight, panelLayout, panelMin, type PanelName } from '../shared/panels';
 import { normalizeLines, uniqueEdit } from '../shared/tutor';
 import { examples } from '../shared/examples';
-import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LearningEvent, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, TutorCodeAttachment, WorkspaceInfo } from '../shared/types';
+import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, FileEntry, LiveDiagnostic, Result, RunEvent, RunRequest, RuntimeFailure, Settings, Snapshot, ToolInfo, TutorCodeAttachment, WorkspaceInfo } from '../shared/types';
 
 const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
@@ -124,7 +125,7 @@ export default function App() {
   const [completionInfo,setCompletionInfo]=useState<CompletionStatus>({state:'starting',path:'',message:'正在检查 clangd'});
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [events, setEvents] = useState<LearningEvent[]>([]);
+  const [eventRevision, refreshEvents] = useState(0);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState('');
   const editor = useRef<EditorHandle | null>(null);
@@ -167,7 +168,6 @@ export default function App() {
     const tree = unwrap(await api.tree());
     setWorkspace(current => current && current.root === root ? { ...current, tree } : current);
   };
-  const loadEvents = async () => setEvents(unwrap(await api.events()));
   const detect = async () => {
     setCompilerChecking(true);
     try {
@@ -230,7 +230,7 @@ export default function App() {
     }, 300);
     return () => { current = false; clearTimeout(timer); };
   }, [sourceFile, active?.content, workspace?.root, settings.completionEnabled, settings.clangdPath, settings.standard, settings.compilerCpp, settings.compilerC]);
-  useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); if (sidebar === 'events') void attempt(loadEvents); }, [sidebar, activePath, saving, result]);
+  useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
   useEffect(() => { if (settings.autoSave && dirtyCount) { const timer = setTimeout(() => void attempt(() => saveAll(false)), 1100); return () => clearTimeout(timer); } }, [tabs, settings.autoSave]);
   useEffect(() => { setSnapshot(null); setPreview(null); }, [activePath, workspace?.root]);
@@ -539,7 +539,7 @@ export default function App() {
       </nav>
       <aside className="explorer" id="workbench-explorer">
         {sidebar === 'oj' ? <div className="oj-navigator" ref={setOjNavigator} /> :
-          <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') await loadEvents(); })}><RefreshCw size={13} /></button></div>}
+          <div className="panel-heading"><span>{sidebar === 'files' ? '资源管理器' : sidebar === 'history' ? '版本历史' : '学习记录'}</span><button className="icon-button" aria-label="刷新面板" onClick={() => void attempt(async () => { if (sidebar === 'files' && workspace) await refreshTree(); if (sidebar === 'history' && activePath) setHistory(unwrap(await api.history(activePath))); if (sidebar === 'events') refreshEvents(n => n + 1); })}><RefreshCw size={13} /></button></div>}
         {sidebar === 'files' && <>
           {workspace ? <>
             <div className="project-caption" onContextMenu={event => showFileMenu(event)}><ChevronDown size={13} /><span title={workspace.root}>{workspace.name}</span><span className="spacer" /><button aria-label="新建文件" title="新建文件" disabled={busy} onClick={() => newModal('new')}><FilePlus2 size={14} /></button><button aria-label="新建文件夹" title="新建文件夹" disabled={busy} onClick={() => newModal('folder')}><FolderPlus size={14} /></button></div>
@@ -553,7 +553,9 @@ export default function App() {
           </div>}
         </>}
         {sidebar === 'history' && <div className="sidebar-scroll"><p className="empty-note">{activePath || '先打开一个文件'}<br />每个文件保留最近 30 个保存版本。</p>{history.length ? history.map((s,i) => <button key={s.id} className={`history-item ${snapshot?.id === s.id ? 'selected' : ''}`} onClick={() => setSnapshot(s)}><History size={14} /><span>{new Date(s.time).toLocaleString('zh-CN')}<small>{s.hash.slice(0,8)} {i === 0 ? '· 最近保存' : ''}</small></span></button>) : <div className="empty-note">保存代码修改后，可在此对比历史版本。</div>}</div>}
-        {sidebar === 'events' && <div className="sidebar-scroll"><p className="empty-note">仅记录本机操作元数据，可导出或清除。不会上传代码。</p><div className="event-actions"><button className="secondary" onClick={() => void attempt(async () => { if (unwrap(await api.exportEvents())) notify('学习记录已导出'); })}>导出 JSON</button><button onClick={() => void attempt(async () => { unwrap(await api.clearEvents()); await loadEvents(); notify('本地学习记录已清除'); })}>清除</button></div>{events.map((e,i) => <div className="event-item" key={i}><small>{new Date(e.time).toLocaleTimeString('zh-CN')}</small><strong>{e.type}</strong><span>{e.detail}</span>{e.file && <code>{e.file}</code>}</div>)}{!events.length && <p className="empty-note">尚无学习记录</p>}</div>}
+        {sidebar === 'events' && <LearningPanel api={api} enabled={Boolean(settings.adaptiveTutor)}
+          onToggle={adaptiveTutor => void attempt(() => updateSettings({ adaptiveTutor }))} notify={notify}
+          revision={eventRevision} accountRevision={ojAccountRevision} />}
       </aside>
       {divider('explorerWidth', '调整左侧栏宽度', 'workbench-explorer')}
       <main className="main-workbench">
@@ -565,6 +567,7 @@ export default function App() {
             {snapshot && <div className="diff-banner"><History size={14} /><span>左：{new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码</span><span className="spacer" /><button onClick={() => setModal({ type: 'restore', content: snapshot.content })}>还原到编辑器</button><button aria-label="关闭版本对比" onClick={() => setSnapshot(null)}><X size={14} /></button></div>}
             {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
             <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={evidenceStale ? [] : diagnostics} liveDiagnostics={liveDiagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor}
+              onEdit={(inserted, deleted) => api.recordEdit(workspace!.root, active.path, inserted, deleted)}
               onAttachSelection={code => { setCodeDraft({ root: workspace!.root, code }); setTutorOpen(true); setStudyTab('ai'); }} />
           </> : <div className="welcome">
             <div className="welcome-action">
