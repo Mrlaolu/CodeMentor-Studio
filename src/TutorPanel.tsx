@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bot, CodeXml, CornerDownLeft, Diff, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
-import type { DesktopAPI, Settings, TutorCodeAttachment, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn } from '../shared/types';
+import { ArrowLeft, Bot, CodeXml, CornerDownLeft, Diff, Gauge, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
+import type { DesktopAPI, Settings, TutorCodeAttachment, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn, TutorUsage } from '../shared/types';
 import { ojProblemKey, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource, tutorCode } from '../shared/tutor';
 import TutorHistory from './TutorHistory';
@@ -16,6 +16,32 @@ function CodeAttachment({ code, theme }: { code: TutorCodeAttachment; theme: Set
   return <details className="tutor-attachment" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary title={codeLabel(code)}>{codeLabel(code)}</summary>
     {expanded && <pre><Suspense fallback={<code>{code.text}</code>}><TutorCode text={code.text} language="cpp" theme={theme} /></Suspense></pre>}
+  </details>;
+}
+
+const tokenCount = new Intl.NumberFormat('zh-CN');
+
+function TokenStats({ usage }: { usage: TutorUsage }) {
+  const { input, output, reasoning, tokensPerSecond } = usage;
+  return <div className="tutor-usage" role="group" aria-label="本轮 Token 统计">
+    <span title="平均速率按输出 Token 数除以本轮请求耗时计算，包含等待时间">
+      <Gauge size={13} aria-hidden="true" />{tokensPerSecond?.toFixed(1) ?? '—'} tok/s
+    </span>
+    <span title="输入 Token 包含命中缓存的部分">输入 <b>{tokenCount.format(input)}</b></span>
+    <span title="思考 Token 已计入输出">思考 <b>{reasoning === undefined ? '—' : tokenCount.format(reasoning)}</b></span>
+    <span title="输出 Token 总数，包含思考">输出 <b>{tokenCount.format(output)}</b></span>
+  </div>;
+}
+
+function ThinkingSummary({ text, active }: { text: string; active: boolean }) {
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active && content.current) content.current.scrollTop = content.current.scrollHeight;
+  }, [active, text]);
+
+  return <details className="tutor-thinking" open={active}>
+    <summary>{active ? '正在思考…' : '思考摘要'}</summary>
+    <div ref={content}>{text}</div>
   </details>;
 }
 
@@ -138,13 +164,20 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     const unsubscribe = api.onTutor(event => {
       const request = pending.current;
       if (request?.id !== event.id) return;
-      if (event.kind === 'delta') {
+      if (event.kind === 'sandbox') {
         updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn =>
-          turn.id === event.id ? { ...turn, reply: turn.reply + event.text } : turn) }));
+          turn.id === event.id ? { ...turn, checks: event.checks } : turn) }));
+        return;
+      }
+      if (event.kind === 'delta' || event.kind === 'thinking') {
+        const field = event.kind === 'delta' ? 'reply' : 'thinking';
+        updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn =>
+          turn.id === event.id ? { ...turn, [field]: (turn[field] ?? '') + event.text } : turn) }));
         return;
       }
       if (event.kind !== 'done') {
-        endFailed(request, event.kind === 'error' ? event.message : undefined);
+        if (event.kind === 'error') endFailed(request, event.message, event.usage);
+        else endFailed(request);
         return;
       }
       pending.current = null;
@@ -153,7 +186,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         ? { file: request.file, base: request.source, suggestion: event.suggestion }
         : undefined;
       updateView(request.scope, current => ({ id: event.conversationId, turns: current.turns.map(turn =>
-        turn.id === event.id ? { ...turn, id: event.turnId, state: 'done', edit } : turn) }));
+        turn.id === event.id ? { ...turn, id: event.turnId, state: 'done', edit, usage: event.usage } : turn) }));
     });
     return () => {
       unsubscribe();
@@ -166,7 +199,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     if (open && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
   }, [open, historyOpen, view]);
 
-  function endFailed(request: Pending, message?: string) {
+  function endFailed(request: Pending, message?: string, usage?: TutorUsage) {
     pending.current = null;
     setRunning(false);
     if (request.restore) {
@@ -182,7 +215,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
       return;
     }
     updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn => turn.id === request.id
-      ? { ...turn, state: message ? 'error' : 'cancelled', error: message } : turn) }));
+      ? { ...turn, state: message ? 'error' : 'cancelled', error: message, usage } : turn) }));
   }
 
   function closeHistory() {
@@ -395,13 +428,23 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
             <div className="tutor-question">{turn.label}</div>
           </div>
           {turn.code && <CodeAttachment code={turn.code} theme={theme} />}
+          {turn.checks?.map((check, index) => <details key={index} className="tutor-attachment tutor-check">
+            <summary>C11 沙盒 · {{ compile: 'GCC 编译', run: '编译运行', debug: 'GDB 调试' }[check.mode]}
+              {check.line ? ' · 第 ' + check.line + ' 行' : ''} · {check.result ? '查看记录' : turn.state === 'streaming' ? '执行中…' : '已停止'}</summary>
+            {check.code ? <pre>{'测试代码\n' + check.code}</pre> : <pre>使用本轮代码附件</pre>}
+            {check.stdin && <pre>{'输入\n' + check.stdin}</pre>}
+            {check.result && <pre>{check.result}</pre>}
+          </details>)}
+          {turn.thinking && <ThinkingSummary text={turn.thinking} active={turn.state === 'streaming' && !turn.reply} />}
           {turn.reply && <Suspense fallback={<div className="tutor-reply">{turn.reply}</div>}>
             <TutorReply text={turn.reply} theme={theme} />
           </Suspense>}
-          {turn.state === 'streaming' && <small role="status">{turn.reply ? '正在接收…' : '等待模型回复…'}</small>}
+          {turn.state === 'streaming' && !turn.checks?.some(check => !check.result) && (turn.reply || !turn.thinking) &&
+            <small role="status">{turn.reply ? '正在接收…' : '等待模型回复…'}</small>}
           {turn.state === 'cancelled' && <small>已停止生成</small>}
           {turn.error && <div className="tutor-error" role="alert">{turn.error}</div>}
           {turn.edit && <div className="tutor-edit-card"><p>{turn.edit.suggestion.explanation || '模型提出一处局部修改。'}</p><button className="secondary" disabled={turn.edit.file !== file} onClick={() => onPreview(turn.edit!)}><Diff size={14} />预览修改</button></div>}
+          {turn.usage && <TokenStats usage={turn.usage} />}
         </div>)}
       </div>
       {archived ? <div className="tutor-compose muted">回到原工程或原 OJ 题目后可继续这段对话。</div> : <div className="tutor-compose">

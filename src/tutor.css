@@ -92,6 +92,33 @@
   background: var(--accent-bg);
 }
 .tutor-reply { padding: 4px 0; }
+.tutor-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  user-select: text;
+}
+.tutor-usage span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.tutor-usage span:first-child { color: var(--accent); }
+.tutor-usage b { font-weight: 500; color: var(--text); }
+.tutor-thinking { color: var(--muted); font-size: .94em; min-width: 0; }
+.tutor-thinking summary { cursor: pointer; width: fit-content; padding: 3px 0; }
+.tutor-thinking summary:hover, .tutor-thinking[open] summary { color: var(--accent); }
+.tutor-thinking > div {
+  margin-top: 4px;
+  border-inline-start: 2px solid var(--accent-border);
+  padding: 0 10px;
+  max-height: min(14em, 32vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  user-select: text;
+}
 .tutor-markdown { min-width: 0; overflow-x: auto; white-space: normal; }
 .tutor-markdown > :first-child { margin-top: 0; }
 .tutor-markdown > :last-child { margin-bottom: 0; }
@@ -133,6 +160,8 @@
 .tutor-editing { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: var(--muted); font-size: .92em; }
 .tutor-editing button { flex: none; color: var(--accent); }
 .tutor-actions { justify-content: space-between; }
+.tutor-attachment.tutor-check { align-self: flex-start; }
+.tutor-check pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tutor-form {
   display: grid;
   gap: 3px;

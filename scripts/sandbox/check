@@ -1,0 +1,21 @@
+#!/bin/sh
+export PATH=/bin:/usr/bin HOME=/work LC_ALL=C
+cd /work || exit 1
+ulimit -c 0
+ulimit -f 8192
+ulimit -n 64
+ulimit -v 131072
+ulimit -t 25
+echo '==GCC=='
+timeout -s KILL 12 gcc -std=c11 -static -fno-pie -no-pie -pedantic-errors -O0 -g -Wall -Wextra main.c -o program -lm 2>&1 || exit $?
+case "$(cat /mode)" in
+    compile) exit 0 ;;
+    run)
+        echo '==RUN=='
+        ulimit -t 3
+        exec timeout -s KILL 4 ./program < input 2>&1 ;;
+    debug)
+        echo '==GDB=='
+        exec timeout -s KILL 35 gdb -q -nx -batch -iex 'set auto-load off' -x /debug.gdb ./program < input 2>&1 ;;
+    *) exit 1 ;;
+esac

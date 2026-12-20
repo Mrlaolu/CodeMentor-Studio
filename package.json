@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/build-native.mjs --tests && tsc -p tsconfig.electron.json && tsx --test tests/core.test.ts tests/runner.test.ts tests/clangd.test.ts tests/learning.test.ts",
     "setup:clangd": "powershell -NoProfile -File scripts/fetch-clangd.ps1",
+    "setup:sandbox": "python scripts/setup-sandbox.py",
+    "test:sandbox": "tsc -p tsconfig.electron.json && node --test tests/sandbox.test.mjs",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
     "package": "npm run build && electron-builder --win nsis --x64",
@@ -38,7 +40,8 @@
     "rehype-katex": "7.0.1",
     "remark-gfm": "4.0.1",
     "remark-math-extended": "6.1.1",
-    "tough-cookie": "6.1.0"
+    "tough-cookie": "6.1.0",
+    "v86": "0.5.494"
   },
   "overrides": {
     "dompurify": "3.4.17"
@@ -69,6 +72,11 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "vendor/sandbox",
+        "to": "sandbox",
+        "filter": ["root.cpio", "kernel", "seabios.bin", "vgabios.bin"]
+      },
       {
         "from": "THIRD_PARTY_NOTICES.md",
         "to": "THIRD_PARTY_NOTICES.md"

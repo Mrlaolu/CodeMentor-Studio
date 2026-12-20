@@ -189,6 +189,8 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await tutor.getByRole('button', { name: '发送', exact: true }).click();
     await expect(tutor.getByLabel('AI 对话')).toContainText('已收到教学上下文。');
     const worksheetContext = readContext(0);
+    expect(modelRequests[0][0].content).toContain('只用 C 语言（ISO C11）');
+    expect(modelRequests[0][0].content).toContain('gcc -std=c11');
     expect(worksheetContext.oj?.problem).toMatchObject({
       ref: { contestId: 502, index: 0 }, title: 'Practice A',
       limits: expect.stringContaining('32 MB'), statement: expect.stringContaining('Compute a + b.'),
@@ -230,6 +232,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await tutor.getByRole('button', { name: '发送', exact: true }).click();
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
     const judgedContext = readContext(1);
+    expect(modelRequests[1][0].content).toContain('gcc -std=c11');
     expect(judgedContext.code).toBeUndefined();
     expect(judgedContext.codeRef).toBe('previous');
     expect(modelRequests[1][1]).toEqual(modelRequests[0][1]);
@@ -252,6 +255,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(1);
     expect(readContext(2).oj).toBeUndefined();
     expect(readContext(2).code).toBeUndefined();
+    expect(modelRequests[2][0].content).toContain('gcc -std=c11');
     expect(modelRequests[2].map(entry => entry.role)).toEqual(['system', 'user']);
     await expect(tutor.getByRole('button', { name: '历史对话' })).toBeEnabled();
     const scopes = await page.evaluate(async () => ({

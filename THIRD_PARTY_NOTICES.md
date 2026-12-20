@@ -4,6 +4,8 @@ CodeMentor Studio 将成熟编辑器与桌面运行时集成为 C/C++ 教学 IDE
 
 | 组件 | 固定版本 | License | 实际作用 / 上游 |
 |---|---|---|---|
+| v86 | 0.5.494 | BSD-2-Clause | C11 沙盒的 x86 模拟器。https://github.com/copy/v86 |
+| Alpine Linux x86、SeaBIOS、VGA BIOS | 3.22 分支及 v86 3d290f2 固件 | 各组件分别授权 | 沙盒内核、GCC、GDB、运行库及固件。组件记录见 docs/licenses/sandbox-packages.txt |
 | Electron | 45.0.0 | MIT；内含 Chromium/Node 的第三方许可 | 桌面窗口、原生对话框、受限 IPC；https://github.com/electron/electron |
 | React / React DOM | 19.3.1 | MIT | 界面状态与渲染；https://github.com/facebook/react |
 | Monaco Editor | 0.57.0 | MIT | 编辑器、基础 C/C++ 高亮、补全扩展 API、查找替换、Diff；https://github.com/microsoft/monaco-editor |

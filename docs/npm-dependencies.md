@@ -542,6 +542,7 @@
 | vfile | 6.0.3 | MIT | 运行时 | vfile/vfile |
 | vfile-location | 5.0.4 | MIT | 运行时 | vfile/vfile-location |
 | vfile-message | 4.0.4 | MIT | 运行时 | vfile/vfile-message |
+| v86 | 0.5.494+g3d290f2 | BSD-2-Clause | 运行时 | https://github.com/copy/v86 |
 | vite | 8.3.5 | MIT | 开发/构建 | https://github.com/vitejs/vite |
 | web-namespaces | 2.0.1 | MIT | 运行时 | wooorm/web-namespaces |
 | web-streams-polyfill | 3.3.3 | MIT | 运行时 | https://github.com/MattiasBuelens/web-streams-polyfill |

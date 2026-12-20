@@ -51,6 +51,12 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     if (req.url === '/v1/responses') {
       responsesRequests.push({ auth: req.headers.authorization, body: JSON.parse(raw) });
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const reasoning = { id: 'rs_test', type: 'reasoning', summary: [] };
+      responsesEvent(res, 'response.output_item.added', { output_index: 1, item: reasoning });
+      responsesEvent(res, 'response.reasoning_summary_text.delta', { output_index: 1, summary_index: 0, delta: '检查题目样例' });
+      responsesEvent(res, 'response.output_item.done', { output_index: 1, item: {
+        ...reasoning, summary: [{ type: 'summary_text', text: '检查题目样例' }],
+      } });
       responsesEvent(res, 'response.output_item.added', { output_index: 0, item: messageItem });
       responsesEvent(res, 'response.output_text.delta', { output_index: 0, content_index: 0, delta: mathStart });
       held.set('math', res);
@@ -69,14 +75,15 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     requests.push({ body, auth: req.headers.authorization, url: req.url });
     const context = JSON.parse(body.messages.at(-1)!.content);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    if (body.tools?.length) {
+    if (body.tools?.some(tool => tool.function.name === 'propose_edit')) {
       chunk(res, { tool_calls: [{ index: 0, type: 'function', id: 'edit_1', function: {
         name: 'propose_edit',
         arguments: JSON.stringify({ before: 'return 0', replacement: 'return 0;', explanation: '返回语句末尾需要分号。' }),
       } }] });
       finish(res, 'tool_calls');
     } else if (['流式测试', '取消测试'].includes(context.question)) {
-      chunk(res, { content: context.question === '流式测试' ? '第一段回复' : '取消前的回复' });
+      if (context.question === '流式测试') chunk(res, { reasoning: '核对输入' });
+      else chunk(res, { content: '取消前的回复' });
       held.set(context.question, res);
       res.on('close', () => held.delete(context.question));
     } else {
@@ -126,13 +133,34 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     const ask = page.getByRole('textbox', { name: '向教学 AI 提问' });
     await ask.fill('流式测试');
     await page.getByRole('button', { name: '发送', exact: true }).click();
+    const thinking = page.locator('.tutor-thinking');
+    await expect(thinking.getByText('核对输入')).toBeVisible();
+    await expect(thinking.locator('summary')).toHaveText('正在思考…');
+    chunk(held.get('流式测试')!, { reasoning: '和输出' });
+    await expect(thinking.getByText('核对输入和输出')).toBeVisible();
+    chunk(held.get('流式测试')!, { content: '第一段回复' });
     await expect(page.getByText('第一段回复', { exact: true })).toBeVisible();
-    expect(requests[0]).toMatchObject({ auth: 'Bearer test-secret', url: '/v1/chat/completions', body: { model: 'tutor-test', stream: true } });
-    expect(requests[0].body.tools).toBeUndefined();
+    await expect(thinking.getByText('核对输入和输出')).toBeHidden();
+    await thinking.locator('summary').click();
+    await expect(thinking.getByText('核对输入和输出')).toBeVisible();
+    expect(requests[0]).toMatchObject({ auth: 'Bearer test-secret', url: '/v1/chat/completions',
+      body: { model: 'tutor-test', stream: true, stream_options: { include_usage: true } } });
+    expect(requests[0].body.tools?.map(tool => tool.function.name)).toEqual(['c11_sandbox']);
+    expect(requests[0].body.messages[0].content).not.toContain('gcc -std=c11');
     expect(JSON.parse(requests[0].body.messages.at(-1)!.content)).toMatchObject({ file: 'main.cpp', code: original });
     chunk(held.get('流式测试')!, { content: '，已完成' });
-    finish(held.get('流式测试')!);
+    chunk(held.get('流式测试')!, {}, 'stop');
+    held.get('流式测试')!.end('data: ' + JSON.stringify({
+      choices: [], usage: { prompt_tokens: 1440, prompt_tokens_details: { cached_tokens: 256 },
+        completion_tokens: 320, completion_tokens_details: { reasoning_tokens: 108 }, total_tokens: 1760 },
+    }) + '\n\ndata: [DONE]\n\n');
     await expect(page.getByText('第一段回复，已完成', { exact: true })).toBeVisible();
+    const stats = page.getByRole('group', { name: '本轮 Token 统计' });
+    await expect(stats).toContainText(/\d+\.\d tok\/s/);
+    await expect(stats).toContainText('输入 1,440');
+    await expect(stats).toContainText('思考 108');
+    await expect(stats).toContainText('输出 320');
+    const originalStats = await stats.textContent();
 
     await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
     await page.keyboard.press('Control+Home');
@@ -150,6 +178,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     expect(selected.learning).toMatchObject({ state: '回复后直接追问', metrics: { edits: 0, failures: 0 } });
     expect(selected).not.toHaveProperty('code');
     expect(requests.at(-1)!.body.messages.some(message => message.role === 'assistant' && message.content === '第一段回复，已完成')).toBe(true);
+    expect(JSON.stringify(requests.at(-1)!.body)).not.toContain('核对输入和输出');
 
     await page.getByRole('button', { name: '编译', exact: true }).click();
     await expect(page.locator('.execution-state')).toContainText('编译失败', { timeout: 45000 });
@@ -263,6 +292,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.getByRole('button', { name: '教学 AI', exact: true }).click();
     await page.getByRole('button', { name: '历史对话', exact: true }).click();
     await page.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /流式测试/ }).click();
+    await expect(stats).toHaveText(originalStats!);
     const codeAttachment = page.locator('.tutor-attachment').filter({ hasText: '当前代码 · main.cpp' }).first();
     const excerptAttachment = page.locator('.tutor-attachment').filter({ hasText: '选中代码 · main.cpp:1' });
     for (const attachment of [codeAttachment, excerptAttachment]) {
@@ -285,9 +315,14 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await expect(page.getByRole('button', { name: '停止生成' })).toBeVisible();
     const mathResponse = held.get('math')!;
     responsesEvent(mathResponse, 'response.output_text.delta', { output_index: 0, content_index: 0, delta: mathEnd });
-    const output = { ...messageItem, content: [{ type: 'output_text', text: mathStart + mathEnd, annotations: [] }] };
+    const longTail = '\n\n' + '长回复测试。'.repeat(5500) + '\n\n长回复已完整接收';
+    responsesEvent(mathResponse, 'response.output_text.delta', { output_index: 0, content_index: 0, delta: longTail });
+    const output = { ...messageItem, content: [{ type: 'output_text', text: mathStart + mathEnd + longTail, annotations: [] }] };
     responsesEvent(mathResponse, 'response.output_item.done', { output_index: 0, item: output });
-    responsesEvent(mathResponse, 'response.completed', { response: { id: 'resp_test', status: 'completed', output: [output] } });
+    responsesEvent(mathResponse, 'response.completed', { response: { id: 'resp_test', status: 'completed', output: [output],
+      usage: { input_tokens: 472, input_tokens_details: { cached_tokens: 448 }, output_tokens: 2378,
+        output_tokens_details: { reasoning_tokens: 609 }, total_tokens: 3459 },
+    } });
     mathResponse.end();
     await expect(renderedMath.locator('.katex')).toHaveCount(4);
     await expect(renderedMath.locator('.katex-display')).toHaveCount(2);
@@ -304,6 +339,23 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       auth: 'Bearer test-secret', body: { model: 'tutor-test', stream: true, store: false },
     });
     expect(JSON.stringify(responsesRequests[0].body.input)).toContain('Responses 接口测试');
+    for (const { body } of [...requests, ...responsesRequests]) {
+      expect(body).not.toHaveProperty('max_tokens');
+      expect(body).not.toHaveProperty('max_completion_tokens');
+      expect(body).not.toHaveProperty('max_output_tokens');
+    }
+    await expect(renderedMath).toContainText('长回复已完整接收');
+    await expect(stats).toContainText('输入 472');
+    await expect(stats).toContainText('思考 609');
+    await expect(stats).toContainText('输出 2,378');
+    await page.getByRole('button', { name: '新建对话' }).click();
+    await page.getByRole('button', { name: '历史对话' }).click();
+    await page.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /Responses 接口测试/ }).click();
+    await expect(renderedMath).toContainText('长回复已完整接收');
+    await expect(thinking.locator('summary')).toHaveText('思考摘要');
+    await thinking.locator('summary').click();
+    await expect(thinking.getByText('检查题目样例')).toBeVisible();
+    await expect(stats).toContainText('输出 2,378');
     expect(await page.evaluate(() => window.desktop.tutorConfig())).toEqual({ ok: true, value: { endpoint, model: 'tutor-test', protocol: 'openai-responses', hasKey: true } });
     expect(rendererErrors).toEqual([]);
   } finally {

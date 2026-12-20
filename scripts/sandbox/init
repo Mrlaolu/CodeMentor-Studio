@@ -1,0 +1,12 @@
+#!/bin/sh
+export PATH=/bin:/usr/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc || exit 1
+mount -t devtmpfs devtmpfs /dev || exit 1
+chown student /work || exit 1
+cd /work || exit 1
+echo '==READY=='
+su -s /bin/sh student -c /check </dev/null
+rc=$?
+printf '\n%s:%s\n' "$(cat /finish)" "$rc"
+exec sleep 3600

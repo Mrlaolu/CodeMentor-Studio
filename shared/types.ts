@@ -51,7 +51,30 @@ export interface TutorMessage { role: 'user' | 'assistant'; text: string }
 export interface TutorConversationInfo { id: string; title: string; updatedAt: string }
 export interface TutorArchiveItem extends TutorConversationInfo { scopeKey: string; context: string }
 export interface TutorCodeAttachment { file: string; text: string; line?: number }
-export interface TutorTurn { id: string; label: string; question: string; mode: TutorMode; reply: string; code?: TutorCodeAttachment }
+export interface SandboxCheck {
+  mode: 'compile' | 'run' | 'debug';
+  stdin: string;
+  code?: string;
+  line?: number;
+  result?: string;
+}
+export interface TutorUsage {
+  input: number;
+  output: number;
+  reasoning?: number;
+  tokensPerSecond?: number;
+}
+export interface TutorTurn {
+  id: string;
+  label: string;
+  question: string;
+  mode: TutorMode;
+  reply: string;
+  thinking?: string;
+  usage?: TutorUsage;
+  code?: TutorCodeAttachment;
+  checks?: SandboxCheck[];
+}
 export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
   activityFile?: string;
@@ -71,9 +94,11 @@ export interface TutorRequest {
 }
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
 export type TutorEvent =
+  | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
+  | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }
-  | { id: string; kind: 'done'; conversationId: string; turnId: string; suggestion?: TutorSuggestion }
-  | { id: string; kind: 'error'; message: string }
+  | { id: string; kind: 'done'; conversationId: string; turnId: string; suggestion?: TutorSuggestion; usage?: TutorUsage }
+  | { id: string; kind: 'error'; message: string; usage?: TutorUsage }
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
   oj: OjAPI;

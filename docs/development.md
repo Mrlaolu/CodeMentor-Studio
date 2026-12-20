@@ -9,11 +9,12 @@
 ```powershell
 npm ci
 npm run setup:clangd
+npm run setup:sandbox
 npm run build
 npm start
 ```
 
-首次下载脚本会校验固定版本 clangd 的 SHA-256。开发时可运行 `npm run dev`，Vite 监听 `127.0.0.1:5173`，主进程改动需要重启。若 Electron 被当作 Node 进程启动，检查当前终端是否设置了 `ELECTRON_RUN_AS_NODE`。
+沙盒构建脚本需要 Python 3 和 curl，详见[镜像构建和测试](c11-sandbox.md)。首次下载脚本会校验固定版本 clangd 的 SHA-256。开发时可运行 `npm run dev`，Vite 监听 `127.0.0.1:5173`，主进程改动需要重启。若 Electron 被当作 Node 进程启动，检查当前终端是否设置了 `ELECTRON_RUN_AS_NODE`。
 
 ## 选择检查范围
 

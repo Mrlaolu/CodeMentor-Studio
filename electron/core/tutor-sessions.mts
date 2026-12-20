@@ -3,7 +3,7 @@ import { promises as fs, rmSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { SessionManager, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
-import type { TutorArchiveItem, TutorConversation, TutorMessage, TutorRequest, TutorTurn } from '../../shared/types.js';
+import type { TutorArchiveItem, TutorConversation, TutorMessage, TutorRequest, TutorTurn, TutorUsage } from '../../shared/types.js';
 import { ojLabel } from '../../shared/oj.js';
 import { tutorCode } from '../../shared/tutor.js';
 
@@ -12,7 +12,7 @@ const scopeKey = (scope: Scope) => createHash('sha256').update(JSON.stringify(sc
 const scopeKeyPattern = /^[a-f0-9]{64}$/;
 const storage = (root: string) => path.join(root, 'tutor-sessions');
 const turnMeta = 'codementor-turn';
-type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code'> & {
+type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code' | 'thinking' | 'checks'> & {
   prompt?: string;
   includesSource?: boolean;
   cacheKey?: string;
@@ -20,6 +20,18 @@ type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code'> & {
 type SavedTurn = TutorTurn & Pick<TurnMeta, 'prompt' | 'includesSource' | 'cacheKey'>;
 const historyBytes = 48_000;
 const title = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 80);
+
+export function tutorUsage({ usage, durationMs }: AssistantMessage): TutorUsage | undefined {
+  if (!usage) return;
+  // Pi separates cached input from fresh input. Reasoning is already part of output.
+  const input = usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+  const output = usage.output;
+  if (!Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 0 || output < 0 || input + output === 0) return;
+  return {
+    input, output, reasoning: usage.reasoning,
+    tokensPerSecond: durationMs && durationMs > 0 ? output * 1000 / durationMs : undefined,
+  };
+}
 
 function readTurns(entries: SessionEntry[]): SavedTurn[] {
   const turns: SavedTurn[] = [];
@@ -33,6 +45,8 @@ function readTurns(entries: SessionEntry[]): SavedTurn[] {
     if (typeof data?.question !== 'string' || typeof data.mode !== 'string') continue;
     const reply = answer.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
     turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, code: data.code, reply,
+      usage: tutorUsage(answer.message), checks: data.checks,
+      thinking: typeof data.thinking === 'string' ? data.thinking : undefined,
       prompt: data.prompt, includesSource: data.includesSource, cacheKey: data.cacheKey });
   }
   return turns;
@@ -126,7 +140,8 @@ export class TutorSessions {
 
   open(id: string): TutorConversation {
     const session = this.get(id);
-    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply }) => ({ id, label, question, mode, code, reply }));
+    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply, thinking, usage, checks }) =>
+      ({ id, label, question, mode, code, reply, thinking, usage, checks }));
     return { id, turns };
   }
 
@@ -159,7 +174,7 @@ export class TutorSessions {
       cacheKey,
       prompt,
       history,
-      save: (answer: AssistantMessage, reply: string) => {
+      save: (answer: AssistantMessage, reply: string, thinking?: string, checks?: TutorTurn['checks']) => {
         const previous = session && this.get(session.getSessionId());
         if (previous && previous.getLeafId() !== previousLeaf) throw new Error('对话已更新，请重新打开后再发送。');
         const target = !previous || editing && !forkPoint
@@ -170,7 +185,7 @@ export class TutorSessions {
           const label = request.label?.trim() || request.question.trim() || '教学请求';
           if (editing) target.appendSessionInfo('编辑 · ' + title(label));
           target.appendCustomEntry(turnMeta, {
-            question: request.question.trim(), mode: request.mode, code: tutorCode(request), prompt, cacheKey,
+            question: request.question.trim(), mode: request.mode, code: tutorCode(request), prompt, cacheKey, thinking, checks,
             includesSource: request.mode !== 'selection' && request.source !== undefined && !reuseSource,
           } satisfies TurnMeta);
           const turnId = target.appendMessage({ role: 'user', content: label, timestamp: Date.now() });
