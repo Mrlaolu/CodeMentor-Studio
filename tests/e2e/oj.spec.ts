@@ -270,16 +270,17 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     const archive = await page.evaluate(() => window.desktop.tutorArchive());
     expect(archive).toMatchObject({ ok: true, value: [
       expect.objectContaining({ title: '另一个普通问题' }),
-      expect.objectContaining({ id: exerciseChat, context: expect.stringContaining('竞赛 #502 A') }),
+      expect.objectContaining({ id: exerciseChat, context: expect.stringContaining('竞赛 #502 A'), cwd: path.join(data, 'OJ 练习'), problemKey: 'c502-0' }),
     ] });
     if (!archive.ok) throw new Error(archive.error);
     const { id, scopeKey } = archive.value.find(item => item.id === exerciseChat)!;
     await tutor.getByRole('button', { name: '历史对话' }).click();
     await tutor.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /竞赛 #502 A/ }).click();
     await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
-    await expect(tutor.getByText('回到原工程或原 OJ 题目后可继续这段对话。')).toBeVisible();
-    await tutor.getByRole('button', { name: '返回当前对话' }).click();
-    await expect(tutor.getByLabel('AI 对话')).toContainText('另一个普通问题');
+    await expect(tutor.locator('.tutor-archive-target code').first()).toContainText(data);
+    await tutor.getByRole('button', { name: '检查当前位置并继续' }).click();
+    await expect(tutor.getByRole('textbox', { name: '向教学 AI 提问' })).toBeVisible();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('请帮我读懂这道题的输入、输出和样例');
     await page.getByRole('button', { name: '题库', exact: true }).click();
     const search = page.getByRole('searchbox', { name: '搜索 OJ 题目' });
     await search.fill('1000');

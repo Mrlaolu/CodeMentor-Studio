@@ -120,7 +120,7 @@ export class TutorSessions {
       const position = /^c(\d+)-(\d+)$/.exec(problem ?? '');
       const context = position ? `${project} · 竞赛 #${position[1]} ${ojLabel({ contestId: Number(position[1]), index: Number(position[2]) })}`
         : problem ? `${project} · OJ #${problem.slice(1)}` : project;
-      return (await session.list()).map(item => ({ ...item, scopeKey: session.key, context }));
+      return (await session.list()).map(item => ({ ...item, scopeKey: session.key, context, cwd: session.scope.cwd, problemKey: problem }));
     }));
     return results.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }

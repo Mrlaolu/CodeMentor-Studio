@@ -16,7 +16,7 @@ test('Pi runs GCC in a disposable VM and returns evidence to chat and history', 
     const { messages, tools } = JSON.parse(body);
     calls.push(messages);
     const first = calls.length === 1 && tools?.[0]?.function.name === 'c11_sandbox';
-    const delta = first ? { tool_calls: [{ index: 0, type: 'function', id: 'check_1', function: {
+    const delta = first ? { content: '先验证，再解释。', tool_calls: [{ index: 0, type: 'function', id: 'check_1', function: {
       name: 'c11_sandbox', arguments: JSON.stringify({ mode: 'run', stdin: '42\n', line: 0,
         code: '#include <stdio.h>\nint main(void){int n; scanf("%d",&n);printf("value=%d",n);return 0;}' }),
     } }] } : { content: '收到执行证据' };
@@ -42,6 +42,8 @@ test('Pi runs GCC in a disposable VM and returns evidence to chat and history', 
     const details = page.locator('.tutor-check');
     await expect(details).toContainText('编译运行');
     await expect(page.getByText('收到执行证据')).toBeVisible({ timeout: 50000 });
+    const turnText = await page.locator('.tutor-turn').innerText();
+    expect(turnText.indexOf('先验证，再解释。')).toBeLessThan(turnText.indexOf('C11 沙盒'));
     expect(calls).toHaveLength(2);
     expect(calls[1].at(-1)?.role).toBe('tool');
     expect(JSON.stringify(calls[1].at(-1))).toContain('value=42');

@@ -179,7 +179,7 @@ export class Tutor {
           if (checks.length >= limit || controller.signal.aborted) throw new Error('本轮沙盒检查已结束。');
           const { mode, stdin, code, line } = args as SandboxCheck;
           if ((code?.length ?? 0) > maxTutorSource || Buffer.byteLength(stdin) > 8192) throw new Error('沙盒输入过长。');
-          const check: SandboxCheck = { mode, stdin, code: code || undefined, line: line || undefined };
+          const check: SandboxCheck = { mode, stdin, code: code || undefined, line: line || undefined, replyOffset: reply.length };
           checks.push(check);
           const update = () => emit({ id: request.id, kind: 'sandbox', checks: checks.map(item => ({ ...item })) });
           update();

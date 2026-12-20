@@ -7,7 +7,7 @@ interface Props {
   api: DesktopAPI;
   problem?: OjProblemRef;
   selected?: string;
-  onOpen: (conversation: TutorConversation, active: boolean, context: string) => void;
+  onOpen: (conversation: TutorConversation, active: boolean, item: TutorArchiveItem) => void;
   onClose: () => void;
 }
 
@@ -36,7 +36,7 @@ export default function TutorHistory({ api, problem, selected, onOpen, onClose }
       const result = await api.tutorArchiveOpen({ id: item.id, scopeKey: item.scopeKey }, problem);
       if (!live.current) return;
       if (!result.ok) throw new Error(result.error);
-      onOpen(result.value.conversation, result.value.active, item.context);
+      onOpen(result.value.conversation, result.value.active, item);
     } catch (cause) {
       if (live.current) setError((cause as Error).message);
     } finally {

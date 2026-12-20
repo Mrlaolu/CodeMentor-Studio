@@ -63,6 +63,7 @@
 .tutor-history li { min-width: 0; }
 .tutor-history li button {
   width: 100%;
+  justify-content: flex-start;
   text-align: left;
   padding: 7px 9px;
   gap: 9px;
@@ -156,6 +157,9 @@
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tutor-compose { padding: 9px 11px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
+.tutor-archive-target { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: start; gap: 5px; font-size: .9em; }
+.tutor-archive-target span { color: var(--muted); }
+.tutor-archive-target code { overflow-wrap: anywhere; user-select: text; }
 .tutor-actions { display: flex; align-items: center; gap: 6px; }
 .tutor-editing { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: var(--muted); font-size: .92em; }
 .tutor-editing button { flex: none; color: var(--accent); }

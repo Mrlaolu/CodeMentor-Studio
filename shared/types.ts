@@ -49,13 +49,14 @@ export interface TutorConfig { endpoint: string; model: string; protocol: TutorP
 export interface TutorConfigUpdate { endpoint: string; model: string; protocol?: TutorProtocol; key?: string; clearKey?: boolean }
 export interface TutorMessage { role: 'user' | 'assistant'; text: string }
 export interface TutorConversationInfo { id: string; title: string; updatedAt: string }
-export interface TutorArchiveItem extends TutorConversationInfo { scopeKey: string; context: string }
+export interface TutorArchiveItem extends TutorConversationInfo { scopeKey: string; context: string; cwd: string; problemKey?: string }
 export interface TutorCodeAttachment { file: string; text: string; line?: number }
 export interface SandboxCheck {
   mode: 'compile' | 'run' | 'debug';
   stdin: string;
   code?: string;
   line?: number;
+  replyOffset?: number;
   result?: string;
 }
 export interface TutorUsage {

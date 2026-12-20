@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bot, CodeXml, CornerDownLeft, Diff, Gauge, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
-import type { DesktopAPI, Settings, TutorCodeAttachment, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn, TutorUsage } from '../shared/types';
-import { ojProblemKey, type OjTutorRef } from '../shared/oj';
+import type { DesktopAPI, SandboxCheck, Settings, TutorArchiveItem, TutorCodeAttachment, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn, TutorUsage } from '../shared/types';
+import { ojLabel, ojProblemKey, type OjProblemRef, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource, tutorCode } from '../shared/tutor';
 import TutorHistory from './TutorHistory';
 
@@ -45,6 +45,31 @@ function ThinkingSummary({ text, active }: { text: string; active: boolean }) {
   </details>;
 }
 
+type TutorReplyPart = { type: 'text'; key: string; text: string } | { type: 'check'; key: string; check: SandboxCheck };
+function tutorReplyParts(reply: string, checks: SandboxCheck[] = []): TutorReplyPart[] {
+  const parts: TutorReplyPart[] = [];
+  let cursor = 0;
+  checks.map((check, index) => ({ check, index,
+    offset: Math.max(0, Math.min(reply.length, check.replyOffset ?? reply.length)),
+  })).sort((a, b) => a.offset - b.offset || a.index - b.index).forEach(({ check, index, offset }) => {
+    if (offset > cursor) parts.push({ type: 'text', key: `text-${cursor}`, text: reply.slice(cursor, offset) });
+    parts.push({ type: 'check', key: `check-${index}`, check });
+    cursor = Math.max(cursor, offset);
+  });
+  if (cursor < reply.length) parts.push({ type: 'text', key: `text-${cursor}`, text: reply.slice(cursor) });
+  return parts;
+}
+
+function SandboxCheckCard({ check, state }: { check: SandboxCheck; state: Turn['state'] }) {
+  return <details className="tutor-attachment tutor-check">
+    <summary>C11 沙盒 · {{ compile: 'GCC 编译', run: '编译运行', debug: 'GDB 调试' }[check.mode]}
+      {check.line ? ' · 第 ' + check.line + ' 行' : ''} · {check.result ? '查看记录' : state === 'streaming' ? '执行中…' : '已停止'}</summary>
+    {check.code ? <pre>{'测试代码\n' + check.code}</pre> : <pre>使用本轮代码附件</pre>}
+    {check.stdin && <pre>{'输入\n' + check.stdin}</pre>}
+    {check.result && <pre>{check.result}</pre>}
+  </details>;
+}
+
 type PanelMode = Exclude<TutorMode, 'hint'>;
 const modeLabel: Record<Exclude<PanelMode, 'chat' | 'diagnostics'>, string> = {
   selection: '讲解选区', revision: '生成修改建议',
@@ -58,6 +83,18 @@ interface Turn extends TutorTurn {
 }
 interface ConversationView { id?: string; turns: Turn[] }
 const emptyView: ConversationView = { turns: [] };
+interface ArchivedView extends ConversationView { context: string; cwd: string; scopeKey: string; problemKey?: string }
+function archiveProblem(key?: string): OjProblemRef | undefined {
+  const problem = /^p(\d+)$/.exec(key ?? '');
+  if (problem) return { id: Number(problem[1]) };
+  const contest = /^c(\d+)-(\d+)$/.exec(key ?? '');
+  return contest ? { contestId: Number(contest[1]), index: Number(contest[2]) } : undefined;
+}
+function archiveProblemLabel(key?: string) {
+  const problem = archiveProblem(key);
+  if (!problem) return '普通对话';
+  return 'id' in problem ? `OJ 题库 #${problem.id}` : `竞赛 #${problem.contestId} · ${ojLabel(problem)} 题`;
+}
 interface Edit { id: string; mode: PanelMode; draft: string; draftCode?: TutorCodeAttachment }
 interface Pending {
   id: string; file?: string; source?: string; scope: string;
@@ -97,7 +134,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   const [error, setError] = useState('');
   const [conversations, setConversations] = useState<Record<string, ConversationView>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [archived, setArchived] = useState<(ConversationView & { context: string })>();
+  const [archived, setArchived] = useState<ArchivedView>();
   const [clearing, setClearing] = useState(false);
   const [editing, setEditing] = useState<Edit>();
   const [running, setRunning] = useState(false);
@@ -250,9 +287,9 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     finally { setClearing(false); }
   }
 
-  function openConversation(conversation: TutorConversation, active: boolean, context: string) {
+  function openConversation(conversation: TutorConversation, active: boolean, item: TutorArchiveItem) {
     if (!active) {
-      setArchived({ ...conversation, context, turns: conversation.turns.map(turn => ({ ...turn, state: 'done' })) });
+      setArchived({ ...conversation, ...item, turns: conversation.turns.map(turn => ({ ...turn, state: 'done' })) });
       closeHistory();
       return;
     }
@@ -268,6 +305,44 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     setOmitCode(false);
     setError('');
     closeHistory();
+  }
+
+  async function continueArchived() {
+    if (!archived || blocked) return;
+    setClearing(true);
+    setError('');
+    const saved = archived;
+    const problem = archiveProblem(saved.problemKey);
+    try {
+      if (problem && (!ojDraft || ojProblemKey(ojDraft.context.problem) !== saved.problemKey)) {
+        setError(`请先在校内 OJ 打开原题“${archiveProblemLabel(saved.problemKey)}”，点击“问 AI”带入题目上下文，再回来继续。`);
+        return;
+      }
+      const result = await api.tutorArchiveOpen({ id: saved.id!, scopeKey: saved.scopeKey }, problem);
+      if (!result.ok) throw new Error(result.error);
+      if (!result.value.active) {
+        setError(`当前工程或题目还未匹配。请切换到原工程“${saved.cwd}”，并打开${archiveProblemLabel(saved.problemKey)}后再继续。`);
+        return;
+      }
+      const targetScope = problem ? ojProblemKey(problem) : 'general';
+      setArchived(undefined);
+      setIncludeOj(Boolean(problem));
+      setEditing(undefined);
+      setQuestion('');
+      setSelection(undefined);
+      setOmitCode(false);
+      updateView(targetScope, current => ({
+        ...result.value.conversation,
+        turns: result.value.conversation.turns.map(turn => ({ ...turn, state: 'done',
+          edit: current.id === result.value.conversation.id ? current.turns.find(item => item.id === turn.id)?.edit : undefined,
+        })),
+      }));
+      setError('');
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setClearing(false);
+    }
   }
 
   function editTurn(turn: Turn) {
@@ -421,33 +496,38 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         {!view.turns.length && !config?.model && <div className="tutor-empty">
           <button className="secondary" onClick={openConfig}>配置模型</button>
         </div>}
-        {view.turns.map(turn => <div className="tutor-turn" key={turn.id}>
+        {view.turns.map(turn => {
+          const parts = tutorReplyParts(turn.reply, turn.checks);
+          return <div className="tutor-turn" key={turn.id}>
           <div className="tutor-question-row">
             {!archived && turn.state === 'done' && turn.mode !== 'hint' && <button type="button" className="icon-button tutor-question-edit"
               aria-label="编辑提问" title="编辑提问" disabled={blocked} onClick={() => editTurn(turn)}><Pencil size={13} /></button>}
             <div className="tutor-question">{turn.label}</div>
           </div>
           {turn.code && <CodeAttachment code={turn.code} theme={theme} />}
-          {turn.checks?.map((check, index) => <details key={index} className="tutor-attachment tutor-check">
-            <summary>C11 沙盒 · {{ compile: 'GCC 编译', run: '编译运行', debug: 'GDB 调试' }[check.mode]}
-              {check.line ? ' · 第 ' + check.line + ' 行' : ''} · {check.result ? '查看记录' : turn.state === 'streaming' ? '执行中…' : '已停止'}</summary>
-            {check.code ? <pre>{'测试代码\n' + check.code}</pre> : <pre>使用本轮代码附件</pre>}
-            {check.stdin && <pre>{'输入\n' + check.stdin}</pre>}
-            {check.result && <pre>{check.result}</pre>}
-          </details>)}
           {turn.thinking && <ThinkingSummary text={turn.thinking} active={turn.state === 'streaming' && !turn.reply} />}
-          {turn.reply && <Suspense fallback={<div className="tutor-reply">{turn.reply}</div>}>
-            <TutorReply text={turn.reply} theme={theme} />
-          </Suspense>}
+          {parts.map(part => part.type === 'check' ? <SandboxCheckCard key={part.key} check={part.check} state={turn.state} />
+            : <Suspense key={part.key} fallback={<div className="tutor-reply">{part.text}</div>}>
+              <TutorReply text={part.text} theme={theme} />
+            </Suspense>)}
           {turn.state === 'streaming' && !turn.checks?.some(check => !check.result) && (turn.reply || !turn.thinking) &&
             <small role="status">{turn.reply ? '正在接收…' : '等待模型回复…'}</small>}
           {turn.state === 'cancelled' && <small>已停止生成</small>}
           {turn.error && <div className="tutor-error" role="alert">{turn.error}</div>}
           {turn.edit && <div className="tutor-edit-card"><p>{turn.edit.suggestion.explanation || '模型提出一处局部修改。'}</p><button className="secondary" disabled={turn.edit.file !== file} onClick={() => onPreview(turn.edit!)}><Diff size={14} />预览修改</button></div>}
           {turn.usage && <TokenStats usage={turn.usage} />}
-        </div>)}
+        </div>;
+        })}
       </div>
-      {archived ? <div className="tutor-compose muted">回到原工程或原 OJ 题目后可继续这段对话。</div> : <div className="tutor-compose">
+      {archived ? <div className="tutor-compose tutor-archive-resume">
+        <div className="muted">这段历史对话暂时以只读方式打开。</div>
+        <div className="tutor-archive-target"><span>原工程</span><code title={archived.cwd}>{archived.cwd}</code></div>
+        <div className="tutor-archive-target"><span>原题目</span><code>{archiveProblemLabel(archived.problemKey)}</code></div>
+        {error && <div className="tutor-error" role="alert">{error}</div>}
+        <button type="button" className="primary" disabled={blocked} onClick={() => void continueArchived()}>
+          {clearing ? '正在检查工程和题目…' : '检查当前位置并继续'}
+        </button>
+      </div> : <div className="tutor-compose">
         {editing ? <div className="tutor-editing">
           <span>使用当前附件，重发后另存为新对话</span><button type="button" onClick={cancelEdit}>取消编辑</button>
         </div> : null}
