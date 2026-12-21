@@ -154,6 +154,7 @@
 .tutor-source-chip button { width: 22px; height: 22px; }
 .tutor-reattach { justify-self: start; padding: 2px 5px; color: var(--accent); font-size: .92em; }
 .tutor-turn small { color: var(--muted); }
+.tutor-turn .tutor-stage { align-self: flex-start; color: var(--accent); font-weight: 600; }
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tutor-compose { padding: 9px 11px; border-top: 1px solid var(--line); display: grid; gap: 7px; }

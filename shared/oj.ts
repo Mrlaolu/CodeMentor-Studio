@@ -15,7 +15,7 @@ export interface OjTutorRef {
 
 export interface OjTutorContext {
   problem: Pick<OjProblem, 'ref' | 'title' | 'limits' | 'samples'> & { statement: string };
-  submission?: Pick<OjSubmission, 'id' | 'verdict' | 'pending' | 'time' | 'memory' | 'language'> & { diagnostics?: string };
+  submission?: Pick<OjSubmission, 'id' | 'verdict' | 'pending' | 'accepted' | 'time' | 'memory' | 'language'> & { diagnostics?: string };
 }
 
 export interface OjProblemRow {

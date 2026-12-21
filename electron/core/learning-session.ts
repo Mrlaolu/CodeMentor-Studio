@@ -82,7 +82,7 @@ export class LearningSession {
       this.sync?.record(this.account, { version: 1, kind: 'check', eventId: randomUUID(), action, verdict: event.verdict });
     }
     if (this.tasks.get(key) === task && event.runtimeFailure?.kind !== 'launch-error') {
-      task.finishCheck(Date.now(), action, fingerprint, retry, event.verdict);
+      task.finishCheck(Date.now(), action, fingerprint, retry, event.verdict, event);
     }
   }
 
@@ -95,6 +95,7 @@ export class LearningSession {
     let sampleId: string | undefined;
     return {
       includeInPrompt,
+      failureSeries: () => current() && includeInPrompt ? task.failureSeries() : undefined,
       observe: () => current() ? task.snapshot(Date.now(), conversationId) : undefined,
       sent: (sample: LearningSample) => {
         if (!current()) return;

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { LearningMetrics, LearningOutcome, LearningSample, LearningState } from '../../shared/learning';
 import type { RunEvent, RunRequest } from '../../shared/types';
+import { errorType, type FailureSeries } from './scaffolding';
 
 const freshMetrics = (): LearningMetrics => ({
   edits: 0, inserted: 0, deleted: 0, buildChecks: 0, runChecks: 0, sampleChecks: 0,
@@ -23,6 +24,11 @@ export class TaskActivity {
   private lastVerdict: LearningSample['lastVerdict'] = null;
   private failure?: { check?: string; at: number; edited: boolean; retry: boolean };
   private streak = 0;
+  // This streak spans reply windows but never enters the v1 learning sample.
+  private series?: FailureSeries & { check?: string };
+  failureSeries(): FailureSeries | undefined {
+    return this.series && { type: this.series.type, count: this.series.count };
+  }
   private previous?: { conversation: string; at: number };
   private pendingOutcome?: string;
   constructor(public lastAt: number, private readonly record: (outcome: LearningOutcome) => void) {}
@@ -54,7 +60,8 @@ export class TaskActivity {
     this.next('check');
     return check !== undefined && this.failure?.check === check && this.failure.edited;
   }
-  finishCheck(now: number, action: RunRequest['action'], check: string | undefined, retry: boolean, verdict: RunEvent['verdict']) {
+  finishCheck(now: number, action: RunRequest['action'], check: string | undefined, retry: boolean, verdict: RunEvent['verdict'],
+    event?: RunEvent) {
     if (!verdict || verdict === 'stopped') return;
     this.touch(now);
     this.lastVerdict = verdict;
@@ -63,11 +70,15 @@ export class TaskActivity {
     else this.metrics.runChecks++;
     if (verdict === 'passed' || verdict === 'built' || verdict === 'finished') {
       this.streak = 0;
+      this.series = undefined;
       if (this.failure?.check === check) {
         if (retry) this.metrics.successfulRechecks++;
         this.failure = undefined;
       }
     } else {
+      const type = errorType(event ?? { verdict }) ?? verdict;
+      const comparable = check !== undefined && this.series?.check === check && this.series.type === type;
+      this.series = { check, type, count: comparable ? this.series!.count + 1 : 1 };
       this.metrics.failures++;
       if (retry) this.metrics.failedRechecks++;
       this.metrics.maxFailureStreak = Math.max(this.metrics.maxFailureStreak, ++this.streak);

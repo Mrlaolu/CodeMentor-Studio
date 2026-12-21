@@ -304,6 +304,9 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       await expect(attachment.locator('pre')).toHaveCount(0);
     }
     await page.getByRole('button', { name: '新建对话' }).click();
+    // Reload leaves the workspace closed. Reopen the C++ file for the unbuffered Responses path.
+    await page.getByRole('button', { name: '打开工程', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'main.cpp' })).toBeVisible();
     await page.getByRole('button', { name: '配置 AI 模型' }).click();
     await page.getByLabel('API 类型').selectOption('openai-responses');
     await page.getByRole('button', { name: '保存模型配置' }).click();

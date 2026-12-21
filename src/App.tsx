@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { Bot, Bug, Check, ChevronDown, ChevronRight, CircleAlert, ClipboardPaste, Code2, Copy, Diff, FileCode2, FilePlus2, Files, Folder, FolderOpen, FolderPlus, History, ListChecks, LoaderCircle, PanelBottomClose, PanelBottomOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trophy, Trash2, X } from 'lucide-react';
 import Editor, { disposeModels, setEditorTheme, type EditorHandle } from './Editor';
 import ExplorerMenu from './ExplorerMenu';
+import FileTree from './FileTree';
 import OjPanel, { type OjView } from './OjPanel';
 import PanelDivider from './PanelDivider';
 import LearningPanel from './LearningPanel';
@@ -26,26 +27,15 @@ const containsPath = (root: string, path: string) => path === root || path.start
 const parentFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 type FileMenu = { x: number; y: number; trigger: HTMLElement; entry?: FileEntry };
 
-function FileTree({ entries, active, selected, onOpen, onSelect, onMenu, depth = 0 }: {
-  entries: FileEntry[];
-  active: string;
-  selected: string;
-  onOpen: (path: string) => void;
-  onSelect: (path: string) => void;
-  onMenu: (event: MouseEvent<HTMLElement>, entry: FileEntry) => void;
-  depth?: number;
-}) {
-  const [collapsed, setCollapsed] = useState<string[]>([]);
-  return <>{entries.map(entry => <div key={entry.path}>
-    <button className={`tree-row ${selected === entry.path ? 'selected' : ''} ${active === entry.path ? 'active' : ''}`} style={{ paddingLeft: 12 + depth * 15 }} title={entry.path} aria-haspopup="menu"
-      onContextMenu={event => onMenu(event, entry)}
-      onClick={() => { onSelect(entry.path); if (entry.directory) setCollapsed(old => old.includes(entry.path) ? old.filter(p => p !== entry.path) : [...old, entry.path]); else onOpen(entry.path); }}>
-      {entry.directory ? <>{collapsed.includes(entry.path) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<Folder size={15} className="folder-icon" /></> : <><span className="tree-spacer" /><FileCode2 size={15} className={/\.h(pp)?$/.test(entry.name) ? 'header-icon' : 'code-icon'} /></>}
-      <span>{entry.name}</span>
-    </button>
-    {entry.directory && !collapsed.includes(entry.path) &&
-      <FileTree entries={entry.children ?? []} active={active} selected={selected} onOpen={onOpen} onSelect={onSelect} onMenu={onMenu} depth={depth + 1} />}
-  </div>)}</>;
+// Folder operations already include their descendants.
+function selectionRoots(paths: string[]) {
+  const selected = new Set(paths);
+  return paths.filter(path => {
+    for (let parent = parentFolder(path); parent; parent = parentFolder(parent)) {
+      if (selected.has(parent)) return false;
+    }
+    return true;
+  });
 }
 
 export default function App() {
@@ -63,10 +53,10 @@ export default function App() {
     setTabsState(next);
   };
   const [activePath, setActivePath] = useState('');
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
   const [fileMenu, setFileMenu] = useState<FileMenu | null>(null);
   const [openMenuLabel, setOpenMenuLabel] = useState('');
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [copiedPaths, setCopiedPaths] = useState<string[]>([]);
   const [sidebar, setSidebar] = useState<'files' | 'history' | 'events' | 'oj'>('files');
   const [ojNavigator, setOjNavigator] = useState<HTMLElement | null>(null);
   const [ojVerdictRow, setOjVerdictRow] = useState<OjSubmission | null>(null);
@@ -166,6 +156,9 @@ export default function App() {
   const refreshTree = async () => {
     const root = workspaceRef.current?.root;
     const tree = unwrap(await api.tree());
+    if (workspaceRef.current?.root !== root) return;
+    const existing = new Set(flatten(tree).map(entry => entry.path));
+    setSelected(previous => previous.filter(path => existing.has(path)));
     setWorkspace(current => current && current.root === root ? { ...current, tree } : current);
   };
   const detect = async () => {
@@ -254,15 +247,16 @@ export default function App() {
   }
   async function saveAll(includeBlocked = true) { await savePaths(tabsRef.current.map(t => t.path), includeBlocked); }
   async function openFile(p: string) {
-    if (tabsRef.current.some(t => t.path === p)) { setActivePath(p); setSelected(p); return; }
+    setSelected([p]);
+    if (tabsRef.current.some(t => t.path === p)) { setActivePath(p); return; }
     const file = unwrap(await api.readFile(p));
     setTabs(previous => previous.some(t => t.path === p) ? previous : [...previous, { ...file, saved: file.content }]);
-    setActivePath(p); setSelected(p);
+    setActivePath(p);
   }
   async function activate(w: WorkspaceInfo | null) {
     if (!w) return;
-    setWorkspace(w); setTabs([]); setActivePath(''); setSelected(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file'); setCodeDraft(undefined);
-    setFileMenu(null); setCopiedPath(null);
+    setWorkspace(w); setTabs([]); setActivePath(''); setSelected([]); setFilter(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file'); setCodeDraft(undefined);
+    setFileMenu(null); setCopiedPaths([]);
     setRuntimeFailure(null);
     showCompilerTab('diagnostics');
     setSampleStdout('');setSampleStderr('');setSampleResult(null);setCompareExpected(false);
@@ -306,10 +300,10 @@ export default function App() {
   function showFileMenu(event: MouseEvent<HTMLElement>, entry?: FileEntry) {
     event.preventDefault();
     event.stopPropagation();
-    if (entry) setSelected(entry.path);
+    if (entry && !selected.includes(entry.path)) setSelected([entry.path]);
     setFileMenu({ entry, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
   }
-  function newModal(type: 'new' | 'folder' | 'rename' | 'save-as', target = selected) {
+  function newModal(type: 'new' | 'folder' | 'rename' | 'save-as', target = selected[0] ?? '') {
     setModalError('');
     const entry = workspace ? flatten(workspace.tree).find(e => e.path === target) : null;
     const parent = entry?.directory ? entry.path : parentFolder(target);
@@ -330,8 +324,8 @@ export default function App() {
           return path === tab.path ? tab : { ...tab, path };
         }));
         setActivePath(renamePath);
-        setCopiedPath(previous => previous === null ? null : renamePath(previous));
-        setSelected(value);
+        setCopiedPaths(previous => previous.map(renamePath));
+        setSelected([value]);
         const root = workspace!.root;
         setTimeout(() => disposeModels(tabsRef.current.map(tab => root + '/' + tab.path)), 0);
         await refreshTree();
@@ -349,29 +343,52 @@ export default function App() {
   }
   function discardTab(p: string) { const next = tabsRef.current.filter(t => t.path !== p); setTabs(next); if (activePath === p) setActivePath(next.at(-1)?.path ?? ''); setModal(null); setTimeout(() => disposeModels(next.map(t => workspace!.root + '/' + t.path)), 0); }
   function closeTab(p: string) { const tab = tabsRef.current.find(t => t.path === p); if (tab && tab.content !== tab.saved) setModal({ type: 'close', path: p }); else discardTab(p); }
+  function copySelection() {
+    if (busy || !selected.length) return;
+    const paths = selectionRoots(selected);
+    setCopiedPaths(paths);
+    notify(paths.length === 1 ? `已复制 ${paths[0]}` : `已复制 ${paths.length} 项`);
+  }
   async function pasteEntry(entry?: FileEntry) {
-    if (!copiedPath || !workspace) return;
+    if (busy || !copiedPaths.length || !workspace) return;
     const root = workspace.root;
     const destination = entry?.directory ? entry.path : parentFolder(entry?.path ?? '');
-    const pasted = unwrap(await api.copyEntry(copiedPath, destination));
-    if (workspaceRef.current?.root !== root) return;
-    await refreshTree();
-    if (workspaceRef.current?.root !== root) return;
-    setFilter('');
-    setSelected(pasted);
-    notify(`已粘贴 ${pasted}`);
+    const pasted: string[] = [];
+    try {
+      for (const path of copiedPaths) {
+        if (workspaceRef.current?.root !== root) return;
+        pasted.push(unwrap(await api.copyEntry(path, destination)));
+      }
+    } finally {
+      if (pasted.length && workspaceRef.current?.root === root) {
+        await refreshTree();
+        if (workspaceRef.current?.root === root) {
+          setFilter('');
+          setSelected(pasted);
+        }
+      }
+    }
+    notify(pasted.length === 1 ? `已粘贴 ${pasted[0]}` : `已粘贴 ${pasted.length} 项`);
   }
-  async function trash(path: string) {
-    if (tabsRef.current.some(t => containsPath(path, t.path) && t.content !== t.saved)) throw new Error('请先保存或关闭待删除文件的修改。');
-    if (!unwrap(await api.trashEntry(path))) return;
-    const remaining = tabsRef.current.filter(t => !containsPath(path, t.path));
-    setTabs(remaining);
-    setActivePath(previous => containsPath(path, previous) ? remaining.at(-1)?.path ?? '' : previous);
-    setSelected(previous => containsPath(path, previous) ? '' : previous);
-    setCopiedPath(previous => previous && containsPath(path, previous) ? null : previous);
-    const root = workspace!.root;
-    setTimeout(() => disposeModels(tabsRef.current.map(tab => root + '/' + tab.path)), 0);
-    await refreshTree();
+  async function trashSelection() {
+    if (busy || !workspace || !selected.length) return;
+    const root = workspace.root;
+    const paths = selectionRoots(selected);
+    if (tabsRef.current.some(t => isDirty(t) && paths.some(path => containsPath(path, t.path)))) {
+      throw new Error('请先保存或关闭待删除文件的修改。');
+    }
+    const { removed, error } = unwrap(await api.trashEntries(paths));
+    if (workspaceRef.current?.root !== root) return;
+    if (removed.length) {
+      const deleted = (path: string) => removed.some(parent => containsPath(parent, path));
+      const remaining = tabsRef.current.filter(t => !deleted(t.path));
+      setTabs(remaining);
+      setActivePath(previous => deleted(previous) ? remaining.at(-1)?.path ?? '' : previous);
+      setCopiedPaths(previous => previous.filter(path => !deleted(path)));
+      setTimeout(() => disposeModels(tabsRef.current.map(tab => root + '/' + tab.path)), 0);
+      await refreshTree();
+    }
+    if (error) throw new Error(error);
   }
   async function reload() {
     if (!active) return;
@@ -543,11 +560,10 @@ export default function App() {
         {sidebar === 'files' && <>
           {workspace ? <>
             <div className="project-caption" onContextMenu={event => showFileMenu(event)}><ChevronDown size={13} /><span title={workspace.root}>{workspace.name}</span><span className="spacer" /><button aria-label="新建文件" title="新建文件" disabled={busy} onClick={() => newModal('new')}><FilePlus2 size={14} /></button><button aria-label="新建文件夹" title="新建文件夹" disabled={busy} onClick={() => newModal('folder')}><FolderPlus size={14} /></button></div>
-            <div className="tree-filter"><Search size={13} /><input aria-label="筛选工程文件" placeholder="筛选文件…" value={filter} onChange={e => setFilter(e.target.value)} /></div>
-            <div className="file-tree" onContextMenu={event => showFileMenu(event)}>
-              <FileTree key={workspace.root} entries={treeEntries} active={activePath} selected={selected} onSelect={setSelected} onMenu={showFileMenu} onOpen={p => void attempt(() => openFile(p))} />
-              {!treeEntries.length && <p className="empty-note">{filter ? '没有匹配的文件' : '工程还是空的，创建第一个源文件。'}</p>}
-            </div>
+            <div className="tree-filter"><Search size={13} /><input aria-label="筛选工程文件" placeholder="筛选文件…" value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }} /></div>
+            <FileTree key={workspace.root} entries={treeEntries} active={activePath} selected={selected} filtered={!!filter}
+              onSelect={setSelected} onMenu={showFileMenu} onOpen={p => void attempt(() => openFile(p))}
+              onCopy={copySelection} onPaste={entry => void attempt(() => pasteEntry(entry))} onDelete={() => void attempt(trashSelection)} />
           </> : settings.recentWorkspaces.length > 0 && <div className="explorer-recent" role="group" aria-label="最近工程">
             {settings.recentWorkspaces.map(p => <button className="recent-project" key={p} title={p} onClick={() => void attempt(() => openWorkspace(p))}><Folder size={14} />{p.split(/[\\/]/).at(-1)}</button>)}
           </div>}
@@ -560,7 +576,7 @@ export default function App() {
       {divider('explorerWidth', '调整左侧栏宽度', 'workbench-explorer')}
       <main className="main-workbench">
         <div className="editor-pane">
-          {tabs.length > 0 && <div className="tab-bar" role="tablist" aria-label="已打开文件">{tabs.map(tab => <div className={`file-tab ${activePath === tab.path ? 'active' : ''}`} key={tab.path}><button role="tab" aria-selected={activePath === tab.path} onClick={() => setActivePath(tab.path)} title={tab.path}><FileCode2 size={14} /><span>{tab.path.split('/').at(-1)}</span>{tab.content !== tab.saved && <span className="dirty-dot" title="未保存" />}</button><button className="close-tab" aria-label={`关闭 ${tab.path}`} onClick={() => closeTab(tab.path)}><X size={13} /></button></div>)}</div>}
+          {tabs.length > 0 && <div className="tab-bar" role="tablist" aria-label="已打开文件">{tabs.map(tab => <div className={`file-tab ${activePath === tab.path ? 'active' : ''}`} key={tab.path}><button role="tab" aria-selected={activePath === tab.path} onClick={() => { setActivePath(tab.path); setSelected([tab.path]); }} title={tab.path}><FileCode2 size={14} /><span>{tab.path.split('/').at(-1)}</span>{tab.content !== tab.saved && <span className="dirty-dot" title="未保存" />}</button><button className="close-tab" aria-label={`关闭 ${tab.path}`} onClick={() => closeTab(tab.path)}><X size={13} /></button></div>)}</div>}
           {active ? <>
             <div className="breadcrumbs"><Folder size={12} /><span>{workspace?.name}</span><ChevronRight size={12} /><span>{active.path}</span><span className="spacer" /><button title="从磁盘重新载入" aria-label="重新载入当前文件" onClick={() => void attempt(reload)}><RefreshCw size={12} /></button><button title="另存为" aria-label="另存为" onClick={() => newModal('save-as')}><Copy size={12} /></button></div>
             {active.blocked && <div className="conflict-banner"><CircleAlert size={14} />保存被阻止：磁盘内容已改变。请另存修改，关闭此标签后重新打开。<button onClick={() => newModal('save-as')}>另存为</button></div>}
@@ -663,11 +679,11 @@ export default function App() {
       </div>
     </div>
     {fileMenu && <ExplorerMenu x={fileMenu.x} y={fileMenu.y} trigger={fileMenu.trigger} onDismiss={() => setFileMenu(null)} items={[
-      ...(menuEntry ? [{ label: '复制', icon: <Copy size={15} />, disabled: busy, run: () => { setCopiedPath(menuEntry.path); notify(`已复制 ${menuEntry.path}`); } }] : []),
-      { label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: busy || !copiedPath, run: () => void attempt(() => pasteEntry(menuEntry)) },
+      ...(menuEntry ? [{ label: '复制', icon: <Copy size={15} />, disabled: busy, run: copySelection }] : []),
+      { label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: busy || !copiedPaths.length, run: () => void attempt(() => pasteEntry(menuEntry)) },
       ...(menuEntry ? [
-        { label: '重命名', icon: <Pencil size={15} />, disabled: busy, run: () => newModal('rename', menuEntry.path) },
-        { label: '删除', icon: <Trash2 size={15} />, disabled: busy, danger: true, run: () => void attempt(() => trash(menuEntry.path)) },
+        { label: '重命名', icon: <Pencil size={15} />, disabled: busy || selected.length !== 1, run: () => newModal('rename', menuEntry.path) },
+        { label: '删除', icon: <Trash2 size={15} />, disabled: busy, danger: true, run: () => void attempt(trashSelection) },
       ] : []),
     ]} />}
     <footer className="status-bar">

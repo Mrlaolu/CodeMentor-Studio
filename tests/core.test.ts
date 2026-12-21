@@ -109,7 +109,10 @@ test('Responses tutor preserves request prefixes and only appends changed code',
   activity.reply(Date.now(), observedId, 'sample');
   await ask('Immediate follow-up', original, observedId, undefined, activity);
   const [before, after] = requests.slice(-2);
-  assert.deepEqual(after.input.slice(0, before.input.length), before.input);
+  // The stage and teaching strategy change the system instruction, not the replayed user turns.
+  assert.match(JSON.stringify(before.input[0]), /L1_HINT/);
+  assert.match(JSON.stringify(after.input[0]), /L2_EVIDENCE/);
+  assert.deepEqual(after.input.slice(1, before.input.length), before.input.slice(1));
   assert.equal(after.prompt_cache_key, before.prompt_cache_key);
   assert.equal(userMessages(before)[0].learning.state, '已编辑代码');
   assert.equal(userMessages(after).at(-1).learning.state, '回复后直接追问');

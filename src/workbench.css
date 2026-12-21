@@ -111,6 +111,7 @@
 .tree-filter svg { flex-shrink: 0; }
 .tree-filter input { width: 100%; border: 0; outline: 0; padding: 4px 6px; background: transparent; }
 .file-tree, .sidebar-scroll, .explorer-recent { overflow: auto; flex: 1; }
+.file-tree { user-select: none; }
 .tree-row {
   min-height: 27px;
   width: 100%;
@@ -121,8 +122,10 @@
   border-radius: 0;
 }
 .tree-row > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-row.active, .tree-row.active:hover { background: var(--accent-bg); color: var(--text); }
-.tree-row.selected:not(.active) { background: var(--hover); }
+.tree-row.active { color: var(--accent); }
+.tree-row.selected, .tree-row.selected:hover { background: var(--accent-bg); color: var(--text); }
+.file-tree:focus-within .tree-row.selected { background: color-mix(in srgb, var(--accent) 20%, var(--bg)); }
+.tree-row:focus { outline: 1px solid var(--accent); outline-offset: -1px; }
 .tree-row svg { flex-shrink: 0; }
 .tree-spacer { width: 12px; flex-shrink: 0; }
 .code-icon, .file-tab > button:first-child svg { color: var(--file); }

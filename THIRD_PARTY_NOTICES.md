@@ -24,11 +24,11 @@ CodeMentor Studio 将成熟编辑器与桌面运行时集成为 C/C++ 教学 IDE
 | Playwright | 1.64.1 | Apache-2.0 | Electron 端到端测试；https://github.com/microsoft/playwright |
 | tsx | 4.23.15 | MIT | TypeScript 测试运行；https://github.com/privatenumber/tsx |
 
-`docs/npm-dependencies.md` 包含本机实际安装的传递依赖、精确版本与上游；`package-lock.json` 记录所有平台依赖及完整性校验。`docs/licenses/` 保留运行时及直接工具包的原始许可。Electron 自带的 `LICENSE` 与 `LICENSES.chromium.html` 随桌面运行时分发。
+[npm 依赖清单](docs/技术专题/npm依赖清单.md) 包含本机实际安装的传递依赖、精确版本与上游；`package-lock.json` 记录所有平台依赖及完整性校验。`docs/licenses/` 保留运行时及直接工具包的原始许可。Electron 自带的 `LICENSE` 与 `LICENSES.chromium.html` 随桌面运行时分发。
 
 通过 npm overrides 将 Monaco 固定的 DOMPurify 3.4.15 升到 3.4.17，以修复 npm audit 报告的漏洞；未修改该组件源码。
 
-GCC / G++ / MinGW-w64 是用户自行安装的外部工具链，本安装包不分发编译器。自研 console-runner.c 用 MinGW GCC 构建；其所链接的 GCC Runtime Exception 和 MinGW-w64 运行时声明已保存在 docs/licenses/ 并随安装包分发。开发机验证使用 MinGW GCC/G++ 11.4.0；实际许可应查阅所安装工具链的发行说明。此阶段未集成或复制 Judge0、EduPlanner、MHPO、Theia、LangGraph 的实现。
+Windows 本机编译使用用户自行安装的 GCC / G++ / MinGW-w64。安装包内的 C11 沙盒另含 Alpine Linux 版 GCC 和 GDB，版本及来源见 [沙盒组件记录](docs/licenses/sandbox-packages.txt)。自研 console-runner.c 用 MinGW GCC 构建；其所链接的 GCC Runtime Exception 和 MinGW-w64 运行时声明已保存在 docs/licenses/ 并随安装包分发。开发机验证使用 MinGW GCC/G++ 11.4.0；实际许可应查阅所安装工具链的发行说明。此阶段未集成或复制 Judge0、EduPlanner、MHPO、Theia、LangGraph 的实现。
 
 项目根目录的 `license: UNLICENSED` 表示尚未由项目所有者选择自研代码的开放源码许可，并不改变以上第三方组件的许可义务。
 

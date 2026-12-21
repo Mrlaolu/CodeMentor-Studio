@@ -43,6 +43,7 @@ export interface LearningEvent { time: string; type: string; file?: string; deta
 export interface LearningSyncStatus { available: boolean; signedIn: boolean; pending: number; retrying: boolean; quarantined?: number }
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
 export type TutorMode = 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
+export type TutorStage = 'L1_HINT' | 'L2_EVIDENCE' | 'L3_PATCH' | 'CONSOLIDATE';
 export type HintLevel = 1 | 2 | 3;
 export type TutorProtocol = 'openai-completions' | 'openai-responses';
 export interface TutorConfig { endpoint: string; model: string; protocol: TutorProtocol; hasKey: boolean }
@@ -58,6 +59,8 @@ export interface SandboxCheck {
   line?: number;
   replyOffset?: number;
   result?: string;
+  inputOrigin?: 'question' | 'sample' | 'trial' | 'empty';
+  hiddenTest?: boolean;
 }
 export interface TutorUsage {
   input: number;
@@ -75,6 +78,7 @@ export interface TutorTurn {
   usage?: TutorUsage;
   code?: TutorCodeAttachment;
   checks?: SandboxCheck[];
+  stage?: TutorStage;
 }
 export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
@@ -95,6 +99,7 @@ export interface TutorRequest {
 }
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
 export type TutorEvent =
+  | { id: string; kind: 'stage'; stage: TutorStage }
   | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
   | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }
@@ -113,7 +118,7 @@ export interface DesktopAPI {
   createEntry(path: string, directory: boolean): Promise<Result<void>>;
   renameEntry(path: string, target: string): Promise<Result<void>>;
   copyEntry(path: string, directory: string): Promise<Result<string>>;
-  trashEntry(path: string): Promise<Result<boolean>>;
+  trashEntries(paths: string[]): Promise<Result<{ removed: string[]; error?: string }>>;
   history(path: string): Promise<Result<Snapshot[]>>;
   settings(value?: Partial<Settings>): Promise<Result<Settings>>;
   compiler(): Promise<Result<CompilerInfo>>;

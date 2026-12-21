@@ -290,8 +290,8 @@ export class OjService {
     }
     const diagnostics = row.hasDetails ? await this.details(row.id).catch(() => undefined) : undefined;
     if (session !== this.session) throw new Error('OJ 会话已切换，请重新打开判题记录。');
-    const { id, verdict, pending, time, memory, language } = row;
-    return { problem, submission: { id, verdict: verdict.slice(0, 160), pending, time: time.slice(0, 40),
+    const { id, verdict, pending, accepted, time, memory, language } = row;
+    return { problem, submission: { id, verdict: verdict.slice(0, 160), pending, accepted, time: time.slice(0, 40),
       memory: memory.slice(0, 40), language: language.slice(0, 80), diagnostics: diagnostics?.slice(0, 3500) } };
   }
 

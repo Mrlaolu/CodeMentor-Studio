@@ -4,7 +4,7 @@
 
 | 包 | 固定版本 | 许可 | 用途类别 | 上游 |
 |---|---|---|---|---|
-| @anthropic-ai/sdk | 0.129.0 | MIT | 运行时 | github:anthropics/anthropic-sdk-typescript |
+| @anthropic-ai/sdk | 0.129.0 | MIT | 运行时 | https://github.com/anthropics/anthropic-sdk-typescript |
 | @aws-sdk/client-bedrock-runtime | 3.1127.0 | Apache-2.0 | 运行时 | https://github.com/aws/aws-sdk-js-v3 |
 | @aws-sdk/core | 3.981.1 | Apache-2.0 | 运行时 | https://github.com/aws/aws-sdk-js-v3 |
 | @aws-sdk/credential-provider-env | 3.972.85 | Apache-2.0 | 运行时 | https://github.com/aws/aws-sdk-js-v3 |
@@ -134,7 +134,7 @@
 | async-mutex | 0.5.0 | MIT | 运行时 | https://github.com/DirtyHairy/async-mutex |
 | asynckit | 0.4.0 | MIT | 开发/构建 | https://github.com/alexindigo/asynckit |
 | at-least-node | 1.0.0 | ISC | 开发/构建 | https://github.com/RyanZim/at-least-node |
-| aws4 | 1.13.2 | MIT | 开发/构建 | github:mhart/aws4 |
+| aws4 | 1.13.2 | MIT | 开发/构建 | https://github.com/mhart/aws4 |
 | bail | 2.0.2 | MIT | 运行时 | wooorm/bail |
 | balanced-match | 1.0.2 | MIT | 开发/构建 | https://github.com/juliangruber/balanced-match |
 | balanced-match | 1.0.2 | MIT | 开发/构建 | https://github.com/juliangruber/balanced-match |
@@ -171,8 +171,8 @@
 | character-reference-invalid | 2.0.1 | MIT | 运行时 | wooorm/character-reference-invalid |
 | chownr | 3.0.0 | BlueOak-1.0.0 | 开发/构建 | https://github.com/isaacs/chownr |
 | chromium-pickle-js | 0.2.0 | MIT | 开发/构建 | https://github.com/electron/node-chromium-pickle-js |
-| ci-info | 4.3.1 | MIT | 开发/构建 | github:watson/ci-info |
-| ci-info | 4.4.0 | MIT | 开发/构建 | github:watson/ci-info |
+| ci-info | 4.3.1 | MIT | 开发/构建 | https://github.com/watson/ci-info |
+| ci-info | 4.4.0 | MIT | 开发/构建 | https://github.com/watson/ci-info |
 | cliui | 8.0.1 | ISC | 开发/构建 | yargs/cliui |
 | clone-response | 1.0.3 | MIT | 开发/构建 | https://github.com/sindresorhus/clone-response |
 | color-convert | 2.0.1 | MIT | 开发/构建 | Qix-/color-convert |
@@ -422,7 +422,7 @@
 | normalize-url | 6.1.0 | MIT | 开发/构建 | sindresorhus/normalize-url |
 | object-keys | 1.1.1 | MIT | 开发/构建 | https://github.com/ljharb/object-keys |
 | once | 1.4.0 | ISC | 开发/构建 | https://github.com/isaacs/once |
-| openai | 7.59.0 | Apache-2.0 | 运行时 | github:openai/openai-node |
+| openai | 7.59.0 | Apache-2.0 | 运行时 | https://github.com/openai/openai-node |
 | p-cancelable | 2.1.1 | MIT | 开发/构建 | sindresorhus/p-cancelable |
 | p-limit | 3.1.0 | MIT | 开发/构建 | sindresorhus/p-limit |
 | p-retry | 4.6.2 | MIT | 运行时 | sindresorhus/p-retry |
@@ -539,10 +539,10 @@
 | unzipper | 0.12.5 | MIT | 开发/构建 | https://github.com/ZJONSSON/node-unzipper |
 | utf8-byte-length | 1.0.5 | (WTFPL OR MIT) | 开发/构建 | https://github.com/parshap/utf8-byte-length |
 | util-deprecate | 1.0.2 | MIT | 开发/构建 | https://github.com/TooTallNate/util-deprecate |
+| v86 | 0.5.494+g3d290f2 | BSD-2-Clause | 运行时 | https://github.com/copy/v86 |
 | vfile | 6.0.3 | MIT | 运行时 | vfile/vfile |
 | vfile-location | 5.0.4 | MIT | 运行时 | vfile/vfile-location |
 | vfile-message | 4.0.4 | MIT | 运行时 | vfile/vfile-message |
-| v86 | 0.5.494+g3d290f2 | BSD-2-Clause | 运行时 | https://github.com/copy/v86 |
 | vite | 8.3.5 | MIT | 开发/构建 | https://github.com/vitejs/vite |
 | web-namespaces | 2.0.1 | MIT | 运行时 | wooorm/web-namespaces |
 | web-streams-polyfill | 3.3.3 | MIT | 运行时 | https://github.com/MattiasBuelens/web-streams-polyfill |
@@ -557,7 +557,7 @@
 | y18n | 5.0.8 | ISC | 开发/构建 | yargs/y18n |
 | yallist | 4.0.0 | ISC | 开发/构建 | https://github.com/isaacs/yallist |
 | yallist | 5.0.0 | BlueOak-1.0.0 | 开发/构建 | https://github.com/isaacs/yallist |
-| yaml | 2.9.0 | ISC | 运行时 | github:eemeli/yaml |
+| yaml | 2.9.0 | ISC | 运行时 | https://github.com/eemeli/yaml |
 | yargs | 17.7.3 | MIT | 开发/构建 | https://github.com/yargs/yargs |
 | yargs-parser | 21.1.1 | ISC | 开发/构建 | https://github.com/yargs/yargs-parser |
 | yocto-queue | 0.1.0 | MIT | 开发/构建 | sindresorhus/yocto-queue |

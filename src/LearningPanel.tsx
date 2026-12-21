@@ -74,7 +74,7 @@ export default function LearningPanel({ api, enabled, onToggle, notify, revision
   return <div className="sidebar-scroll">
     <label className="learning-toggle"><input type="checkbox" checked={enabled}
       onChange={e => onToggle(e.target.checked)} />启用行为辅导</label>
-    <p className="empty-note">开启后，提问会附带当前任务的行为统计。此开关不控制 OJ 同步。</p>
+    <p className="empty-note">开启后，AI 会根据当前任务的行为统计调整提示。反复失败或快速追问时，可能自动在沙盒验证所附的 C 代码。此开关不控制 OJ 同步。</p>
     {status && <p className="empty-note">{status}</p>}
     <div className="event-actions">
       <button className="secondary" onClick={exportEvents}>导出 JSON</button>

@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { TaskActivity } from '../electron/core/learning';
+import { advanceScaffold, errorType, evidenceCheck } from '../electron/core/scaffolding';
+import { localSuggestion, teachingPrompt, violation } from '../electron/core/tutor-policy';
+import { hashText, Workspace } from '../electron/core/workspace';
+import type { TutorEvidence } from '../electron/core/tutor.mjs';
+import type { TutorEvent, TutorRequest, TutorSuggestion } from '../shared/types';
+import type { LearningState } from '../shared/learning';
+
+const source = '#include <stdio.h>\nint main(void){\n  int n=0;\n  scanf("%d",&n);\n  printf("%d",n);\n  return 0;\n}';
+const request: TutorRequest = { id: 'one', file: 'main.c', source, question: '输入 2 -4 -3，哪里错了？', mode: 'chat' };
+const observation = { key: 'student-a/problem-a', request };
+const wrong = { verdict: 'wrong-answer' as const };
+const patch = { before: 'n=0', replacement: 'n=1', explanation: '修改起始值以检查边界。' };
+
+test('question count and actual consecutive failures are independent, with no automatic sticky edit', () => {
+  const task = new TaskActivity(0, () => {});
+  task.finishCheck(1, 'test', 'example', false, 'wrong-answer');
+  const first = advanceScaffold(undefined, { ...observation, sample: task.snapshot(1), series: task.failureSeries() });
+  assert.equal(first.stage, 'L1_HINT');
+  assert.equal(first.sameBugTurns, 1);
+  task.reply(2, 'one', 's1');
+  const followup = advanceScaffold(first, { ...observation, sample: task.snapshot(3, 'one'), series: task.failureSeries() });
+  assert.equal(followup.stage, 'L2_EVIDENCE');
+  assert.equal(followup.consecutiveFailures, 1);
+  assert.equal(evidenceCheck(followup, request)?.mode, 'run');
+  task.edit(4, 1, 1);
+  task.finishCheck(5, 'test', 'example', task.startCheck(5, 'example'), 'wrong-answer');
+  const second = advanceScaffold(followup, { ...observation, sample: task.snapshot(6), series: task.failureSeries() });
+  assert.equal(second.stage, 'L2_EVIDENCE');
+  assert.equal(second.consecutiveFailures, 2);
+  assert.deepEqual(evidenceCheck(second, request), { mode: 'debug', stdin: '2 -4 -3', inputOrigin: 'question', line: 5, replyOffset: 0 });
+  task.reply(7, 'one', 's2');
+  task.edit(8, 1, 1);
+  task.finishCheck(9, 'test', 'example', task.startCheck(9, 'example'), 'wrong-answer');
+  assert.equal(task.snapshot(10).metrics.maxFailureStreak, 1);
+  const third = advanceScaffold(second, { ...observation, sample: task.snapshot(10), series: task.failureSeries() });
+  assert.equal(third.stage, 'L3_PATCH');
+  assert.equal(third.consecutiveFailures, 3);
+  assert.equal(advanceScaffold(second, { ...observation, request: { ...request, question: '先别给代码' },
+    sample: task.snapshot(10), series: task.failureSeries() }).stage, 'L2_EVIDENCE');
+  assert.notEqual(advanceScaffold(third, observation).stage, 'L3_PATCH');
+  task.reply(11, 'one', 's3');
+  task.edit(12, 1, 1);
+  task.finishCheck(13, 'test', 'example', task.startCheck(13, 'example'), 'passed');
+  const fixed = advanceScaffold(third, { ...observation, sample: task.snapshot(14), series: task.failureSeries() });
+  assert.equal(fixed.stage, 'CONSOLIDATE');
+  assert.equal(fixed.consecutiveFailures, 0);
+  assert.equal(fixed.sameBugTurns, 0);
+  assert.equal(advanceScaffold(fixed, observation).stage, 'L1_HINT');
+});
+
+test('changed diagnostics reset L2 even on a quick follow-up, and unrelated questions do not advance', () => {
+  const task = new TaskActivity(0, () => {});
+  const diagnostic = (message: string) => ({ verdict: 'compile-error' as const,
+    diagnostics: [{ file: 'main.c', line: 1, column: 2, severity: 'error' as const, message }] });
+  const first = advanceScaffold(undefined, { ...observation, run: diagnostic('expected ;') });
+  const second = advanceScaffold(first, { ...observation, run: diagnostic('expected ;') });
+  assert.equal(second.stage, 'L2_EVIDENCE');
+  task.reply(0, 'one', 'first');
+  const changed = advanceScaffold(second, { ...observation, request: { ...request, source: source + '\n' },
+    run: diagnostic('undeclared variable'), sample: task.snapshot(1, 'one') });
+  assert.equal(changed.stage, 'L1_HINT');
+  assert.equal(changed.sameBugTurns, 1);
+  assert.equal(evidenceCheck(changed, request), undefined);
+  assert.equal(advanceScaffold(first, { ...observation, key: 'student-b/problem-a', run: diagnostic('expected ;') }).stage, 'L1_HINT');
+  assert.equal(advanceScaffold(advanceScaffold(undefined, observation), observation).stage, 'L1_HINT');
+  assert.equal(advanceScaffold(undefined, { ...observation, request: { ...request, mode: 'revision' } }).stage, 'L3_PATCH');
+  assert.equal(errorType({ runtimeFailure: { kind: 'signal', signal: 'SIGSEGV', message: '', stack: [], source: 'gdb', exitCode: null } }), 'SIGSEGV');
+  task.finishCheck(2, 'test', 'case-A', false, 'wrong-answer');
+  task.finishCheck(3, 'test', 'case-B', false, 'wrong-answer');
+  assert.equal(task.failureSeries()?.count, 1);
+  task.finishCheck(4, 'test', 'case-B', false, 'timeout');
+  assert.equal(task.failureSeries()?.count, 1);
+});
+
+test('only distinct newer OJ failures count, and an accepted submission consolidates', () => {
+  const submission = { id: 20, pending: false, accepted: false, verdict: 'Wrong Answer', language: 'C', time: '', memory: '' };
+  const first = advanceScaffold(undefined, { ...observation, submission });
+  const same = advanceScaffold(first, { ...observation, submission });
+  assert.equal(same.consecutiveFailures, 1);
+  const second = advanceScaffold(same, { ...observation, submission: { ...submission, id: 21 } });
+  assert.equal(second.stage, 'L2_EVIDENCE');
+  const third = advanceScaffold(second, { ...observation, submission: { ...submission, id: 22 } });
+  assert.equal(third.stage, 'L3_PATCH');
+  const ac = advanceScaffold(third, { ...observation, submission: { ...submission, id: 23, verdict: '通过', accepted: true } });
+  assert.equal(ac.stage, 'CONSOLIDATE');
+  assert.equal(ac.consecutiveFailures, 0);
+});
+
+test('automatic checks use only attached single C files and clearly identify the source of input', () => {
+  const initial = advanceScaffold(undefined, { ...observation, run: wrong });
+  const state = advanceScaffold(initial, { ...observation, run: wrong });
+  const plain = { ...request, question: '还没懂' };
+  assert.equal(evidenceCheck(state, plain, '7\n')?.stdin, '7\n');
+  assert.equal(evidenceCheck(state, plain)?.inputOrigin, 'trial');
+  assert.equal(evidenceCheck(state, { ...request, question: '输入为 "2\\n10 20"' })?.stdin, '2\n10 20');
+  assert.equal(evidenceCheck(state, { ...request, file: 'example.cpp' }), undefined);
+  assert.equal(evidenceCheck(state, { ...request, source: undefined }), undefined);
+  assert.equal(evidenceCheck(state, { ...request, source: '#include "other.h"\n' + source }), undefined);
+});
+
+test('five slots keep stage constraints above all seven styles and choose subject checks', () => {
+  const styles: LearningState[] = ['quick-followup', 'repeated-failure', 'debugging', 'rechecked', 'testing', 'editing', 'insufficient'];
+  const prompts = styles.map(state => teachingPrompt('角色', 'L1_HINT', state, '链表、队列、二叉树和图', '工具'));
+  assert.equal(new Set(prompts).size, 7);
+  assert.match(prompts[0], /助教职责.*阶段限制.*L1_HINT.*行为策略.*150.*学科检查.*ASCII.*队头.*访问标记.*证据说明/s);
+  assert.doesNotMatch(teachingPrompt('角色', 'L2_EVIDENCE', 'testing', '数组', '工具'), /悬空指针/);
+});
+
+test('code guard catches fences, inline statements, full programs and long replies without blocking input or diagrams', () => {
+  for (const text of ['```c\nx++;\n```', '替换为 `a[i] = a[i+1];`', 'int n = 0;', 'p->next = q;', '~~~cpp\nreturn 1;\n~~~', source]) {
+    assert.ok(violation(text, 'L1_HINT'), text);
+    assert.ok(violation(text, 'L2_EVIDENCE'), text);
+  }
+  assert.equal(violation('```text\nhead -> [1] -> [2] -> NULL\n```\n```\n2\n10 20\n```', 'L1_HINT'), undefined);
+  assert.equal(violation('```gdb\ncurr = 0x0\nprev = 0x55a1\n```', 'L2_EVIDENCE'), undefined);
+  assert.equal(violation('快照中 `curr = 0x0 (NULL)`，此时 `i = 2`。', 'L2_EVIDENCE'), undefined);
+  assert.ok(violation('长'.repeat(151), 'L2_EVIDENCE', true));
+  assert.equal(violation('短'.repeat(150), 'L2_EVIDENCE', true), undefined);
+  assert.deepEqual(localSuggestion(source, patch), patch);
+  assert.equal(localSuggestion(source, { ...patch, explanation: ' ' }), undefined);
+  assert.equal(localSuggestion(source, { ...patch, before: source, replacement: 'int main(){return 42;}' }), undefined);
+  assert.equal(localSuggestion(source, { ...patch, replacement: 'line\n'.repeat(10) }), undefined);
+  assert.equal(localSuggestion(source, { ...patch, before: 'n' }), undefined);
+});
+
+type Wire = { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
+async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: number) => string | TutorSuggestion) {
+  const { Tutor } = await import('../electron/core/tutor.mjs');
+  const { TutorSessions } = await import('../electron/core/tutor-sessions.mjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-scaffold-'));
+  const ws = await Workspace.open(dir, path.join(dir, 'data'));
+  await fs.writeFile(path.join(dir, 'main.c'), source);
+  const sessions = new TutorSessions(dir, { cwd: dir });
+  const calls: Wire[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const data of req.setEncoding('utf8')) raw += data;
+    const wire = JSON.parse(raw);
+    for (const message of wire.messages) {
+      if (Array.isArray(message.content)) message.content = message.content.map((p: { text: string }) => p.text).join('');
+    }
+    calls.push(wire);
+    const result = respond(wire, calls.length);
+    const text = typeof result === 'string';
+    const deltas = text ? [{ reasoning: '不可见草稿' }, { content: result.slice(0, 2) }, { content: result.slice(2) }]
+      : [{ tool_calls: [{ index: 0, id: 'patch', type: 'function', function: { name: 'propose_edit', arguments: JSON.stringify(result) } }] }];
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    for (const delta of [...deltas, {}]) {
+      const finish_reason = Object.keys(delta).length ? null : text ? 'stop' : 'tool_calls';
+      res.write('data: ' + JSON.stringify({ id: 'stage-test', model: 'test', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    server.close();
+    assert.ok(dir.startsWith(path.join(os.tmpdir(), 'codementor-scaffold-')));
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const connection = { model: 'test', protocol: 'openai-completions' as const, key: 'test',
+    endpoint: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
+  const task = new TaskActivity(Date.now(), () => {});
+  let conversationId: string | undefined;
+  async function ask(options: Partial<TutorRequest> = {}, enabled = true, evidence?: TutorEvidence) {
+    const events: TutorEvent[] = [];
+    const tutor = new Tutor(async () => '==GDB==\nn = 2\n不可信输出');
+    await tutor.ask({ ...request, id: randomUUID(), conversationId, ...options }, ws, connection, sessions,
+      event => events.push(event), evidence, undefined, {
+        includeInPrompt: enabled, observe: () => task.snapshot(Date.now(), conversationId),
+        failureSeries: () => task.failureSeries(), sent: () => task.query(Date.now(), conversationId),
+      });
+    const done = events.find(event => event.kind === 'done');
+    assert.ok(done, JSON.stringify(events));
+    conversationId = done.conversationId;
+    task.reply(Date.now(), conversationId, 'sample');
+    return { events, done, history: new TutorSessions(dir, { cwd: dir }).open(conversationId) };
+  }
+  return { task, ask, calls };
+}
+
+test('diagnostics resume the saved stage but an edited first turn cannot inherit later evidence', async t => {
+  const { ask, calls } = await simulatedTutor(t, () => '先定位第一条诊断。');
+  const evidence: TutorEvidence = { action: 'build', file: 'main.c', scope: 'file', hash: hashText(source),
+    diagnostics: [{ file: 'main.c', line: 3, column: 4, severity: 'error', message: 'first diagnostic' }],
+    verdict: 'compile-error', exitCode: 1 };
+  const first = await ask({ mode: 'diagnostics' }, false, evidence);
+  const next = await ask({ mode: 'diagnostics' }, false, evidence);
+  assert.deepEqual(next.history.turns.map(turn => turn.stage), ['L1_HINT', 'L2_EVIDENCE']);
+  assert.match(calls[1].messages.at(-1)!.content, /first diagnostic/);
+  const edited = await ask({ mode: 'diagnostics', editTurnId: first.done.turnId }, false, evidence);
+  assert.notEqual(edited.done.conversationId, first.done.conversationId);
+  assert.deepEqual(edited.history.turns.map(turn => turn.stage), ['L1_HINT']);
+  assert.equal(edited.history.turns[0].checks, undefined);
+});
+
+test('Pi buffers both channels, rewrites once without tools and never stores a rejected draft', async t => {
+  const { calls, ask } = await simulatedTutor(t, (_, n) => n === 2 ? '你期望哪个值？' : '```c\nint secret = 42;\n```');
+  const first = await ask({ question: '请用沙盒运行' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].tools?.[0].function.name, 'c11_sandbox');
+  assert.ok(!calls[1].tools?.length);
+  assert.equal(first.history.turns[0].reply, '你期望哪个值？');
+  assert.equal(first.history.turns[0].stage, 'L1_HINT');
+  assert.doesNotMatch(JSON.stringify(first), /secret|不可见草稿/);
+  const second = await ask();
+  assert.equal(calls.length, 4);
+  assert.equal(second.history.turns[1].stage, 'L2_EVIDENCE');
+  assert.equal(second.history.turns[1].checks?.[0].mode, 'run');
+  assert.match(second.history.turns[1].reply, /最小输入/);
+  assert.doesNotMatch(JSON.stringify(second), /secret|不可见草稿/);
+  assert.doesNotMatch(calls[2].messages[0].content, /不可信输出/);
+  assert.match(calls[2].messages.at(-1)!.content, /sandboxEvidence.*不可信输出/s);
+});
+
+test('Pi routes repeated failures to GDB before a single confirmed diff and honors disabled adaptation', async t => {
+  const { task, ask, calls } = await simulatedTutor(t, wire =>
+    wire.tools?.some(tool => tool.function.name === 'propose_edit') ? patch : '先看这个输入。');
+  const fail = () => {
+    task.edit(Date.now(), 1, 1);
+    task.finishCheck(Date.now(), 'test', 'same', task.startCheck(Date.now(), 'same'), 'wrong-answer');
+  };
+  fail();
+  fail();
+  const first = await ask();
+  assert.equal(first.history.turns[0].stage, 'L2_EVIDENCE');
+  assert.equal(first.history.turns[0].checks?.[0].mode, 'debug');
+  assert.deepEqual(calls[0].tools?.map(tool => tool.function.name), ['c11_sandbox']);
+  fail();
+  const second = await ask();
+  assert.equal(second.history.turns[1].stage, 'L3_PATCH');
+  assert.deepEqual(second.done.suggestion, patch);
+  assert.deepEqual(calls[1].tools?.map(tool => tool.function.name), ['propose_edit']);
+  const disabled = await ask({ conversationId: undefined }, false);
+  assert.equal(disabled.history.turns[0].stage, 'L1_HINT');
+  assert.equal(disabled.history.turns[0].checks, undefined);
+  assert.doesNotMatch(calls[2].messages.at(-1)!.content, /learning/);
+});

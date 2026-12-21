@@ -143,7 +143,8 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
     });
     const cursor = active.onDidChangeCursorPosition(e => onPositionRef.current(e.position.lineNumber, e.position.column));
     const attach = language === 'cpp' && !diff.current ? selectionAction(active, fileModel, path, code => attachRef.current(code)) : undefined;
-    active.focus();
+    // Opening a file from the tree must leave its selection shortcuts in the tree.
+    if (!document.activeElement?.closest('.file-tree')) active.focus();
     return () => {
       attach?.();
       const state = active.saveViewState(); if (state && !proposalModel) viewStates.set(id, state);

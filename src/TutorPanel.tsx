@@ -64,8 +64,10 @@ function SandboxCheckCard({ check, state }: { check: SandboxCheck; state: Turn['
   return <details className="tutor-attachment tutor-check">
     <summary>C11 沙盒 · {{ compile: 'GCC 编译', run: '编译运行', debug: 'GDB 调试' }[check.mode]}
       {check.line ? ' · 第 ' + check.line + ' 行' : ''} · {check.result ? '查看记录' : state === 'streaming' ? '执行中…' : '已停止'}</summary>
-    {check.code ? <pre>{'测试代码\n' + check.code}</pre> : <pre>使用本轮代码附件</pre>}
-    {check.stdin && <pre>{'输入\n' + check.stdin}</pre>}
+    {check.hiddenTest ? <pre>使用模型构造的测试程序，已隐藏源码</pre>
+      : check.code ? <pre>{'测试代码\n' + check.code}</pre> : <pre>使用本轮代码附件</pre>}
+    {check.stdin && <pre>{(check.inputOrigin === 'trial' ? '探索输入，未核实题意' : check.inputOrigin === 'sample'
+      ? '公开样例输入' : check.inputOrigin === 'question' ? '提问中的输入' : '输入') + '\n' + check.stdin}</pre>}
     {check.result && <pre>{check.result}</pre>}
   </details>;
 }
@@ -201,6 +203,11 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     const unsubscribe = api.onTutor(event => {
       const request = pending.current;
       if (request?.id !== event.id) return;
+      if (event.kind === 'stage') {
+        updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn =>
+          turn.id === event.id ? { ...turn, stage: event.stage } : turn) }));
+        return;
+      }
       if (event.kind === 'sandbox') {
         updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn =>
           turn.id === event.id ? { ...turn, checks: event.checks } : turn) }));
@@ -505,13 +512,15 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
             <div className="tutor-question">{turn.label}</div>
           </div>
           {turn.code && <CodeAttachment code={turn.code} theme={theme} />}
+          {turn.stage && <small className="tutor-stage">{{ L1_HINT: 'L1 · 方向启发', L2_EVIDENCE: 'L2 · 实证反例',
+            L3_PATCH: 'L3 · 局部修改', CONSOLIDATE: '巩固迁移' }[turn.stage]}</small>}
           {turn.thinking && <ThinkingSummary text={turn.thinking} active={turn.state === 'streaming' && !turn.reply} />}
           {parts.map(part => part.type === 'check' ? <SandboxCheckCard key={part.key} check={part.check} state={turn.state} />
             : <Suspense key={part.key} fallback={<div className="tutor-reply">{part.text}</div>}>
               <TutorReply text={part.text} theme={theme} />
             </Suspense>)}
           {turn.state === 'streaming' && !turn.checks?.some(check => !check.result) && (turn.reply || !turn.thinking) &&
-            <small role="status">{turn.reply ? '正在接收…' : '等待模型回复…'}</small>}
+            <small role="status">{turn.stage ? '正在生成并检查提示…' : turn.reply ? '正在接收…' : '等待模型回复…'}</small>}
           {turn.state === 'cancelled' && <small>已停止生成</small>}
           {turn.error && <div className="tutor-error" role="alert">{turn.error}</div>}
           {turn.edit && <div className="tutor-edit-card"><p>{turn.edit.suggestion.explanation || '模型提出一处局部修改。'}</p><button className="secondary" disabled={turn.edit.file !== file} onClick={() => onPreview(turn.edit!)}><Diff size={14} />预览修改</button></div>}

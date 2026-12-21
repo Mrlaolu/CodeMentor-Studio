@@ -140,11 +140,30 @@ function setupIPC() {
   handle('file:create', (p: string,d: boolean) => { idle(); return current().create(p, d === true); });
   handle('file:rename', (p: string,t: string) => { idle(); return current().rename(p,t); });
   handle('file:copy', (p: string, directory: string) => { idle(); return current().copy(p, directory); });
-  handle('file:trash', async (p: string) => {
-    idle(); const absolute = await current().resolve(p);
-    const decision = await dialog.showMessageBox(window, { type: 'question', title: '移到回收站', message: `将“${p}”移到回收站？`, buttons: ['取消','移到回收站'], defaultId: 0, cancelId: 0 });
-    if (decision.response !== 1) return false;
-    await shell.trashItem(absolute); return true;
+  handle('file:trash', async (paths: string[]) => {
+    idle();
+    if (!Array.isArray(paths) || !paths.length || paths.length > 3000) throw new Error('无效的文件选择。');
+    const project = current();
+    for (const p of paths) await project.resolve(p);
+    const removed: string[] = [];
+    const decision = await dialog.showMessageBox(window, {
+      type: 'question', title: '移到回收站',
+      message: paths.length === 1 ? `将“${paths[0]}”移到回收站？` : `将所选的 ${paths.length} 项移到回收站？`,
+      detail: paths.length === 1 ? '' : paths.slice(0, 10).join('\n') + (paths.length > 10 ? '\n…' : ''),
+      buttons: ['取消','移到回收站'], defaultId: 0, cancelId: 0,
+    });
+    if (decision.response !== 1) return { removed };
+    for (const p of paths) {
+      try {
+        idle();
+        if (project !== current()) throw new Error('工程已切换。');
+        await shell.trashItem(await project.resolve(p));
+        removed.push(p);
+      } catch (error) {
+        return { removed, error: `已移除 ${removed.length} 项，无法移除“${p}”：${(error as Error).message}` };
+      }
+    }
+    return { removed };
   });
   handle('file:history', (p: string) => current().history(p));
   handle('settings', async (s?: Partial<Settings>) => {
@@ -243,7 +262,8 @@ function setupIPC() {
       if (event.kind === 'done') trace?.reply(event.conversationId);
       if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
     }, request?.includeEvidence === true ? latestEvidence : undefined,
-    request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!), trace);
+    request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!), trace,
+    hashText(JSON.stringify([account, key, !!store.value.adaptiveTutor])));
   });
   handle('tutor:cancel', async (id: string) => {
     if (typeof id === 'string') (await getTutor()).cancel(id);
