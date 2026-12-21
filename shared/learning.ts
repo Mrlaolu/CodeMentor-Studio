@@ -7,7 +7,7 @@ export const learningStates: Record<LearningState, { title: string; guidance: st
   rechecked: { title: '修改后复测成功', guidance: '结合刚通过的检查解释原因，并给一个边界用例让学生验证。' },
   'quick-followup': { title: '回复后直接追问', guidance: '先正面回答追问，换一个小例子说明，再给一个可以马上尝试的步骤。' },
   testing: { title: '已做本地检查', guidance: '结合已经执行的检查解释结果，建议一个有区别的测试。' },
-  editing: { title: '已编辑代码', guidance: '围绕当前实现回答，给出一个能验证想法的输入和预期现象。' },
+  editing: { title: '已编辑代码', guidance: '围绕当前实现挑一个小输入，让学生先预测一个关键变量的变化。' },
   insufficient: { title: '观察信息较少', guidance: '按问题本身回答，必要时询问预期行为。' },
 };
 

@@ -158,6 +158,19 @@
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tutor-compose { padding: 9px 11px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
+.tutor-prompts { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.tutor-prompt {
+  color: var(--accent);
+  background: var(--bg);
+  border: 1px solid var(--input-border);
+  border-radius: 12px;
+  padding: 3px 9px;
+  font-size: .92em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.tutor-prompt:not(:disabled):hover { background: var(--accent-bg); border-color: var(--accent); }
+.tutor-prompts .icon-button { margin-left: auto; color: var(--muted); width: 24px; height: 24px; }
 .tutor-archive-target { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: start; gap: 5px; font-size: .9em; }
 .tutor-archive-target span { color: var(--muted); }
 .tutor-archive-target code { overflow-wrap: anywhere; user-select: text; }

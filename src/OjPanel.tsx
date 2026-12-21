@@ -257,8 +257,8 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
     onAsk({
       context: { problem: problem.ref, submissionId: row?.id },
       title: problem.title,
-      question: row ? '请解释这次 OJ 判题结果，根据已有信息分析原因，并给出我可以在本地验证的步骤。'
-        : '请帮我读懂这道题的输入、输出和样例，给我一个可以先尝试的解题思路。',
+      accepted: row?.accepted,
+      hasSample: problem.samples.length > 0,
     });
   }
 

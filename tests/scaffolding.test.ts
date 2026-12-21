@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { TaskActivity } from '../electron/core/learning';
 import { advanceScaffold, errorType, evidenceCheck } from '../electron/core/scaffolding';
-import { localSuggestion, teachingPrompt, violation } from '../electron/core/tutor-policy';
+import { localSuggestion, splitChoices, teachingPrompt, violation } from '../electron/core/tutor-policy';
 import { hashText, Workspace } from '../electron/core/workspace';
 import type { TutorEvidence } from '../electron/core/tutor.mjs';
 import type { TutorEvent, TutorRequest, TutorSuggestion } from '../shared/types';
@@ -186,6 +186,31 @@ async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: numbe
   }
   return { task, ask, calls };
 }
+
+test('short answers are optional plain text, never runnable commands, duplicate answers or repair code', () => {
+  for (const pair of ['增加|增加', '不变|/修改', '不变|i++', 'x=5;|y', '答案是3|4', '一个|两个|三个']) {
+    assert.deepEqual(splitChoices('预测下一步？\n[[选项:' + pair + ']]'), { text: '预测下一步？', choices: undefined });
+  }
+});
+
+test('answering a tutor question stays at L1 without running code; explicit verification uses L2 once', async t => {
+  const { ask, calls } = await simulatedTutor(t, () => '下标会怎样？\n[[选项:增大|不变]]');
+  const first = await ask({ guidance: 'explore', question: '手推样例' });
+  assert.deepEqual(first.done.choices, ['增大', '不变']);
+  assert.equal(first.history.turns[0].reply, '下标会怎样？');
+  const response = await ask({ guidance: 'respond', question: '我猜是“增大”。' });
+  assert.deepEqual(response.history.turns[0].choices, first.done.choices);
+  assert.equal(response.history.turns[1].stage, 'L1_HINT');
+  assert.equal(response.history.turns[1].checks, undefined);
+  assert.ok(!calls[1].tools?.length);
+  assert.equal(calls[1].messages.find(m => m.role === 'assistant')?.content, '下标会怎样？');
+  const verified = await ask({ guidance: 'verify' }, false);
+  assert.equal(verified.history.turns[2].stage, 'L2_EVIDENCE');
+  assert.equal(verified.history.turns[2].checks?.length, 1);
+  const followup = await ask({ guidance: 'respond', question: '我还不确定' }, false);
+  assert.equal(followup.history.turns[3].checks, undefined);
+  assert.equal(calls.length, 4);
+});
 
 test('diagnostics resume the saved stage but an edited first turn cannot inherit later evidence', async t => {
   const { ask, calls } = await simulatedTutor(t, () => '先定位第一条诊断。');

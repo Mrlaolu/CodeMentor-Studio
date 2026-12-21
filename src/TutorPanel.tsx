@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bot, CodeXml, CornerDownLeft, Diff, Gauge, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Bot, CodeXml, CornerDownLeft, Diff, Gauge, History, Pencil, Plus, Settings2, Square, Trash2, Trophy, X } from 'lucide-react';
 import type { DesktopAPI, SandboxCheck, Settings, TutorArchiveItem, TutorCodeAttachment, TutorConfig, TutorConversation, TutorMode, TutorProtocol, TutorRequest, TutorSuggestion, TutorTurn, TutorUsage } from '../shared/types';
 import { ojLabel, ojProblemKey, type OjProblemRef, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource, tutorCode } from '../shared/tutor';
 import TutorHistory from './TutorHistory';
+import { followups, starters, verify, type TutorPrompt } from './tutorPrompts';
 
 const TutorReply = lazy(() => import('./TutorReply'));
 const TutorCode = lazy(() => import('./TutorCode'));
@@ -77,7 +78,7 @@ const modeLabel: Record<Exclude<PanelMode, 'chat' | 'diagnostics'>, string> = {
   selection: '讲解选区', revision: '生成修改建议',
 };
 export interface ProposedEdit { file: string; base: string; suggestion: TutorSuggestion }
-export interface OjTutorDraft { context: OjTutorRef; title: string; question: string }
+export interface OjTutorDraft { context: OjTutorRef; title: string; accepted?: boolean; hasSample: boolean }
 interface Turn extends TutorTurn {
   state: 'streaming' | 'done' | 'error' | 'cancelled';
   error?: string;
@@ -130,6 +131,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   const [clearKey, setClearKey] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [question, setQuestion] = useState('');
+  const [showStarters, setShowStarters] = useState(false);
   const [selection, setSelection] = useState<TutorCodeAttachment>();
   const [omitCode, setOmitCode] = useState(false);
   const [includeOj, setIncludeOj] = useState(false);
@@ -148,6 +150,14 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   const scope = ojContext ? ojProblemKey(ojContext.problem) : 'general';
   const view = archived ?? conversations[scope] ?? emptyView;
   const blocked = running || clearing;
+  const last = view.turns.at(-1);
+  const canContinue = !selection && last?.state === 'done' && last.submissionId === ojContext?.submissionId &&
+    (!last.code || last.code.file === file);
+  const showPrompts = !editing && !blocked && !question.trim();
+  const prompts = canContinue && !showStarters ? followups(last) : starters({
+    selection: !!selection, oj: !!ojContext, hasSample: ojDraft?.hasSample,
+    accepted: ojContext ? ojDraft?.accepted : undefined, diagnostics: canExplain, file: !!file && !omitCode,
+  });
 
   useEffect(() => {
     if (!attachment) return;
@@ -170,7 +180,8 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     if (lastDraft.current === ojDraft) return;
     lastDraft.current = ojDraft;
     setIncludeOj(Boolean(ojDraft));
-    setQuestion(ojDraft?.question ?? '');
+    setQuestion('');
+    setShowStarters(true);
     setSelection(undefined);
     setOmitCode(false);
     setEditing(undefined);
@@ -230,7 +241,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         ? { file: request.file, base: request.source, suggestion: event.suggestion }
         : undefined;
       updateView(request.scope, current => ({ id: event.conversationId, turns: current.turns.map(turn =>
-        turn.id === event.id ? { ...turn, id: event.turnId, state: 'done', edit, usage: event.usage } : turn) }));
+        turn.id === event.id ? { ...turn, id: event.turnId, state: 'done', edit, usage: event.usage, choices: event.choices } : turn) }));
     });
     return () => {
       unsubscribe();
@@ -295,6 +306,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   }
 
   function openConversation(conversation: TutorConversation, active: boolean, item: TutorArchiveItem) {
+    setShowStarters(false);
     if (!active) {
       setArchived({ ...conversation, ...item, turns: conversation.turns.map(turn => ({ ...turn, state: 'done' })) });
       closeHistory();
@@ -334,6 +346,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
       const targetScope = problem ? ojProblemKey(problem) : 'general';
       setArchived(undefined);
       setIncludeOj(Boolean(problem));
+      setShowStarters(false);
       setEditing(undefined);
       setQuestion('');
       setSelection(undefined);
@@ -398,12 +411,13 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     finally { setSavingConfig(false); }
   }
 
-  async function send() {
+  async function send(prompt?: TutorPrompt) {
     if (pending.current || clearing || archived) return;
     if (!config?.model) { openConfig(); return; }
     setError('');
-    const command = !editing && /^\/(报错|修改)(?:\s|$)/.exec(question.trim());
-    const mode = editing?.mode ?? (command ? (command[1] === '报错' ? 'diagnostics' : 'revision') : selection ? 'selection' : 'chat');
+    const command = !prompt && !editing && /^\/(报错|修改)(?:\s|$)/.exec(question.trim());
+    const mode = editing?.mode ?? (prompt?.diagnostics ? 'diagnostics' :
+      command ? (command[1] === '报错' ? 'diagnostics' : 'revision') : selection ? 'selection' : 'chat');
     const excerpt = mode === 'selection' && selection && selection.line !== undefined
       ? { text: selection.text, line: selection.line } : undefined;
     if (mode === 'selection' && !excerpt) {
@@ -414,7 +428,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
       setError('没有当前报错可解释，请先编译或调试。');
       return;
     }
-    const draft = command ? question.trim().slice(command[0].length).trim() : question.trim();
+    const draft = prompt?.question ?? (command ? question.trim().slice(command[0].length).trim() : question.trim());
     if ((mode === 'chat' || mode === 'revision') && !draft) {
       setError(mode === 'chat' ? '请输入问题。' : '请先写下希望怎样修改代码。');
       return;
@@ -436,7 +450,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     const id = crypto.randomUUID();
     const label = mode === 'chat' ? draft : [mode === 'diagnostics' ? diagnosticLabel : modeLabel[mode], draft].filter(Boolean).join(' · ');
     const request: TutorRequest = {
-      id, mode, question: draft, label, conversationId: view.id, editTurnId: editing?.id,
+      id, mode, guidance: prompt?.guidance, question: draft, label, conversationId: view.id, editTurnId: editing?.id,
       file: excerpt ? selection?.file : source !== undefined ? file : undefined,
       activityFile: excerpt ? selection?.file : file,
       source, selection: excerpt, exampleId: ojContext ? undefined : exampleId,
@@ -450,7 +464,9 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     pending.current = task;
     setRunning(true);
     const previous = editing ? view.turns.slice(0, editingIndex).filter(turn => turn.state === 'done') : view.turns;
-    updateView(scope, () => ({ id: view.id, turns: [...previous, { id, label, question: draft, mode, reply: '', code: tutorCode(request), state: 'streaming' }] }));
+    updateView(scope, () => ({ id: view.id, turns: [...previous, { id, label, question: draft, mode, reply: '', code: tutorCode(request),
+      submissionId: request.oj?.submissionId, state: 'streaming' }] }));
+    setShowStarters(false);
     setEditing(undefined);
     setQuestion('');
     setSelection(undefined);
@@ -537,13 +553,19 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
           {clearing ? '正在检查工程和题目…' : '检查当前位置并继续'}
         </button>
       </div> : <div className="tutor-compose">
+        {showPrompts && <div className="tutor-prompts" role="group" aria-label="快捷提问与回答">
+          {prompts.map(item => <button key={item.question} type="button" className="tutor-prompt"
+            title={'点击发送：' + item.question} onClick={() => void send(item)}>{item.label}</button>)}
+          {canContinue && <button type="button" className="icon-button" title={showStarters ? '继续上一问' : '换个切入点'}
+            aria-label={showStarters ? '继续上一问' : '换个切入点'} onClick={() => setShowStarters(value => !value)}><ArrowLeftRight size={13} /></button>}
+        </div>}
         {editing ? <div className="tutor-editing">
           <span>使用当前附件，重发后另存为新对话</span><button type="button" onClick={cancelEdit}>取消编辑</button>
         </div> : null}
         {error && <div className="tutor-error" role="alert">{error}</div>}
         <form className="tutor-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           {ojDraft && <label className="tutor-oj-context" title={`${ojDraft.title} · 发送时附上题面、公开样例${ojDraft.context.submissionId ? '和选中的判题结果' : ''}`}>
-            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => setIncludeOj(event.target.checked)} disabled={blocked || Boolean(editing)} />
+            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => { setIncludeOj(event.target.checked); setShowStarters(false); }} disabled={blocked || Boolean(editing)} />
             <Trophy size={13} aria-hidden="true" />
             <span>{ojDraft.title}{ojDraft.context.submissionId ? ` · 判题 #${ojDraft.context.submissionId}` : ''}</span>
           </label>}
@@ -556,13 +578,16 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
           {!selection && file && omitCode && <button className="tutor-reattach" type="button" disabled={blocked}
             onClick={() => { setOmitCode(false); setError(''); }}><Plus size={13} />附上当前代码</button>}
           <textarea ref={composer} aria-label="向教学 AI 提问" value={question} onChange={event => setQuestion(event.target.value)} maxLength={3000}
-            placeholder="输入问题…" title="输入 /报错 解释当前诊断，输入 /修改 加上目标生成修改建议" onKeyDown={event => {
+            placeholder={editing ? '编辑提问…' : '输入你的想法，或点上方选项发送…'} title="输入 /报错 解释当前诊断，输入 /修改 加上目标生成修改建议" onKeyDown={event => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void send();
               }
             }} />
           <div className="tutor-actions">
+            {showPrompts && canContinue && !showStarters && last.stage === 'L1_HINT' && last.choices?.length === 2 &&
+              <button type="button" className="tutor-reattach" title={'L2 · 点击发送：' + verify.question}
+                onClick={() => void send(verify)}>{verify.label}</button>}
             <span className="spacer" />
             {running ? <button type="button" className="secondary" onClick={() => { if (pending.current) void api.tutorCancel(pending.current.id); }}><Square size={13} />停止生成</button> : <button className="primary" type="submit" disabled={clearing || !question.trim() && !selection} title="Ctrl+Enter">{editing ? '编辑并重发' : '发送'}<CornerDownLeft size={13} /></button>}
           </div>

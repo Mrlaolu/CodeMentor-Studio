@@ -65,6 +65,10 @@ export function advanceScaffold(previous: ScaffoldState | undefined, observation
   let stage: TutorStage = 'L1_HINT';
   if (request.mode === 'revision') stage = 'L3_PATCH';
   else if (success) stage = 'CONSOLIDATE';
+  // A student answering a prompt is not necessarily asking for stronger help.
+  else if (request.guidance === 'verify') stage = 'L2_EVIDENCE';
+  else if (request.guidance === 'respond' && prior?.stage === 'L2_EVIDENCE' && !fresh) stage = 'L2_EVIDENCE';
+  else if (request.guidance || request.mode === 'selection') stage = 'L1_HINT';
   else if (!fresh) {
     const hintsOnly = /只(?:想要|要|给|需)(?:一点)?提示|(?:别|不要|不用|禁止|无需).{0,8}(?:代写|代码|改法|答案|修改)/.test(request.question);
     if (prior?.stage === 'L2_EVIDENCE' && prior.repeated && repeated && same &&
@@ -77,6 +81,7 @@ export function advanceScaffold(previous: ScaffoldState | undefined, observation
 }
 
 export function allowSandboxTool(request: TutorRequest, stage?: TutorStage, behavior?: LearningState) {
+  if (request.guidance && request.guidance !== 'verify') return false;
   if (!['chat', 'diagnostics'].includes(request.mode) || stage === 'L3_PATCH') return false;
   if (!stage) return true;
   const explicit = /沙盒|运行|调试|断点|编译|实测|\b(?:run|debug|compile|gdb|gcc)\b/i.test(request.question);
@@ -98,6 +103,7 @@ function exampleInput(question: string, source: string, sample?: string): Pick<S
 }
 
 export function evidenceCheck(state: ScaffoldState, request: TutorRequest, sample?: string): SandboxCheck | undefined {
+  if (request.guidance && request.guidance !== 'verify') return;
   const source = request.source;
   if (!(state.stage === 'L2_EVIDENCE' || state.stage === 'L3_PATCH' && request.mode !== 'revision') ||
       !source || !request.file?.toLowerCase().endsWith('.c') || !/\bmain\s*\(/.test(source) ||

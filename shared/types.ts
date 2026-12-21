@@ -44,6 +44,7 @@ export interface LearningSyncStatus { available: boolean; signedIn: boolean; pen
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
 export type TutorMode = 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
 export type TutorStage = 'L1_HINT' | 'L2_EVIDENCE' | 'L3_PATCH' | 'CONSOLIDATE';
+export type TutorGuidance = 'explore' | 'respond' | 'verify';
 export type HintLevel = 1 | 2 | 3;
 export type TutorProtocol = 'openai-completions' | 'openai-responses';
 export interface TutorConfig { endpoint: string; model: string; protocol: TutorProtocol; hasKey: boolean }
@@ -79,9 +80,12 @@ export interface TutorTurn {
   code?: TutorCodeAttachment;
   checks?: SandboxCheck[];
   stage?: TutorStage;
+  choices?: string[];
+  submissionId?: number;
 }
 export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
+  guidance?: TutorGuidance;
   activityFile?: string;
   id: string;
   mode: TutorMode;
@@ -103,7 +107,7 @@ export type TutorEvent =
   | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
   | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }
-  | { id: string; kind: 'done'; conversationId: string; turnId: string; suggestion?: TutorSuggestion; usage?: TutorUsage }
+  | { id: string; kind: 'done'; conversationId: string; turnId: string; suggestion?: TutorSuggestion; usage?: TutorUsage; choices?: string[] }
   | { id: string; kind: 'error'; message: string; usage?: TutorUsage }
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {

@@ -31,7 +31,8 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
         choices: [{ index: 0, delta, finish_reason }],
       }) + '\n\n';
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      return response.end(chunk({ content: '已收到教学上下文。' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+      const answer = modelRequests.length === 2 ? '先查哪个阶段？\n[[选项:编译阶段|运行阶段]]' : '已收到教学上下文。';
+      return response.end(chunk({ content: answer }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
     }
     const body = new URLSearchParams(raw);
     const profile = loggedIn ? `<a href="userinfo.php?user=${account}">[${account}]</a><a href="logout.php">注销</a>` : '<a href="loginpage.php">登录</a>';
@@ -182,13 +183,17 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     const switcher = page.getByRole('navigation', { name: '右侧面板' });
     const attachment = tutor.getByRole('checkbox', { name: '附上 OJ 上下文' });
     await expect(attachment).toBeChecked();
-    await expect(tutor.getByRole('textbox', { name: '向教学 AI 提问' })).toHaveValue(/读懂这道题/);
+    await expect(tutor.getByRole('textbox', { name: '向教学 AI 提问' })).toHaveValue('');
+    const prompts = tutor.getByRole('group', { name: '快捷提问与回答' });
+    await expect(prompts.getByRole('button')).toHaveText(['读懂题意', '手推样例', '找边界']);
     await expect(statement).toBeHidden();
     expect(modelRequests).toHaveLength(0);
     const readContext = (index: number) => JSON.parse(modelRequests[index].at(-1)!.content) as { oj?: OjTutorContext; code?: string; codeRef?: string };
-    await tutor.getByRole('button', { name: '发送', exact: true }).click();
+    await prompts.getByRole('button', { name: '读懂题意' }).click();
     await expect(tutor.getByLabel('AI 对话')).toContainText('已收到教学上下文。');
     const worksheetContext = readContext(0);
+    expect(worksheetContext).toMatchObject({ question: expect.stringContaining('等我回答') });
+    await expect(prompts.getByRole('button', { name: '再拆小一步' })).toBeVisible();
     expect(modelRequests[0][0].content).toContain('只用 C 语言（ISO C11）');
     expect(modelRequests[0][0].content).toContain('gcc -std=c11');
     expect(worksheetContext.oj?.problem).toMatchObject({
@@ -229,8 +234,11 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(attachment).toBeChecked();
     await expect(tutor.getByText(/判题 #2500/)).toBeVisible();
     expect(modelRequests).toHaveLength(1);
-    await tutor.getByRole('button', { name: '发送', exact: true }).click();
-    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
+    await prompts.getByRole('button', { name: '读懂判题' }).click();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('先查哪个阶段？');
+    await expect(tutor.getByLabel('AI 对话')).not.toContainText('[[选项');
+    await expect(prompts.getByRole('button', { name: '还不确定' })).toBeVisible();
+    await expect(tutor.getByRole('button', { name: '验证猜想' })).toBeVisible();
     const judgedContext = readContext(1);
     expect(modelRequests[1][0].content).toContain('gcc -std=c11');
     expect(judgedContext.code).toBeUndefined();
@@ -263,7 +271,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
       exercise: await window.desktop.tutorHistory({ contestId: 502, index: 0 }),
     }));
     expect(scopes.regular).toMatchObject({ ok: true, value: [expect.objectContaining({ title: '另一个普通问题' })] });
-    expect(scopes.exercise).toMatchObject({ ok: true, value: [expect.objectContaining({ title: expect.stringContaining('读懂这道题') })] });
+    expect(scopes.exercise).toMatchObject({ ok: true, value: [expect.objectContaining({ title: expect.stringContaining('读懂题意') })] });
     if (!scopes.exercise.ok) throw new Error(scopes.exercise.error);
     const exerciseChat = scopes.exercise.value[0].id;
     expect(await page.evaluate(id => window.desktop.tutorOpen(id), exerciseChat)).toMatchObject({ ok: false });
@@ -276,11 +284,16 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     const { id, scopeKey } = archive.value.find(item => item.id === exerciseChat)!;
     await tutor.getByRole('button', { name: '历史对话' }).click();
     await tutor.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /竞赛 #502 A/ }).click();
-    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
+    await expect(tutor.getByLabel('AI 对话')).toContainText('先查哪个阶段？');
+    await expect(prompts).toHaveCount(0);
     await expect(tutor.locator('.tutor-archive-target code').first()).toContainText(data);
     await tutor.getByRole('button', { name: '检查当前位置并继续' }).click();
     await expect(tutor.getByRole('textbox', { name: '向教学 AI 提问' })).toBeVisible();
-    await expect(tutor.getByLabel('AI 对话')).toContainText('请帮我读懂这道题的输入、输出和样例');
+    await expect(tutor.getByLabel('AI 对话')).toContainText('我想先读懂题意');
+    await prompts.getByRole('button', { name: '编译阶段' }).click();
+    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
+    expect(readContext(3)).toMatchObject({ question: '我猜是“编译阶段”。', oj: { submission: { id: 2500 } } });
+    expect(modelRequests[3][0].content).toContain('L1_HINT');
     await page.getByRole('button', { name: '题库', exact: true }).click();
     const search = page.getByRole('searchbox', { name: '搜索 OJ 题目' });
     await search.fill('1000');
@@ -313,7 +326,8 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     }, { account, secret, id: exerciseChat });
     expect(restored).toMatchObject({ login: { ok: true }, contest: { ok: true }, problem: { ok: true },
       archive: { ok: true, value: expect.arrayContaining([expect.objectContaining({ id: exerciseChat })]) },
-      open: { ok: true, value: { turns: [expect.anything(), expect.anything()] } } });
+      open: { ok: true, value: { turns: [expect.anything(), expect.objectContaining({ choices: ['编译阶段', '运行阶段'] }),
+        expect.objectContaining({ question: '我猜是“编译阶段”。' })] } } });
   } finally {
     if (app) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {});
