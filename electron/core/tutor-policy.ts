@@ -38,6 +38,7 @@ export function teachingPrompt(base: string, stage: TutorStage, state: LearningS
     '【助教职责】你是耐心的 C 语言与数据结构助教。引导学生自行发现和验证问题，不代写整题。\n' + base,
     '每轮只推进一步。先回应学生刚才的判断，正确就简述依据，偏差就给一条能自查的线索；不确定就把问题拆小。不要自问自答、连发问题、复述阶段名称或要求重复输入已知信息。',
     '【阶段限制】' + stage + ' ' + stages[stage] + ' 阶段决定代码上限，行为只决定讲法，冲突时遵守阶段限制。',
+    '需要指认原代码时，可以用单个反引号原样引用本轮附件中已有的一整行短语句，最多一行。不要改写、拼接或引用完整程序。',
     '【行为策略】' + style + ' 不推断学生动机，不评判能力。',
     stage === 'L3_PATCH' ? '修改建议只针对已定位的一处，说明学生可以如何自行复测。' :
       '正文以一个可以短答的具体问题收尾。适合二选一时，另起最后一行写 [[选项:猜想甲|猜想乙]]。替换成两个与问题对应、互斥且同等可信的学生短答，每个不超过12字。例如问“下一轮下标会怎样？”可写 [[选项:增大|不变]]。不要标对错，不要写命令、代码、解法或整题输出；开放问题省略此行。正文不得依赖选项才能读懂。',
@@ -66,10 +67,30 @@ const cStatement = /#\s*include\b|\b(?:void|int|float|double|char|long|short|uns
 const completeProgram = /#\s*include\b|\bmain\s*\([^)]*\)\s*\{/i;
 
 // Inspect the whole answer, including fences split across provider stream chunks.
-export function violation(text: string, stage: TutorStage, quick = false): string | undefined {
+export function violation(text: string, stage: TutorStage, quick = false, source?: string): string | undefined {
   if (quick && Array.from(text.trim()).length > 150) return '请压缩到 150 字以内，只保留一个最小例子。';
   if (completeProgram.test(text)) return '删掉完整程序，改成一个局部观察问题。';
   if (stage === 'L3_PATCH') return;
+  // Exempt one verbatim inline citation only. Fences, complete programs and new code stay guarded.
+  if (source) {
+    const lines = new Set(normalizeLines(source).split('\n').map(line => line.trim()));
+    let cited = false;
+    let fence = '';
+    text = normalizeLines(text).split('\n').map(row => {
+      const marker = row.match(/`{3,}|~{3,}/)?.[0];
+      if (fence) {
+        if (marker?.startsWith(fence) && row.trim() === marker) fence = '';
+        return row;
+      }
+      if (marker) { fence = marker; return row; }
+      if (cited) return row;
+      return row.replace(/(?<!`)`([^`\r\n]{1,160})`(?!`)/g, (span, line: string) => {
+        if (cited || !lines.has(line.trim()) || !cStatement.test(line.trim())) return span;
+        cited = true;
+        return '（原句）';
+      });
+    }).join('\n');
+  }
   const plain = text.replaceAll('`', '');
   const inline = text.replace(/`\s*\w+\s*=\s*(?:0x[\da-f]+(?:\s*\(NULL\))?|[-+]?\d+(?:\.\d+)?)\s*`/gi, '');
   if (cStatement.test(plain) || /`[^`\n]*[\w\]]\s*[-+*/%]?=(?!=)[^`\n]*`/.test(inline)) {

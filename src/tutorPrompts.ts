@@ -5,6 +5,7 @@ export interface TutorPrompt {
   question: string;
   guidance: TutorGuidance;
   diagnostics?: boolean;
+  previewSample?: boolean;
 }
 
 function ask(label: string, question: string, guidance: TutorGuidance = 'explore'): TutorPrompt {
@@ -15,6 +16,7 @@ const predict = ask('预测变量', '挑一个关键变量，给我一个小输�
 const boundary = ask('找边界', '从一个容易忽略的限制出发，问我怎样构造刚好碰到它的输入。');
 const smaller = ask('再拆小一步', '这一步我还不确定。能换个更小的例子，只问我其中一步吗？', 'respond');
 export const verify = ask('验证猜想', '用当前代码或一个小例子验证刚才的判断。若有差异，先让我找出从哪一步开始不同。', 'verify');
+export const compareOutput = { ...ask('核对输出', '请对照这组样例，带我找出预期和实际输出第一次不同的地方。'), previewSample: true };
 const reflect = [
   ask('考我一个变式', '只改变一个条件，考考我原来的判断还成不成立。'),
   ask('换个边界', '给我一个没讨论过的边界输入，让我先预测结果。'),
@@ -22,7 +24,7 @@ const reflect = [
 ];
 
 export function starters(context: {
-  selection: boolean; oj: boolean; hasSample?: boolean; accepted?: boolean; diagnostics: boolean; file: boolean;
+  selection: boolean; oj: boolean; hasSample?: boolean; accepted?: boolean; diagnostics: boolean; sampleMismatch?: boolean; file: boolean;
 }): TutorPrompt[] {
   if (context.selection) return [
     ask('读懂选区', '从选区中挑一个关键操作，先问我它的作用，不要逐行讲完。'),
@@ -40,7 +42,9 @@ export function starters(context: {
       : ask('构造输入', '引导我构造一个最小合法输入。先问我它要满足的一个条件。'),
     boundary,
   ];
-  const first = context.diagnostics
+  const first = context.sampleMismatch
+    ? compareOutput
+    : context.diagnostics
     ? { ...ask('看第一条报错', '帮我读懂第一条关键诊断，问我应该先检查哪一个条件。'), diagnostics: true }
     : context.file ? ask('读懂代码', '挑一个关键操作，让我先说说它的作用。')
       : ask('从哪里开始', '我想自己拆解问题。先问我一个关于输入或目标的问题。');

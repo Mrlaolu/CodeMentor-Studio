@@ -275,7 +275,7 @@ export class OjService {
       samples: samples.slice(0, 3).map(sample => ({ input: sample.input.slice(0, 500), output: sample.output?.slice(0, 500) })) });
     if (this.openedProblems.size > 20) this.openedProblems.delete(this.openedProblems.keys().next().value!);
     return { ref, problemId, title, limits, sections, samples, submittable: Boolean(submission),
-      suggestedLanguage: (languageMask & 2) && !(languageMask & 1) ? 'c' : 'cpp' };
+      suggestedLanguage: languageMask & 1 ? 'cpp' : 'c' };
   }
 
   async tutorContext(input: OjTutorRef): Promise<OjTutorContext> {

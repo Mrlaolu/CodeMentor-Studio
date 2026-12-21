@@ -189,5 +189,6 @@ code, kbd, pre { font-family: var(--code-font); }
 .plugin-state { padding: 3px 7px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: .86em; }
 .plugin-state.ready { color: var(--success); background: var(--success-bg); }
 .plugin-state.error, .plugin-state.missing { color: var(--warning); background: var(--warning-bg); }
+.display-settings .settings-zoom { grid-column: 1 / -1; }
 .display-settings input[type="range"] { padding: 0; height: 25px; }
 .fatal { padding: 32px; line-height: 1.6; }

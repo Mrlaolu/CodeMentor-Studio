@@ -13,11 +13,11 @@ const scopeKey = (scope: Scope) => createHash('sha256').update(JSON.stringify(sc
 const scopeKeyPattern = /^[a-f0-9]{64}$/;
 const storage = (root: string) => path.join(root, 'tutor-sessions');
 const turnMeta = 'codementor-turn';
-type TurnMeta = Pick<TutorTurn, 'question' | 'mode' | 'code' | 'thinking' | 'checks' | 'choices' | 'submissionId'> & {
+type ReplyDetails = Pick<TutorTurn, 'thinking' | 'checks' | 'choices' | 'observation'> & { scaffold?: ScaffoldState };
+type TurnMeta = ReplyDetails & Pick<TutorTurn, 'question' | 'mode' | 'code' | 'submissionId'> & {
   prompt?: string;
   includesSource?: boolean;
   cacheKey?: string;
-  scaffold?: ScaffoldState;
 };
 type SavedTurn = TutorTurn & Pick<TurnMeta, 'prompt' | 'includesSource' | 'cacheKey' | 'scaffold'>;
 const historyBytes = 48_000;
@@ -49,6 +49,7 @@ function readTurns(entries: SessionEntry[]): SavedTurn[] {
     turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, code: data.code, reply,
       usage: tutorUsage(answer.message), checks: data.checks, scaffold: data.scaffold,
       choices: data.choices, submissionId: data.submissionId,
+      observation: typeof data.observation === 'string' ? data.observation : undefined,
       thinking: typeof data.thinking === 'string' ? data.thinking : undefined,
       prompt: data.prompt, includesSource: data.includesSource, cacheKey: data.cacheKey });
   }
@@ -143,8 +144,8 @@ export class TutorSessions {
 
   open(id: string): TutorConversation {
     const session = this.get(id);
-    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply, thinking, usage, checks, scaffold, choices, submissionId }) =>
-      ({ id, label, question, mode, code, reply, thinking, usage, checks, stage: scaffold?.stage, choices, submissionId }));
+    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply, thinking, usage, checks, scaffold, observation, choices, submissionId }) =>
+      ({ id, label, question, mode, code, reply, thinking, usage, checks, stage: scaffold?.stage, observation, choices, submissionId }));
     return { id, turns };
   }
 
@@ -183,7 +184,7 @@ export class TutorSessions {
           if (state?.key === key) return state;
         }
       },
-      save: (answer: AssistantMessage, reply: string, thinking?: string, checks?: TutorTurn['checks'], scaffold?: ScaffoldState, choices?: string[]) => {
+      save: (answer: AssistantMessage, reply: string, details: ReplyDetails) => {
         const previous = session && this.get(session.getSessionId());
         if (previous && previous.getLeafId() !== previousLeaf) throw new Error('对话已更新，请重新打开后再发送。');
         const target = !previous || editing && !forkPoint
@@ -194,8 +195,8 @@ export class TutorSessions {
           const label = request.label?.trim() || request.question.trim() || '教学请求';
           if (editing) target.appendSessionInfo('编辑 · ' + title(label));
           target.appendCustomEntry(turnMeta, {
-            question: request.question.trim(), mode: request.mode, code: tutorCode(request), prompt, cacheKey, thinking, checks, scaffold,
-            choices, submissionId: request.oj?.submissionId,
+            question: request.question.trim(), mode: request.mode, code: tutorCode(request), prompt, cacheKey, ...details,
+            submissionId: request.oj?.submissionId,
             includesSource: request.mode !== 'selection' && request.source !== undefined && !reuseSource,
           } satisfies TurnMeta);
           const turnId = target.appendMessage({ role: 'user', content: label, timestamp: Date.now() });

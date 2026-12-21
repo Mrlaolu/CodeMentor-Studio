@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron';
 import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashText, Workspace } from './core/workspace';
@@ -34,6 +35,8 @@ const oj = new OjService(undefined, account => {
   tutor?.cancelOj();
 });
 let pendingEvidence: Pick<TutorEvidence, 'file' | 'hash' | 'scope' | 'action' | 'sourceHashes'> | undefined;
+let pendingSample: TutorEvidence['sample'];
+let capturingSample = false;
 let latestEvidence: TutorEvidence | undefined;
 let lastCrashEvidence: TutorEvidence | undefined;
 function recordLearning(record: LearningRecord) {
@@ -169,13 +172,17 @@ function setupIPC() {
   handle('settings', async (s?: Partial<Settings>) => {
     if(!s)return store.value;
     const previous=store.value;const value=await store.update(s);
-    if (!oj.account() && previous.adaptiveTutor !== value.adaptiveTutor) learning.reset();
+    if ((previous.classroomSync !== false) !== (value.classroomSync !== false)) {
+      // Begin a fresh reporting window on resume so paused activity cannot be uploaded later.
+      if (value.classroomSync !== false && oj.account()) learning.reset();
+      learningSync?.setEnabled(value.classroomSync !== false);
+    }
     window.webContents.setZoomFactor(value.uiZoom/100);
     if (previous.theme !== value.theme) window.setBackgroundColor(workbenchBackground[value.theme]);
     if (hasWindowControlsOverlay && (previous.theme !== value.theme || previous.uiZoom !== value.uiZoom)) {
       window.setTitleBarOverlay(windowControlsOverlay(value));
     }
-    if(previous.clangdPath!==value.clangdPath||previous.completionEnabled!==value.completionEnabled||previous.standard!==value.standard||previous.compilerCpp!==value.compilerCpp||previous.compilerC!==value.compilerC)completion.stop();
+    if(previous.clangdPath!==value.clangdPath||previous.completionEnabled!==value.completionEnabled||previous.standard!==value.standard||previous.cStandard!==value.cStandard||previous.compilerCpp!==value.compilerCpp||previous.compilerC!==value.compilerC)completion.stop();
     return value;
   });
   handle('completion:request', (input)=>completion.complete(current(),store.value,input));
@@ -301,7 +308,8 @@ function setupIPC() {
     }
     const entry = typeof request?.file === 'string' ? await w.read(request.file).catch(() => null) : null;
     let sourceHashes: TutorEvidence['sourceHashes'];
-    if (entry && request.action === 'debug' && request.mode === 'project') {
+    const sampleRun = request.execution === 'capture' && request.closeInput && ['run', 'test'].includes(request.action);
+    if (entry && (request.action === 'debug' || sampleRun) && request.mode === 'project') {
       const sources = await w.sources(request.mode, entry.path);
       const snapshots = await Promise.all(sources.map(async source => {
         const relative = path.relative(w.root, source).split(path.sep).join('/');
@@ -313,10 +321,13 @@ function setupIPC() {
     if (w !== workspace) throw new Error('工程已切换，请重新编译。');
     idle();
     latestEvidence = undefined;
+    capturingSample = false;
+    pendingSample = entry && sampleRun ? { id: randomUUID(), stdin: request.stdin,
+      expected: request.action === 'test' ? request.expected ?? '' : undefined, stdout: '', stderr: '' } : undefined;
     pendingEvidence = entry ? { file: entry.path, hash: hashText(normalizeLines(entry.content)), scope: request.mode, action: request.action, sourceHashes } : undefined;
     if (entry && account === oj.account()) learning.beginCheck(entry.path, request);
     try { await runner.start(w, request, store.value); }
-    catch (error) { pendingEvidence = undefined; learning.cancelCheck(); throw error; }
+    catch (error) { pendingEvidence = undefined; pendingSample = undefined; learning.cancelCheck(); throw error; }
     await store.event('run.start', `${request.action} / ${request.mode}`, request.file);
   });
   handle('run:stdin', (text: string, end: boolean) => runner.input(text, end === true));
@@ -340,7 +351,17 @@ function setupIPC() {
   handle('events:list', () => store.events(200));
   handle('events:sync-status', () => learningSync?.status(oj.account()) ??
     { available: false, signedIn: Boolean(oj.account()), pending: 0, retrying: false });
-  handle('events:clear', () => { learning.reset(); return store.clearEvents(); });
+  handle('events:clear', async () => {
+    const choice = await dialog.showMessageBox(window, {
+      type: 'warning', title: '清除学习记录', message: '要清除本机学习记录和当前观察统计吗？',
+      detail: '此操作无法撤销。已排队的同步数据、服务器记录与 AI 对话不会删除。',
+      buttons: ['取消', '清除本机记录'], defaultId: 0, cancelId: 0,
+    });
+    if (choice.response !== 1) return false;
+    learning.reset();
+    await store.clearEvents();
+    return true;
+  });
   handle('events:export', async () => {
     const selected = await dialog.showSaveDialog(window, { title: '导出本地学习记录', defaultPath: 'codementor-events.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (selected.canceled || !selected.filePath) return false;
@@ -383,7 +404,7 @@ app.whenReady().then(async () => {
     if (window && !window.isDestroyed()) window.webContents.send('learning:updated');
   });
   await store.load();
-  try { learningSync = new LearningSync(path.join(store.root, 'learning-outbox.sqlite'), learningTestEndpoint); }
+  try { learningSync = new LearningSync(path.join(store.root, 'learning-outbox.sqlite'), learningTestEndpoint, store.value.classroomSync !== false); }
   catch { console.warn('无法打开学习同步队列'); }
   learning = new LearningSession(() => store.value, recordLearning, learningSync);
   tutorConfig = new TutorConfigStore(path.join(store.root, 'tutor-config.json'));
@@ -400,10 +421,25 @@ app.whenReady().then(async () => {
   });
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
     learning.onRun(event);
+    // Exclude compiler messages and interactive console input. Only the opaque ID crosses IPC.
+    if (pendingSample && event.kind === 'phase' && event.phase === 'running') capturingSample = true;
+    if (pendingSample && capturingSample && event.kind === 'output' && (event.stream === 'stdout' || event.stream === 'stderr')) {
+      const stream = event.stream;
+      if (pendingSample[stream].length <= 4096) pendingSample[stream] += (event.text ?? '').slice(0, 4097);
+    }
     if (event.kind === 'done') {
+      if (pendingSample && capturingSample && event.verdict !== 'stopped') {
+        const { stdin, expected, stdout, stderr } = pendingSample;
+        if (Buffer.byteLength(stdin) > 8192 || [expected ?? '', stdout, stderr].some(value => value.length > 4096)) {
+          event.sampleTooLarge = true;
+        } else event.sampleId = pendingSample.id;
+      }
       if (pendingEvidence) latestEvidence = {
+        sample: event.sampleId ? pendingSample : undefined,
         ...pendingEvidence, diagnostics: event.diagnostics ?? [], verdict: event.verdict, exitCode: event.exitCode, runtimeFailure: event.runtimeFailure,
       };
+      pendingSample = undefined;
+      capturingSample = false;
       if (latestEvidence?.runtimeFailure?.kind === 'signal') lastCrashEvidence = latestEvidence;
       pendingEvidence = undefined;
       void store.event('run.done', `${event.verdict}; exit=${event.exitCode}; ${event.durationMs}ms`).catch(() => {});

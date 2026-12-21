@@ -39,6 +39,14 @@ export class Store {
       output[key] = input[key];
     }
     if (input.autoSave !== undefined) output.autoSave = Boolean(input.autoSave);
+    if (input.cStandard !== undefined) {
+      if (!['c11', 'c17'].includes(input.cStandard)) throw new Error('不支持的 C 标准。');
+      output.cStandard = input.cStandard;
+    }
+    if (input.classroomSync !== undefined) {
+      if (typeof input.classroomSync !== 'boolean') throw new Error('课堂同步开关无效。');
+      output.classroomSync = input.classroomSync;
+    }
     if (input.adaptiveTutor !== undefined) {
       if (typeof input.adaptiveTutor !== 'boolean') throw new Error('行为辅导开关无效。');
       output.adaptiveTutor = input.adaptiveTutor;

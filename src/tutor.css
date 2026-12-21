@@ -104,8 +104,7 @@
   user-select: text;
 }
 .tutor-usage span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.tutor-usage span:first-child { color: var(--accent); }
-.tutor-usage b { font-weight: 500; color: var(--text); }
+.tutor-usage b { font-weight: 400; }
 .tutor-thinking { color: var(--muted); font-size: .94em; min-width: 0; }
 .tutor-thinking summary { cursor: pointer; width: fit-content; padding: 3px 0; }
 .tutor-thinking summary:hover, .tutor-thinking[open] summary { color: var(--accent); }
@@ -154,7 +153,7 @@
 .tutor-source-chip button { width: 22px; height: 22px; }
 .tutor-reattach { justify-self: start; padding: 2px 5px; color: var(--accent); font-size: .92em; }
 .tutor-turn small { color: var(--muted); }
-.tutor-turn .tutor-stage { align-self: flex-start; color: var(--accent); font-weight: 600; }
+.tutor-turn .tutor-stage { align-self: flex-start; color: var(--accent); font-weight: 600; cursor: help; }
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tutor-compose { padding: 9px 11px; border-top: 1px solid var(--line); display: grid; gap: 7px; }

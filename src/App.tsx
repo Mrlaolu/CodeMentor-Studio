@@ -87,6 +87,8 @@ export default function App() {
   const [sampleStdout,setSampleStdout]=useState('');
   const [sampleStderr,setSampleStderr]=useState('');
   const [sampleResult,setSampleResult]=useState<RunEvent|null>(null);
+  const [tested, setTested] = useState<{ file: string; input: string }>();
+  const [sampleDraft, setSampleDraft] = useState<{ id: string }>();
   const [sampleComparedWith, setSampleComparedWith] = useState<string>();
   const [compareExpected,setCompareExpected]=useState(false);
   const runTarget=useRef<'sample'|'toolbar'>('toolbar');
@@ -123,6 +125,9 @@ export default function App() {
   const workspaceRef = useRef(workspace); workspaceRef.current = workspace;
   const active = tabs.find(t => t.path === activePath);
   const sourceFile = active && /\.(c|cpp|cc|cxx|h|hpp)$/i.test(active.path) ? active.path : undefined;
+  const usesCpp = mode === 'project' && workspace
+    ? flatten(workspace.tree).some(entry => !entry.directory && /\.(cpp|cc|cxx)$/i.test(entry.path))
+    : /\.(cpp|cc|cxx|hpp)$/i.test(activePath);
   const activePreview = preview?.file === activePath && active && normalizeLines(preview.base) === normalizeLines(active.content) ? preview : null;
   const proposedCode = activePreview && uniqueEdit(activePreview.base, activePreview.suggestion.before, activePreview.suggestion.replacement);
   const dirtyCount = tabs.filter(isDirty).length;
@@ -131,6 +136,10 @@ export default function App() {
   const runStatus = busy ? phase : verdict ? verdictText[verdict] : '就绪';
   const runMetrics = result ? `${result.durationMs ?? '—'} ms · 退出码 ${result.exitCode ?? '—'}` : '';
   const staleRun = Boolean(result && evidenceStale);
+  const currentSample = !busy && !evidenceStale && tested?.file === sourceFile && tested?.input === input &&
+    sampleComparedWith === (compareExpected ? expected : undefined) && sampleResult !== null && sampleResult === result;
+  const sampleMismatch = currentSample && verdict === 'wrong-answer';
+  const evidenceId = currentSample ? sampleResult.sampleId : undefined;
   const runStatusDetails = [runStatus, runMetrics, staleRun && '代码已修改，请重新运行', '点击查看详情'].filter(Boolean).join(' · ');
   const runStatusColor = verdict === 'compile-error' || verdict === 'runtime-error' ? 'error'
     : busy || (verdict && !['built', 'passed', 'finished'].includes(verdict)) ? 'working' : '';
@@ -222,7 +231,7 @@ export default function App() {
       }).catch(() => {});
     }, 300);
     return () => { current = false; clearTimeout(timer); };
-  }, [sourceFile, active?.content, workspace?.root, settings.completionEnabled, settings.clangdPath, settings.standard, settings.compilerCpp, settings.compilerC]);
+  }, [sourceFile, active?.content, workspace?.root, settings.completionEnabled, settings.clangdPath, settings.standard, settings.cStandard, settings.compilerCpp, settings.compilerC]);
   useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
   useEffect(() => { if (settings.autoSave && dirtyCount) { const timer = setTimeout(() => void attempt(() => saveAll(false)), 1100); return () => clearTimeout(timer); } }, [tabs, settings.autoSave]);
@@ -307,7 +316,8 @@ export default function App() {
     setModalError('');
     const entry = workspace ? flatten(workspace.tree).find(e => e.path === target) : null;
     const parent = entry?.directory ? entry.path : parentFolder(target);
-    const name = type === 'folder' ? 'include' : type === 'save-as' ? 'copy.cpp' : 'untitled.cpp';
+    const suffix = sourceFile?.match(/\.(?:c|cc|cpp|cxx|hpp|h)$/i)?.[0] ?? '.c';
+    const name = type === 'folder' ? 'include' : type === 'save-as' ? 'copy' + suffix : 'untitled' + (/^\.h/i.test(suffix) ? (usesCpp ? '.cpp' : '.c') : suffix);
     setModal({ type, value: type === 'rename' ? target : parent ? parent + '/' + name : name, path: type === 'rename' ? target : activePath });
   }
   async function submitModal() {
@@ -407,6 +417,7 @@ export default function App() {
       runAction.current = action;
       executionPhase.current = '';
       if (sampleRun) {
+        setTested({ file: activePath, input });
         setSampleStdout('');
         setSampleStderr('');
         setSampleResult(null);
@@ -539,7 +550,7 @@ export default function App() {
         <select aria-label="编译范围" value={mode} onChange={e => setMode(e.target.value as 'file' | 'project')} disabled={busy}><option value="file">当前文件</option><option value="project">整个工程</option></select>
         <button className="tool build-tool" aria-label="编译" title="编译 (F7)" disabled={!active || busy} onClick={() => void attempt(() => run('build'))}><Code2 size={16} /><span>编译</span></button>
         <button className="icon-button run-tool" aria-label="普通运行" title="普通运行 (Ctrl+F5)" disabled={!active || busy} onClick={() => void attempt(() => run('run'))}><Play size={16} /></button>
-        <button className="run-button" aria-label="调试运行 F5" title="调试运行 (F5)" disabled={!active || busy} onClick={() => void attempt(() => run('debug'))}><Bug size={15} /><span>调试运行</span><kbd>F5</kbd></button>
+        <button className="run-button" aria-label="调试运行 F5" title="用 GDB 运行并捕获崩溃 (F5)，Shift+F5 定位崩溃行" disabled={!active || busy} onClick={() => void attempt(() => run('debug'))}><Bug size={15} /><span>崩溃调试</span><kbd>F5</kbd></button>
         {busy && <button className="icon-button stop-button" aria-label="停止运行" title="停止运行 (Ctrl+Shift+F5)" onClick={() => void attempt(async () => unwrap(await api.stop()))}><Square size={13} fill="currentColor" /></button>}
       </div>
       <div className="header-group panel-tools">
@@ -570,6 +581,7 @@ export default function App() {
         </>}
         {sidebar === 'history' && <div className="sidebar-scroll"><p className="empty-note">{activePath || '先打开一个文件'}<br />每个文件保留最近 30 个保存版本。</p>{history.length ? history.map((s,i) => <button key={s.id} className={`history-item ${snapshot?.id === s.id ? 'selected' : ''}`} onClick={() => setSnapshot(s)}><History size={14} /><span>{new Date(s.time).toLocaleString('zh-CN')}<small>{s.hash.slice(0,8)} {i === 0 ? '· 最近保存' : ''}</small></span></button>) : <div className="empty-note">保存代码修改后，可在此对比历史版本。</div>}</div>}
         {sidebar === 'events' && <LearningPanel api={api} enabled={Boolean(settings.adaptiveTutor)}
+          syncing={settings.classroomSync !== false} onSync={classroomSync => void attempt(() => updateSettings({ classroomSync }))}
           onToggle={adaptiveTutor => void attempt(() => updateSettings({ adaptiveTutor }))} notify={notify}
           revision={eventRevision} accountRevision={ojAccountRevision} />}
       </aside>
@@ -650,11 +662,23 @@ export default function App() {
             <label>样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
             <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>
             <div className="sample-output-group">
-              <span title={sampleResult?.verdict ? `${verdictText[sampleResult.verdict]} · 退出码 ${sampleResult.exitCode ?? '—'}` : undefined}>程序输出</span>
+              <span title={sampleResult?.verdict ? `${verdictText[sampleResult.verdict]} · 退出码 ${sampleResult.exitCode ?? '—'}` : undefined}>程序输出
+                {sampleResult?.verdict && <strong className="sample-verdict" data-verdict={currentSample ? sampleResult.verdict : 'previous'}>
+                  {currentSample ? verdictText[sampleResult.verdict] : '上次结果 · 请重新运行'}
+                </strong>}
+              </span>
               <SampleOutput output={sampleStdout} expected={sampleResult?.verdict === 'wrong-answer' ? sampleComparedWith : undefined} />
               {sampleStderr && <pre className="sample-stderr" aria-label="标准错误">{sampleStderr}</pre>}
             </div>
-            <div className="sample-actions"><button className="primary" aria-label="样例编译运行" disabled={!active||busy} onClick={()=>void attempt(()=>run(compareExpected?'test':'run','sample'))}><Play size={13} fill="currentColor"/>编译运行</button><label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>setCompareExpected(e.target.checked)} disabled={busy}/>比较预期输出</label><button onClick={()=>{setSampleStdout('');setSampleStderr('');setSampleResult(null);}}>清空输出</button>{sample&&<button onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}</div>
+            <div className="sample-actions">
+              {evidenceId && <button className="secondary sample-discuss" title="在教学 AI 中预填问题，确认发送后才会附上这组样例"
+                onClick={() => { setSampleDraft({ id: evidenceId }); setTutorOpen(true); setStudyTab('ai'); }}>与 AI 讨论样例</button>}
+              {currentSample && sampleResult.sampleTooLarge && <span>样例过长，请缩小后再与 AI 讨论</span>}
+              <button className="primary" aria-label="样例编译运行" disabled={!active||busy} onClick={()=>void attempt(()=>run(compareExpected?'test':'run','sample'))}><Play size={13} fill="currentColor"/>编译运行</button>
+              <label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>setCompareExpected(e.target.checked)} disabled={busy}/>比较预期输出</label>
+              <button disabled={busy} onClick={()=>{setSampleStdout('');setSampleStderr('');setSampleResult(null);}}>清空输出</button>
+              {sample&&<button disabled={busy} onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}
+            </div>
           </div>}
         </section>}
       </main>
@@ -672,8 +696,10 @@ export default function App() {
         <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} theme={settings.theme} file={sourceFile} ojDraft={ojDraft} ojAccountRevision={ojAccountRevision}
           attachment={codeDraft && codeDraft.root === workspace?.root ? codeDraft.code : undefined}
           exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
-          canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null)}
-          diagnosticLabel={runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
+          sampleId={evidenceId} sampleDraft={sampleDraft} sampleMismatch={sampleMismatch}
+          adaptive={!!settings.adaptiveTutor} onLearning={() => setSidebar('events')}
+          canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null || sampleMismatch)}
+          diagnosticLabel={sampleMismatch ? '解释样例不符' : runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
           getSource={() => sourceFile ? editor.current?.text() ?? active?.content : undefined}
           onClose={() => setTutorOpen(false)} onPreview={showEdit} />
       </div>
@@ -695,7 +721,9 @@ export default function App() {
           {staleRun && <span className="run-stale">· 待重跑</span>}
         </button> : <span className="workbench-state"><span className="status-dot" aria-hidden="true" />就绪</span>}
       </div>
-      <span className="compiler-state">{compilers?.cpp ? 'G++ 已连接' : '配置编译器'}</span>
+      <span className="compiler-state">{usesCpp
+        ? compilers?.cpp ? `G++ (${settings.standard.toUpperCase()})` : '配置 G++'
+        : compilers?.c ? `GCC (${(settings.cStandard ?? 'c11').toUpperCase()})` : '配置 GCC'}</span>
       {ojVerdictRow && <button type="button" className="oj-status" title={`OJ #${ojVerdictRow.id} · 点击查看提交记录`}
         onClick={() => { setSidebar('oj'); setOjHistoryRequest(value => value + 1); }}>
         <span aria-hidden="true" className={`status-dot ${ojVerdictRow.pending ? 'working' : ojVerdictRow.accepted ? '' : 'error'}`} />OJ {ojVerdict(ojVerdictRow)}
@@ -721,8 +749,17 @@ export default function App() {
         })}>选择…</button>{settings.gdbPath && <button className="secondary" onClick={() => void attempt(async () => { await updateSettings({ gdbPath: '' }); await detect(); })}>自动检测</button>}</div>
         <button className="text-button" onClick={() => void attempt(detect)}>{compilerChecking ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}重新检测</button>
       </div>
-      <div className="settings-grid"><label>C++ 标准<select value={settings.standard} onChange={e => void attempt(() => updateSettings({ standard: e.target.value as Settings['standard'] }))}><option value="c++17">C++17</option><option value="c++20">C++20</option><option value="c++23">C++23（需编译器支持）</option></select></label><label>样例测试时限<select value={settings.timeoutMs} onChange={e => void attempt(() => updateSettings({ timeoutMs: Number(e.target.value) }))}>{[1000,5000,10000,30000,60000].map(v => <option key={v} value={v}>{v / 1000} 秒</option>)}</select></label><label>编辑器字号<select value={settings.fontSize} onChange={e => void attempt(() => updateSettings({ fontSize: Number(e.target.value) }))}>{Array.from({length:22},(_,i)=>i+11).map(v => <option key={v}>{v}</option>)}</select></label><label>界面主题<select value={settings.theme} onChange={e => void attempt(() => updateSettings({ theme: e.target.value as Settings['theme'] }))}><option value="dark">深色</option><option value="light">浅色</option></select></label></div>
-      <div className="settings-grid display-settings"><label>界面缩放 · {settings.uiZoom}%<input aria-label="界面缩放" type="range" min="75" max="150" step="5" value={settings.uiZoom} onChange={e=>void attempt(()=>updateSettings({uiZoom:Number(e.target.value)}))}/></label><label>界面字号<select aria-label="界面字号" value={settings.uiFontSize} onChange={e=>void attempt(()=>updateSettings({uiFontSize:Number(e.target.value)}))}>{[11,12,13,14,15,16,17,18].map(v=><option key={v}>{v}</option>)}</select></label></div>
+      <div className="settings-grid">
+        <label>C 标准<select value={settings.cStandard ?? 'c11'} onChange={e => void attempt(() => updateSettings({ cStandard: e.target.value as Settings['cStandard'] }))}><option value="c11">C11（课程默认）</option><option value="c17">C17</option></select></label>
+        <label>C++ 标准<select value={settings.standard} onChange={e => void attempt(() => updateSettings({ standard: e.target.value as Settings['standard'] }))}><option value="c++17">C++17</option><option value="c++20">C++20</option><option value="c++23">C++23（需编译器支持）</option></select></label>
+        <label>样例测试时限<select value={settings.timeoutMs} onChange={e => void attempt(() => updateSettings({ timeoutMs: Number(e.target.value) }))}>{[1000,5000,10000,30000,60000].map(v => <option key={v} value={v}>{v / 1000} 秒</option>)}</select></label>
+        <label>编辑器字号<select value={settings.fontSize} onChange={e => void attempt(() => updateSettings({ fontSize: Number(e.target.value) }))}>{Array.from({length:22},(_,i)=>i+11).map(v => <option key={v}>{v}</option>)}</select></label>
+      </div>
+      <div className="settings-grid display-settings">
+        <label className="settings-zoom">界面缩放 · {settings.uiZoom}%<input aria-label="界面缩放" type="range" min="75" max="150" step="5" value={settings.uiZoom} onChange={e=>void attempt(()=>updateSettings({uiZoom:Number(e.target.value)}))}/></label>
+        <label>界面主题<select value={settings.theme} onChange={e => void attempt(() => updateSettings({ theme: e.target.value as Settings['theme'] }))}><option value="dark">深色</option><option value="light">浅色</option></select></label>
+        <label>界面字号<select aria-label="界面字号" value={settings.uiFontSize} onChange={e=>void attempt(()=>updateSettings({uiFontSize:Number(e.target.value)}))}>{[11,12,13,14,15,16,17,18].map(v=><option key={v}>{v}</option>)}</select></label>
+      </div>
       <section className="completion-settings"><div className="completion-heading"><strong>代码补全模块</strong><span className={`plugin-state ${completionInfo.state}`} data-testid="completion-status">{completionInfo.state==='ready'?'就绪':completionInfo.state==='disabled'?'已关闭':completionInfo.state==='missing'?'缺少程序':completionInfo.state==='error'?'异常':'按需启动'}</span></div><label className="checkbox-setting"><input type="checkbox" aria-label="启用代码补全" checked={settings.completionEnabled} onChange={e=>void attempt(()=>updateSettings({completionEnabled:e.target.checked}))}/><span title="Ctrl+Space">启用 clangd 补全</span></label>{(completionInfo.state === 'error' || completionInfo.state === 'missing') && <p>{completionInfo.message}</p>}<code title={completionInfo.path}>{completionInfo.path}</code><div className="completion-actions"><button className="secondary" onClick={()=>void attempt(async()=>{unwrap(await api.browseClangd());setSettings(unwrap(await api.settings()));await refreshCompletion();})}>选择 clangd…</button><button onClick={()=>void attempt(async()=>{await updateSettings({clangdPath:''});await refreshCompletion();})}>使用内置版本</button></div></section>
       <label className="checkbox-setting"><input type="checkbox" aria-label="自动保存" checked={settings.autoSave} onChange={e => void attempt(() => updateSettings({ autoSave: e.target.checked }))} /><span>自动保存</span></label>
       <div className="modal-actions"><button className="primary" onClick={() => setSettingsOpen(false)}>完成</button></div>

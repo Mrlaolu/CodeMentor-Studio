@@ -91,10 +91,11 @@ export function allowSandboxTool(request: TutorRequest, stage?: TutorStage, beha
 }
 
 // Use only inputs already sent to the tutor. Never copy the IDE's private console input.
-function exampleInput(question: string, source: string, sample?: string): Pick<SandboxCheck, 'stdin' | 'inputOrigin'> {
+function exampleInput(question: string, source: string, sample?: string, local?: string): Pick<SandboxCheck, 'stdin' | 'inputOrigin'> {
   const explicit = /(?:输入|stdin|input)\s*(?:为|是)?\s*[:：=]?\s*(?:["“`]([^"”`]+)["”`]|([-+]?\d+(?:[ \t]+[-+]?\d+)*))/i.exec(question);
   const value = explicit?.[1]?.replaceAll('\\n', '\n') ?? explicit?.[2];
   if (value && Buffer.byteLength(value) <= 8192) return { stdin: value, inputOrigin: 'question' };
+  if (local !== undefined) return { stdin: local, inputOrigin: 'local' };
   if (sample && Buffer.byteLength(sample) <= 8192) return { stdin: sample, inputOrigin: 'sample' };
   if (/\b(?:scanf|getchar|fgets|fscanf|getc|gets)\s*\(/.test(source)) {
     return { stdin: '2\n1 2\n', inputOrigin: 'trial' };
@@ -102,7 +103,7 @@ function exampleInput(question: string, source: string, sample?: string): Pick<S
   return { stdin: '', inputOrigin: 'empty' };
 }
 
-export function evidenceCheck(state: ScaffoldState, request: TutorRequest, sample?: string): SandboxCheck | undefined {
+export function evidenceCheck(state: ScaffoldState, request: TutorRequest, sample?: string, local?: string): SandboxCheck | undefined {
   if (request.guidance && request.guidance !== 'verify') return;
   const source = request.source;
   if (!(state.stage === 'L2_EVIDENCE' || state.stage === 'L3_PATCH' && request.mode !== 'revision') ||
@@ -119,5 +120,5 @@ export function evidenceCheck(state: ScaffoldState, request: TutorRequest, sampl
       if (output >= 0) line = output + 1;
     }
   }
-  return { mode: debug ? 'debug' : 'run', line, ...exampleInput(request.question, source, sample), replyOffset: 0 };
+  return { mode: debug ? 'debug' : 'run', line, ...exampleInput(request.question, source, sample, local), replyOffset: 0 };
 }

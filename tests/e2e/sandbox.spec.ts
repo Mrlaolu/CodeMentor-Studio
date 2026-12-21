@@ -71,6 +71,128 @@ test('C tutor checks replies before display, then runs the attachment on a quick
   }
 });
 
+test('local sample is opt-in, survives enabling guidance, and drives L2 replay', async () => {
+  test.setTimeout(100000);
+  const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;
+  test.skip(!executablePath && !existsSync('vendor/sandbox/root.cpio'), 'Run npm run setup:sandbox');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-local-sample-'));
+  const project = path.join(dir, 'project');
+  await fs.mkdir(project);
+  await fs.writeFile(path.join(project, 'main.c'), '#include <stdio.h>\nint main(void){int n;scanf("%d",&n);fprintf(stderr,"checking");printf("value=%d",n);return 0;}');
+  const prompts: any[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const data of req.setEncoding('utf8')) body += data;
+    const message = JSON.parse(body).messages.at(-1).content;
+    prompts.push(JSON.parse(typeof message === 'string' ? message : message[0].text));
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const content = '核对第' + prompts.length + '次观察，你猜输出是什么？';
+    for (const choice of [{ delta: { content }, finish_reason: null }, { delta: {}, finish_reason: 'stop' }]) {
+      res.write('data: ' + JSON.stringify({ id: 'stage', model: 'test', choices: [{ index: 0, ...choice }] }) + '\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const endpoint = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1';
+  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
+    entry[0] !== 'ELECTRON_RUN_AS_NODE' && entry[1] !== undefined));
+  let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+  try {
+    app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), '--user-data-dir=' + dir], env });
+    const page = await app.firstWindow();
+    await app.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [directory] })) as typeof dialog.showOpenDialog;
+      dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as typeof dialog.showMessageBox;
+    }, project);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('打开工程').click();
+    await expect(page.getByRole('tab', { name: 'main.c' })).toBeVisible();
+    await expect(page.locator('.compiler-state')).toHaveText('GCC (C11)');
+    await button('样例测试').click();
+    await page.getByLabel('标准输入', { exact: true }).fill('1789\n');
+    await page.getByLabel('比较预期输出').check();
+    await page.getByLabel('预期输出', { exact: true }).fill('value=1790');
+    await button('样例编译运行').click();
+    await expect(page.locator('.sample-verdict')).toHaveText('输出不符', { timeout: 30000 });
+    await button('学习记录').click();
+    await expect(page.locator('.event-item').getByText('样例输出不符')).toBeVisible();
+    await expect(page.getByText(/登录后按 OJ 账号同步行为统计/)).toBeVisible();
+    await expect(page.getByText(/新行为记录会随账号自动上传/)).toHaveCount(0);
+    await page.getByLabel('启用行为辅导').check();
+    const input = page.getByLabel('向教学 AI 提问');
+    const chip = page.getByLabel(/附上本地样例/);
+    await button('与 AI 讨论样例').click();
+    await expect(page.getByText(/请先配置模型。保存后/)).toBeVisible();
+    await page.getByLabel('API 基础地址').fill(endpoint);
+    await page.getByLabel('模型名称').fill('test');
+    await button('保存模型配置').click();
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue(/^\/报错/);
+    await expect(chip).toBeChecked();
+    await chip.uncheck();
+    await input.fill('/修');
+    const menu = page.getByRole('group', { name: '提问指令' });
+    await expect(menu.getByRole('button')).toHaveCount(1);
+    await expect(button('发送')).toBeDisabled();
+    await menu.getByRole('button', { name: /修改/ }).click();
+    await expect(input).toHaveValue('/修改 ');
+    await expect(menu).toHaveCount(0);
+    await input.fill('/报');
+    await expect(menu.getByRole('button')).toHaveText(/报错/);
+    await input.fill('我的原问题');
+    await button('配置 AI 模型').click();
+    await button('与 AI 讨论样例').click();
+    await expect(input).toHaveValue('我的原问题');
+    await expect(chip).toBeChecked();
+    await chip.uncheck();
+    await button('配置 AI 模型').click();
+    await page.getByLabel('模型名称').fill('unsaved-model');
+    await button('与 AI 讨论样例').click();
+    await expect(page.getByText(/样例草稿已备好/)).toBeVisible();
+    await expect(page.getByLabel('模型名称')).toHaveValue('unsaved-model');
+    await page.locator('.tutor-config').getByRole('button', { name: '取消' }).click();
+    await expect(input).toHaveValue('我的原问题');
+    await expect(chip).toBeChecked();
+    await chip.uncheck();
+    expect(prompts).toHaveLength(0);
+    await input.fill('我想先自己看一看');
+    await button('发送').click();
+    await expect(page.getByText(/核对第1次观察/)).toBeVisible();
+    expect(prompts[0].learning.metrics).toMatchObject({ failures: 1, sampleChecks: 1 });
+    expect(JSON.stringify(prompts[0])).not.toContain('1789');
+    await button('新建对话').click();
+    await button('历史对话').click();
+    await page.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /我想先自己看一看/ }).click();
+    await expect(page.getByText('本轮观察 · 正在排查失败')).toBeVisible();
+    await button('新建对话').click();
+    await button('移除本次代码附件').click();
+    await button('核对输出').click();
+    await expect(page.locator('.tutor-source-chip')).toContainText('main.c');
+    await expect(chip).toBeChecked();
+    await expect(input).toHaveValue(/^\/报错/);
+    expect(prompts).toHaveLength(1);
+    await button('发送').click();
+    await expect(page.getByText(/核对第2次观察/)).toBeVisible({ timeout: 55000 });
+    expect(prompts[1].latestRun).toMatchObject({ verdict: 'wrong-answer', sample: {
+      stdin: '1789\n', expected: 'value=1790', stdout: 'value=1789', stderr: 'checking',
+    } });
+    await expect(chip).not.toBeChecked();
+    expect(prompts[1].sandboxEvidence).toBeUndefined();
+    await button('用原样例验证').click();
+    await expect(page.getByText(/核对第3次观察/)).toBeVisible({ timeout: 55000 });
+    expect(prompts[2].sandboxEvidence).toMatchObject({ inputOrigin: 'local', stdin: '1789\n', result: expect.stringContaining('value=1789') });
+    await page.getByLabel('标准输入', { exact: true }).fill('99');
+    await expect(chip).toHaveCount(0);
+    await expect(button('与 AI 讨论样例')).toHaveCount(0);
+    expect(await fs.readFile(path.join(dir, 'events.jsonl'), 'utf8')).not.toContain('value=1789');
+  } finally {
+    await app?.close().catch(() => {});
+    server.closeAllConnections();
+    server.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('Pi runs GCC in a disposable VM and returns evidence to chat and history', async () => {
   test.setTimeout(100000);
   const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;

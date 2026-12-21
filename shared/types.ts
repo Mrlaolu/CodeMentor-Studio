@@ -8,6 +8,8 @@ export interface WorkspaceInfo { root: string; name: string; tree: FileEntry[]; 
 export interface Snapshot { id: string; time: string; hash: string; content: string }
 export interface Settings {
   adaptiveTutor?: boolean;
+  classroomSync?: boolean;
+  cStandard?: 'c11' | 'c17';
   compilerCpp: string; compilerC: string; autoSave: boolean; fontSize: number;
   gdbPath: string;
   uiZoom: number; uiFontSize: number; completionEnabled: boolean; clangdPath: string;
@@ -27,6 +29,8 @@ export interface RuntimeFailure {
   stack: RuntimeFrame[];
 }
 export interface RunEvent {
+  sampleId?: string;
+  sampleTooLarge?: boolean;
   kind: 'output' | 'phase' | 'console' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
   consolePid?: number; consoleTitle?: string;
   phase?: 'compiling' | 'starting' | 'running'; diagnostics?: Diagnostic[]; exitCode?: number | null;
@@ -60,7 +64,7 @@ export interface SandboxCheck {
   line?: number;
   replyOffset?: number;
   result?: string;
-  inputOrigin?: 'question' | 'sample' | 'trial' | 'empty';
+  inputOrigin?: 'question' | 'sample' | 'local' | 'trial' | 'empty';
   hiddenTest?: boolean;
 }
 export interface TutorUsage {
@@ -80,6 +84,7 @@ export interface TutorTurn {
   code?: TutorCodeAttachment;
   checks?: SandboxCheck[];
   stage?: TutorStage;
+  observation?: string;
   choices?: string[];
   submissionId?: number;
 }
@@ -99,11 +104,12 @@ export interface TutorRequest {
   exampleId?: string;
   level?: HintLevel;
   includeEvidence?: boolean;
+  sampleId?: string;
   oj?: OjTutorRef;
 }
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
 export type TutorEvent =
-  | { id: string; kind: 'stage'; stage: TutorStage }
+  | { id: string; kind: 'stage'; stage: TutorStage; observation?: string }
   | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
   | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }
@@ -151,7 +157,7 @@ export interface DesktopAPI {
   recordEdit(root: string, file: string, inserted: number, deleted: number): void;
   onLearningRecord(listener: () => void): () => void;
   exportEvents(): Promise<Result<boolean>>;
-  clearEvents(): Promise<Result<void>>;
+  clearEvents(): Promise<Result<boolean>>;
   quit(): Promise<Result<void>>;
   setDirty(dirty: boolean): void;
   onRun(listener: (event: RunEvent) => void): () => void;

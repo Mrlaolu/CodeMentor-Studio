@@ -26,6 +26,38 @@ async function localServer(server: ReturnType<typeof createServer>) {
   return 'http://127.0.0.1:' + address.port;
 }
 
+test('enabling guidance preserves local failures without disclosing them to the model while disabled', () => {
+  const settings = { ...defaults, adaptiveTutor: false };
+  const session = new LearningSession(() => settings, () => assert.fail('memory only'));
+  session.edit('a.c', 12, 3);
+  session.beginCheck('a.c', { file: 'a.c', mode: 'file', action: 'test', stdin: '3', expected: '5', execution: 'capture', closeInput: true });
+  session.onRun({ kind: 'phase', phase: 'compiling' });
+  session.onRun({ kind: 'done', verdict: 'wrong-answer' });
+  assert.equal(session.tutor('file:a.c'), undefined);
+  settings.adaptiveTutor = true;
+  const sample = session.tutor('file:a.c')!.observe()!;
+  assert.equal(sample.state, 'debugging');
+  assert.equal(sample.metrics.edits, 1);
+  assert.equal(sample.metrics.failures, 1);
+  assert.equal(session.tutor('file:b.c')!.observe()!.metrics.failures, 0);
+  session.reset();
+  assert.equal(session.tutor('file:a.c')!.observe()!.metrics.failures, 0);
+});
+
+test('a paused classroom outbox preserves old entries and ignores edits and checks while paused', () => {
+  const sync = new LearningSync(':memory:', 'http://127.0.0.1:1', false);
+  try {
+    sync.edit('student', 1, 0);
+    sync.flushEdits();
+    assert.equal(sync.status('student').pending, 0);
+    sync.setEnabled(true);
+    sync.edit('student', 2, 0);
+    sync.setEnabled(false);
+    sync.record('student', { version: 1, kind: 'check', eventId: randomUUID(), action: 'test', verdict: 'wrong-answer' });
+    assert.equal(sync.status('student').pending, 1);
+  } finally { sync.close(); }
+});
+
 test('OJ expiry detaches pending AI and check callbacks from the next learner', async t => {
   const server = createServer((request, response) => {
     const page = request.url?.includes('loginpage.php')

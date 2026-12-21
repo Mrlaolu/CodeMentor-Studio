@@ -17,8 +17,10 @@ export class LearningSync {
   private waitingToRetry = false;
   private retryMs = batchDelayMs;
   private closed = false;
+  private enabled = false;
+  private inFlight?: AbortController;
 
-  constructor(file: string, private readonly endpoint = learningUploadUrl) {
+  constructor(file: string, private readonly endpoint = learningUploadUrl, enabled = true) {
     this.db = new DatabaseSync(file);
     this.db.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS outbox (
@@ -31,7 +33,19 @@ export class LearningSync {
         operator_id TEXT NOT NULL,
         payload TEXT NOT NULL
       ) STRICT;`);
-    this.schedule(0);
+    this.setEnabled(enabled);
+  }
+
+  setEnabled(enabled: boolean) {
+    if (enabled === this.enabled) return;
+    if (!enabled) {
+      this.flushEdits();
+      clearTimeout(this.sendTimer);
+      this.sendTimer = undefined;
+      this.inFlight?.abort();
+    }
+    this.enabled = enabled;
+    if (enabled) this.schedule(0);
   }
 
   status(operatorId: string | null): LearningSyncStatus {
@@ -45,6 +59,7 @@ export class LearningSync {
   }
 
   edit(operatorId: string, inserted: number, deleted: number) {
+    if (!this.enabled) return;
     if (this.queuedEdits && this.queuedEdits.operatorId !== operatorId) this.flushEdits();
     if (!this.queuedEdits) {
       this.queuedEdits = { operatorId, startedAt: new Date().toISOString(), edits: 0, inserted: 0, deleted: 0 };
@@ -65,6 +80,7 @@ export class LearningSync {
   }
 
   record(operatorId: string, record: UploadedLearningRecord, capturedAt = new Date().toISOString()) {
+    if (!this.enabled) return;
     const upload: LearningUpload = { operatorId, capturedAt, record };
     if (!validLearningUpload(upload)) return;
     try {
@@ -76,7 +92,7 @@ export class LearningSync {
   }
 
   private schedule(delay = batchDelayMs) {
-    if (this.closed || this.sending || this.sendTimer) return;
+    if (!this.enabled || this.closed || this.sending || this.sendTimer) return;
     this.sendTimer = setTimeout(() => {
       this.sendTimer = undefined;
       void this.send();
@@ -122,12 +138,13 @@ export class LearningSync {
         if (hasMore) next = 0;
         return;
       }
+      this.inFlight = new AbortController();
       const response = await fetch(this.endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: 1, records }),
         redirect: 'error',
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.any([this.inFlight.signal, AbortSignal.timeout(12_000)]),
       });
       await response.body?.cancel();
       if (response.status !== 204 || response.headers.get(learningAckHeader) !== '1') throw new Error('Upload not acknowledged');
@@ -141,6 +158,7 @@ export class LearningSync {
       this.retryMs = Math.min(this.retryMs * 2, 60_000);
       next = this.retryMs;
     } finally {
+      this.inFlight = undefined;
       this.sending = false;
       if (next !== undefined) this.schedule(next);
     }

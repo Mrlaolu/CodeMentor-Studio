@@ -120,8 +120,9 @@ export class Runner {
     let debugDuration: number | undefined;
     try {
       this.emit({ kind: 'phase', phase: 'compiling' });
-      this.emit({ kind: 'output', stream: 'system', text: `[编译] ${path.basename(compilerPath)} · ${sources.length} 个源文件 · ${cpp ? settings.standard : 'c17'}\n` });
-      const args = ['-std=' + (cpp ? settings.standard : 'c17'), '-Wall', '-Wextra', '-g', '-O0', '-fdiagnostics-color=never', '-finput-charset=UTF-8', '-fexec-charset=UTF-8', '-I', workspace.root, ...sources, '-o', executable];
+      const standard = cpp ? settings.standard : settings.cStandard ?? 'c11';
+      this.emit({ kind: 'output', stream: 'system', text: `[编译] ${path.basename(compilerPath)} · ${sources.length} 个源文件 · ${standard}\n` });
+      const args = ['-std=' + standard, '-Wall', '-Wextra', '-g', '-O0', '-fdiagnostics-color=never', '-finput-charset=UTF-8', '-fexec-charset=UTF-8', '-I', workspace.root, ...sources, '-o', executable];
       const env = { ...process.env, PATH: path.dirname(compilerPath) + path.delimiter + process.env.PATH, LC_ALL: 'C', LANG: 'C' };
       const compiled = await this.process(compilerPath, args, workspace.root, env, 30000, '', true, true);
       diagnostics = parseDiagnostics(compiled.stderr, workspace.root);

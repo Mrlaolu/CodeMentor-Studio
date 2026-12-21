@@ -99,6 +99,10 @@ test('automatic checks use only attached single C files and clearly identify the
   const state = advanceScaffold(initial, { ...observation, run: wrong });
   const plain = { ...request, question: '还没懂' };
   assert.equal(evidenceCheck(state, plain, '7\n')?.stdin, '7\n');
+  assert.equal(evidenceCheck(state, plain, '7\n', '99\n')?.stdin, '99\n');
+  assert.equal(evidenceCheck(state, plain, '7\n', '')?.inputOrigin, 'local');
+  assert.equal(evidenceCheck(state, plain, '7\n', '')?.stdin, '');
+  assert.equal(evidenceCheck(state, { ...plain, question: '输入 12' }, '7\n', '99\n')?.stdin, '12');
   assert.equal(evidenceCheck(state, plain)?.inputOrigin, 'trial');
   assert.equal(evidenceCheck(state, { ...request, question: '输入为 "2\\n10 20"' })?.stdin, '2\n10 20');
   assert.equal(evidenceCheck(state, { ...request, file: 'example.cpp' }), undefined);
@@ -112,6 +116,27 @@ test('five slots keep stage constraints above all seven styles and choose subjec
   assert.equal(new Set(prompts).size, 7);
   assert.match(prompts[0], /助教职责.*阶段限制.*L1_HINT.*行为策略.*150.*学科检查.*ASCII.*队头.*访问标记.*证据说明/s);
   assert.doesNotMatch(teachingPrompt('角色', 'L2_EVIDENCE', 'testing', '数组', '工具'), /悬空指针/);
+});
+
+test('only one exact inline citation from this attachment is exempt from the statement guard', () => {
+  const code = '  int best = 0;\r\n  best++;\r\n';
+  const quote = '你写的 `int best = 0;` 在全负数时会怎样？';
+  assert.equal(violation(quote, 'L1_HINT', false, code), undefined);
+  const diagram = '```text\nhead -> [1] -> NULL\n```';
+  const input = '~~~input\n3 -1 -2 -3\n~~~';
+  assert.equal(violation(diagram + '\n' + quote.replace('int best = 0;', ' int best = 0; ') + '\n' + input, 'L2_EVIDENCE', false, code), undefined);
+  assert.equal(violation(input + '\n' + quote + '\n' + diagram, 'L1_HINT', false, code), undefined);
+  assert.ok(violation(diagram + '\n' + quote + '\n' + input + '\n`best++;`', 'L2_EVIDENCE', false, code));
+  assert.ok(violation('```text\n`int best = 0;`\n```', 'L2_EVIDENCE', false, code));
+  assert.ok(violation('~~~input\n`int best = 0;`', 'L2_EVIDENCE', false, code));
+  assert.ok(violation('````text\n```\n`int best = 0;`\n````', 'L2_EVIDENCE', false, code));
+  assert.ok(violation(quote + '\n```c\nbest = a[0];\n```', 'L2_EVIDENCE', false, code));
+  assert.ok(violation(quote, 'L1_HINT'));
+  assert.ok(violation(quote.replace('0;', '-1;'), 'L2_EVIDENCE', false, code));
+  assert.ok(violation(quote + ' `best++;`', 'L1_HINT', false, code));
+  assert.ok(violation(quote + ' 改成 `best = a[0];`', 'L2_EVIDENCE', false, code));
+  assert.ok(violation('```c\nint best = 0;\n```', 'L2_EVIDENCE', false, code));
+  assert.ok(violation('`int main() {}`', 'L1_HINT', false, 'int main() {}'));
 });
 
 test('code guard catches fences, inline statements, full programs and long replies without blocking input or diagrams', () => {
@@ -210,6 +235,24 @@ test('answering a tutor question stays at L1 without running code; explicit veri
   const followup = await ask({ guidance: 'respond', question: '我还不确定' }, false);
   assert.equal(followup.history.turns[3].checks, undefined);
   assert.equal(calls.length, 4);
+});
+
+test('sample content requires the matching run and file, including for diagnostics', async t => {
+  const { ask, calls } = await simulatedTutor(t, () => '```text\ninput -> n\n```\n第 3 行的 ` int n=0; ` 在读入前有什么作用？');
+  const evidence: TutorEvidence = { action: 'test', file: 'main.c', scope: 'file', hash: hashText(source),
+    diagnostics: [], verdict: 'wrong-answer', exitCode: 0,
+    sample: { id: 'run-one', stdin: '4815', expected: '7', stdout: '4815', stderr: 'local-log' } };
+  await assert.rejects(ask({ sampleId: 'old' }, false, evidence), /不匹配/);
+  await assert.rejects(ask({ sampleId: 'run-one', source: source + ' ' }, false, evidence), /不匹配/);
+  await ask({ mode: 'diagnostics', question: '为什么不同？' }, false, evidence);
+  await ask({ mode: 'diagnostics', question: '再看看' }, false, evidence);
+  assert.equal(calls.length, 2);
+  assert.doesNotMatch(JSON.stringify(calls), /4815|local-log|run-one/);
+  assert.equal(JSON.parse(calls[1].messages.at(-1)!.content).sandboxEvidence, undefined);
+  await ask({ mode: 'chat', sampleId: 'run-one', question: '看看输出' }, false, evidence);
+  const sent = JSON.parse(calls[2].messages.at(-1)!.content);
+  assert.deepEqual(sent.latestRun.sample, { stdin: '4815', expected: '7', stdout: '4815', stderr: 'local-log' });
+  assert.equal(sent.sandboxEvidence.stdin, '4815');
 });
 
 test('diagnostics resume the saved stage but an edited first turn cannot inherit later evidence', async t => {

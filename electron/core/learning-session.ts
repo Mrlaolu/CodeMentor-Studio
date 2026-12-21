@@ -17,7 +17,7 @@ type Check = {
 function fingerprint(file: string, request: RunRequest, settings: Settings) {
   if (request.action !== 'build' && !(request.execution === 'capture' && request.closeInput)) return;
   return hashText(JSON.stringify([file, request.action, request.mode, request.execution,
-    request.stdin, request.expected, settings.standard, settings.timeoutMs]));
+    request.stdin, request.action === 'test' ? request.expected : undefined, settings.standard, settings.cStandard ?? 'c11', settings.timeoutMs]));
 }
 
 export class LearningSession {
@@ -55,13 +55,12 @@ export class LearningSession {
 
   edit(file: string, inserted: number, deleted: number) {
     if (this.account) this.sync?.edit(this.account, inserted, deleted);
-    else if (!this.settings().adaptiveTutor) return;
+    // Keep the current task window in memory even before the student enables AI guidance.
     this.task(activityKey(file)).edit(Date.now(), inserted, deleted);
   }
 
   beginCheck(file: string, request: RunRequest) {
     const settings = this.settings();
-    if (!this.account && !settings.adaptiveTutor) return;
     const key = activityKey(file);
     this.check = { key, task: this.task(key), action: request.action, fingerprint: fingerprint(file, request, settings) };
   }
@@ -88,7 +87,7 @@ export class LearningSession {
 
   tutor(key: string, conversationId?: string) {
     const includeInPrompt = Boolean(this.settings().adaptiveTutor);
-    if (!includeInPrompt && !this.account) return;
+    if (!includeInPrompt && (!this.account || this.settings().classroomSync === false)) return;
     const task = this.task(key);
     // An upload or reply can arrive after logout, workspace change or session expiry.
     const current = () => this.tasks.get(key) === task;

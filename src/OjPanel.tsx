@@ -80,7 +80,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
   const [contestPage, setContestPage] = useState(1);
   const [contestTitle, setContestTitle] = useState('');
   const [problem, setProblem] = useState<OjProblem>();
-  const [newKind, setNewKind] = useState<'c' | 'cpp'>('cpp');
+  const [newKind, setNewKind] = useState<'c' | 'cpp'>('c');
   const [history, setHistory] = useState<OjSubmission[]>([]);
   const [historyScope, setHistoryScope] = useState<OjProblemRef>();
   const [details, setDetails] = useState<{ id: number; text: string }>();
@@ -317,8 +317,9 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
       </span>}
       <span className="oj-row-title">{row.title}</span>{row.solved && <Check size={13} aria-label="已通过" />}
     </button>);
-  const contestRows = (contests ?? []).filter(row => (!weekly || week.test(row.title)) &&
+  const matchingContests = (contests ?? []).filter(row =>
     `${row.id} ${row.title}`.toLowerCase().includes(contestFilter.trim().toLowerCase()));
+  const contestRows = weekly ? matchingContests.filter(row => week.test(row.title)) : matchingContests;
   const lastContestPage = Math.max(1, Math.ceil(contestRows.length / pageSize));
   const currentContestPage = Math.min(contestPage, lastContestPage);
   const pager = (current: number, last: number, go: (page: number) => void) => last > 1 && <div className="oj-pager">
@@ -375,7 +376,9 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
             <strong>{row.title}</strong>
             <small>#{row.id} · {contestStatus(row.status)}{row.private ? ' · 私有' : ''}</small>
           </button>)}
-        {contests && !contestRows.length && <p className="empty-note">没有匹配的竞赛。</p>}
+        {contests && !contestRows.length && (weekly && matchingContests.length
+          ? <button type="button" className="oj-back" onClick={() => { setWeekly(false); setContestPage(1); }}>已隐藏 {matchingContests.length} 场其他竞赛，查看全部</button>
+          : <p className="empty-note">没有匹配的竞赛。</p>)}
       </div>
       {pager(currentContestPage, lastContestPage, setContestPage)}
     </>)}

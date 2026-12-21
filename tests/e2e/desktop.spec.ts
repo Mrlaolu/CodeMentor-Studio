@@ -375,6 +375,13 @@ test('whole UI zoom, interface font and editor font can be changed and persist a
   await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1.2);
   expect(await page.evaluate(()=>window.innerWidth)).toBeLessThan(width);
   await page.getByRole('button',{name:'打开设置',exact:true}).click();
+  const displayGrid = page.locator('.display-settings');
+  await expect(displayGrid.getByLabel('界面主题')).toBeVisible();
+  const zoom = (await displayGrid.getByLabel('界面缩放').boundingBox())!;
+  const theme = (await displayGrid.getByLabel('界面主题').boundingBox())!;
+  const font = (await displayGrid.getByLabel('界面字号').boundingBox())!;
+  expect(zoom.width).toBeGreaterThan(theme.width * 1.9);
+  expect(theme.y).toBeCloseTo(font.y, 0);
   await page.getByRole('combobox',{name:'界面字号',exact:true}).selectOption('16');
   await page.locator('.settings-grid label').filter({hasText:'编辑器字号'}).locator('select').selectOption('24');
   await page.getByRole('button',{name:'完成',exact:true}).click();

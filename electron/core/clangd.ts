@@ -136,7 +136,7 @@ export class ClangdService {
       this.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text: input.content }], ...(wantDiagnostics ? { wantDiagnostics: true } : {}) });
     } else {
       const c = /\.c$/i.test(input.file);
-      const command = [c ? this.compilerPaths.c : this.compilerPaths.cpp, '-x', c ? 'c' : 'c++', '-std=' + (c ? 'c17' : settings.standard), '-Wall', '-Wextra', '-I', workspace.root, absolute];
+      const command = [c ? this.compilerPaths.c : this.compilerPaths.cpp, '-x', c ? 'c' : 'c++', '-std=' + (c ? settings.cStandard ?? 'c11' : settings.standard), '-Wall', '-Wextra', '-I', workspace.root, absolute];
       this.notify('workspace/didChangeConfiguration', { settings: { compilationDatabaseChanges: {
         [absolute.replace(/\\/g, '/')]: { workingDirectory: workspace.root.replace(/\\/g, '/'), compilationCommand: command.map(value => value.replace(/\\/g, '/')) },
       } } });

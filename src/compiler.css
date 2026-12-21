@@ -89,6 +89,10 @@
 .sample-stderr { max-height: 37%; overflow: auto; margin: 0; color: var(--error); font: 12px/1.5 var(--code-font); white-space: pre-wrap; }
 .sample-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
 .sample-actions button { padding-block: 3px; }
+.sample-actions .sample-discuss { margin-right: auto; color: var(--accent); }
+.sample-verdict { margin-left: 8px; border-radius: 4px; padding: 1px 6px; background: var(--error-bg); color: var(--error); font-weight: 500; }
+.sample-verdict:is([data-verdict="passed"], [data-verdict="finished"]) { background: var(--accent-bg); color: var(--accent); }
+.sample-verdict:is([data-verdict="previous"], [data-verdict="stopped"]) { background: var(--hover); color: var(--muted); }
 .sample-compare { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
 .sample-compare input { margin: 0; }
 
