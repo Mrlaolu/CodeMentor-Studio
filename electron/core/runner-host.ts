@@ -52,13 +52,14 @@ export class RunnerHost {
           if(event.kind==='phase'){
             this.inputReady = event.phase === 'running' && !externalConsole;
             if (event.phase === 'running' && externalConsole) clearTimeout(this.watchdog);
-            else arm(event.phase==='running'?settings.timeoutMs+500:event.phase==='starting'?45000:30000);
+            else arm(event.phase==='running'?settings.timeoutMs+500:event.phase==='starting'?45000:50000);
           }
           if(event.kind==='done')finish(event);else this.emit(event);
         }
       });
       child.on('error',error=>{if(!settled){settled=true;reject(error);}finish({kind:'done',verdict:'runtime-error',diagnostics:this.diagnostics,exitCode:null,durationMs:Date.now()-this.started});});
-      child.on('exit',()=>{
+      // Let IPC drain before treating a worker shutdown as an abnormal exit.
+      child.on('close',()=>{
         if(this.child===child)this.child=null;
         if(!completed&&!this.stopping)finish({kind:'done',verdict:'runtime-error',diagnostics:this.diagnostics,exitCode:null,durationMs:Date.now()-this.started});
         void fs.rm(runRoot,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});

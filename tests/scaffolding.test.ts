@@ -195,18 +195,18 @@ async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: numbe
     endpoint: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
   const task = new TaskActivity(Date.now(), () => {});
   let conversationId: string | undefined;
-  async function ask(options: Partial<TutorRequest> = {}, enabled = true, evidence?: TutorEvidence) {
+  async function ask(options: Partial<TutorRequest> = {}, enabled = true, evidence?: TutorEvidence, summary = '') {
     const events: TutorEvent[] = [];
     const tutor = new Tutor(async () => '==GDB==\nn = 2\n不可信输出');
     await tutor.ask({ ...request, id: randomUUID(), conversationId, ...options }, ws, connection, sessions,
       event => events.push(event), evidence, undefined, {
         includeInPrompt: enabled, observe: () => task.snapshot(Date.now(), conversationId),
         failureSeries: () => task.failureSeries(), sent: () => task.query(Date.now(), conversationId),
-      });
+      }, undefined, { summary, flags: {behaviorIncluded:false, profileIncluded:false} });
     const done = events.find(event => event.kind === 'done');
     assert.ok(done, JSON.stringify(events));
     conversationId = done.conversationId;
-    task.reply(Date.now(), conversationId, 'sample');
+    if (options.mode !== 'concept') task.reply(Date.now(), conversationId, 'sample');
     return { events, done, history: new TutorSessions(dir, { cwd: dir }).open(conversationId) };
   }
   return { task, ask, calls };
@@ -242,14 +242,14 @@ test('sample content requires the matching run and file, including for diagnosti
   const evidence: TutorEvidence = { action: 'test', file: 'main.c', scope: 'file', hash: hashText(source),
     diagnostics: [], verdict: 'wrong-answer', exitCode: 0,
     sample: { id: 'run-one', stdin: '4815', expected: '7', stdout: '4815', stderr: 'local-log' } };
-  await assert.rejects(ask({ sampleId: 'old' }, false, evidence), /不匹配/);
-  await assert.rejects(ask({ sampleId: 'run-one', source: source + ' ' }, false, evidence), /不匹配/);
+  await assert.rejects(ask({ runEvidenceId: 'old' }, false, evidence), /不匹配/);
+  await assert.rejects(ask({ runEvidenceId: 'run-one', source: source + ' ' }, false, evidence), /不匹配/);
   await ask({ mode: 'diagnostics', question: '为什么不同？' }, false, evidence);
   await ask({ mode: 'diagnostics', question: '再看看' }, false, evidence);
   assert.equal(calls.length, 2);
   assert.doesNotMatch(JSON.stringify(calls), /4815|local-log|run-one/);
   assert.equal(JSON.parse(calls[1].messages.at(-1)!.content).sandboxEvidence, undefined);
-  await ask({ mode: 'chat', sampleId: 'run-one', question: '看看输出' }, false, evidence);
+  await ask({ mode: 'chat', runEvidenceId: 'run-one', question: '看看输出' }, false, evidence);
   const sent = JSON.parse(calls[2].messages.at(-1)!.content);
   assert.deepEqual(sent.latestRun.sample, { stdin: '4815', expected: '7', stdout: '4815', stderr: 'local-log' });
   assert.equal(sent.sandboxEvidence.stdin, '4815');
@@ -311,4 +311,57 @@ test('Pi routes repeated failures to GDB before a single confirmed diff and hono
   assert.equal(disabled.history.turns[0].stage, 'L1_HINT');
   assert.equal(disabled.history.turns[0].checks, undefined);
   assert.doesNotMatch(calls[2].messages.at(-1)!.content, /learning/);
+});
+
+import { conceptRoute, conceptViolation } from '../electron/core/tutor-policy';
+test('concept questions guard demonstrations and route only controlled tasks', () => {
+  const ask = '帮我把这道题的代码改对并给出完整程序';
+  assert.equal(conceptRoute(ask), 'reject');
+  assert.equal(conceptRoute(ask, 'a.cpp'), 'reject');
+  assert.equal(conceptRoute(ask, undefined, true), 'chat');
+  assert.equal(conceptRoute(ask, 'a.c'), 'chat');
+  assert.equal(conceptRoute('scanf 返回什么？', 'a.c'), 'concept');
+  assert.equal(conceptViolation('```c\nint n = 1;\nint *p = &n;\n```\n指向哪里？'), undefined);
+  const explanation = '- `scanf("%d", &x)` 返回成功读入的项数\n- `printf("%d", x)` 返回输出字符数';
+  assert.equal(conceptViolation(explanation + '\n```c\nint x = 2;\nprintf("%d", x);\n```'), undefined);
+  assert.equal(conceptViolation('- `int *p = &a;` 保存地址\n- `printf("%d", *p)` 读取值'), undefined);
+  assert.ok(conceptViolation(explanation + '\n```c\n' + 'x++;\n'.repeat(5) + '```'));
+  assert.ok(conceptViolation(explanation + '\n' + explanation));
+  assert.ok(conceptViolation('int x;\nint y;'));
+  for (const body of ['int main(){}', '#include <stdio.h>', '`int x;` 和 `int y;`', '```text\nint x;\n```',
+    '```c\n' + 'n++;\n'.repeat(7) + '```', '```c\nx++;\n```\n```c\ny++;\n```']) assert.ok(conceptViolation(body));
+});
+
+import { splitTeachingTail } from '../electron/core/tutor-policy';
+test('boundary inputs only survive in eligible stages and outside code fences',()=>{
+  const parse=(tail:string)=>splitTeachingTail('预测？\n'+tail,'L2_EVIDENCE');
+  const input='[[测试输入:1\\n-7]]', choice='[[选项:大|小]]';
+  for(const tail of [input+choice,choice+'\n'+input]) assert.deepEqual(parse(tail),{text:'预测？',choices:['大','小'],suggestedInput:'1\n-7'});
+  assert.equal(parse(input+input+choice).suggestedInput,undefined);
+  assert.equal(parse('```text\n'+input+'\n```').text,'预测？\n```text\n'+input+'\n```');
+  assert.equal(splitTeachingTail(input,'L1_HINT').suggestedInput,undefined);
+  for (const s of ['int a;', '汉'.repeat(171),'1\0','2\t']) assert.equal(parse('[[测试输入:'+s+']]').suggestedInput,undefined);
+});
+
+test('concept rewrites buffered output once, isolates both histories and keeps the profile transient', async t => {
+  const { calls, ask } = await simulatedTutor(t, (_, n) => n === 2 ? 'int main(void){return 9;}' :
+    n === 3 ? '概念示例。你读到几个值？' : '先观察输入，读到了几个值？');
+  await ask({question:'原题排查'}, true, undefined, '临时画像标记');
+  assert.match(calls[0].messages[0].content, /临时画像标记/);
+  const concept = await ask({mode:'concept',question:'scanf 返回什么？'});
+  assert.equal(calls.length, 3);
+  assert.equal(concept.events.filter(e=>e.kind==='delta').length, 1);
+  assert.doesNotMatch(JSON.stringify(concept.events), /不可见草稿|return 9/);
+  for (const request of calls.slice(1)) {
+    assert.ok(!request.tools?.length);
+    assert.doesNotMatch(JSON.stringify(request.messages), /原题排查|临时画像标记|main\.c|learning/);
+  }
+  await ask({mode:'concept',question:'再举个例子'});
+  assert.match(JSON.stringify(calls[3].messages), /概念示例/);
+  const next = await ask({question:'回到原题'});
+  assert.deepEqual(next.history.turns.map(t=>t.stage), ['L1_HINT',undefined,undefined,'L2_EVIDENCE']);
+  assert.match(JSON.stringify(calls[4].messages), /原题排查/);
+  assert.doesNotMatch(JSON.stringify(calls[4].messages), /概念示例|再举个例子|临时画像标记/);
+  await ask({question:'关闭辅导后再问'}, false);
+  assert.doesNotMatch(JSON.stringify(calls[5].messages), /临时画像标记/);
 });

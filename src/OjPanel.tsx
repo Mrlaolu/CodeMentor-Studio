@@ -56,14 +56,13 @@ type Props = {
   running: boolean;
   historyRequest: number;
   onOpenSource: (problemId: number, kind: 'c' | 'cpp') => Promise<void>;
-  onSample: (input: string, output?: string) => void;
+  onSample: (input: string, output: string | undefined, problemId: number|null, index:number) => void;
   onVerdict: (row: OjSubmission | null) => void;
   onAsk: (draft: OjTutorDraft) => void;
-  onClearContext: () => void;
 };
 
 export default function OjPanel({ api, visible, panelVisible, view, onView, navigator, source, running, historyRequest,
-  onOpenSource, onSample, onVerdict, onAsk, onClearContext }: Props) {
+  onOpenSource, onSample, onVerdict, onAsk }: Props) {
   const [account, setAccount] = useState<string | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [username, setUsername] = useState('');
@@ -195,7 +194,6 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
     field.value = '';
     void work(async () => {
       const name = unwrap(await api.login(username, value));
-      onClearContext();
       setUsername('');
       setAccount(name);
       setLoginOpen(false);
@@ -221,7 +219,6 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
     setProblem(undefined);
     onView(null);
     onVerdict(null);
-    onClearContext();
   }
 
   function logout() {
@@ -453,7 +450,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
                   <div><span>输入</span><pre>{sample.input}</pre></div>
                   {sample.output !== undefined && <div><span>输出</span><pre>{sample.output}</pre></div>}
                 </div>
-                <button type="button" disabled={running} onClick={() => onSample(sample.input, sample.output)}>
+                <button type="button" disabled={running} onClick={() => onSample(sample.input, sample.output,problem.problemId,index)}>
                   {problem.samples.length > 1 ? `载入样例 ${index + 1}` : '载入样例'}
                 </button>
               </div>)}

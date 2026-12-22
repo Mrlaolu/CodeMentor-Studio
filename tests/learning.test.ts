@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LearningSession } from '../electron/core/learning-session';
-import { LearningSync } from '../electron/core/learning-sync';
+import { LearningSync, projectV1 } from '../electron/core/learning-sync';
 import { OjService } from '../electron/core/oj';
 import { defaults } from '../electron/core/store';
 import { learningBatchSize, learningUploadPath, validLearningBatch } from '../shared/learning-upload';
@@ -254,4 +254,253 @@ test('offline decision stump pairs records by ID and holds out complete learners
   assert.equal(result.leaveOneLearnerOut.majorityBaselineAccuracy, 0.5);
   assert.equal(result.treeFitOnAllSamples.feature, 'edits');
   await assert.rejects(run(files[0], files[0]), /重复样本/);
+});
+
+import { Profiles, classify } from '../electron/core/learner-profile';
+import { StudyLog } from '../electron/core/study';
+import { Observations } from '../electron/core/observations';
+import { effectiveMastery } from '../shared/profile';
+import type { RunEvent } from '../shared/types';
+const formatFailure: RunEvent = { kind:'done', verdict:'compile-error', diagnostics:[
+  { file:'m.c', line:1, column:1, severity:'error', message:"format '%d' expects argument of type int" }] };
+
+test('profiles decay to neutral, ignore weak signals and deduplicate A B A within account', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'cms-profile-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const p = new Profiles(root);
+  const r = p.data.concepts['io-format'];
+  for (const [mastery,expected] of [[.9,.7],[.1,.3]]) {
+    assert.equal(effectiveMastery({...r,mastery},Date.parse(r.lastUpdatedAt)+14*86400000),expected);
+  }
+  assert.equal(classify('int a[2];',{kind:'done',verdict:'wrong-answer'}).strong.size,0);
+  assert.equal(classify('p->next = a[i];',{kind:'done',runtimeFailure:{kind:'signal',source:'gdb',signal:'SIGSEGV',stack:[],exitCode:null,message:''}}).strong.size,0);
+  for (const id of ['A','B']) p.observe(id,'oj:1004','',formatFailure,{id,charged:new Set()});
+  assert.ok(p.summary().includes('输入输出'));
+  p.dismiss('io-format',true);
+  p.observe('A','oj:1004','',formatFailure,{id:'C',charged:new Set()});
+  assert.equal(r.failureEpisodeCount,2);
+  assert.equal(p.summary(),'');
+  p.observe('D','oj:1004','',formatFailure,{id:'D',charged:new Set()},Date.now()+100);
+  assert.ok(p.summary().includes('输入输出'));
+  p.select('student-b');
+  assert.equal(p.summary(),'');
+  assert.ok(new Profiles(root).summary().includes('输入输出'));
+  for(let i=0;i<101;i++) p.observe(String(i),'local','a[i]',{kind:'done'});
+  assert.equal(p.data.seenEvidenceKeys.length,100);
+  p.clear();
+  assert.equal(p.data.seenEvidenceKeys.length,0);
+});
+
+test('three attempts cost one deduction; three turns, undo and concept questions preserve attribution', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'cms-study-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const study = new StudyLog(root,'control');
+  let time = Date.now();
+  for (const [kind,score] of [['unassisted',.53],['patch-assisted',.42],['hint-guided',.48]] as const) {
+    const p = new Profiles(root);
+    p.select(kind);
+    const o = new Observations(p,study,()=>time);
+    const check=(id:string)=>o.check('file','same',id,'',formatFailure);
+    check('first');
+    if(kind==='unassisted'){check('second');check('third');}
+    else {
+      for(const id of ['L1','concept','L2','L3']) {
+        time+=10000;
+        o.beginQuery('file', id==='concept'?'concept':'chat',id,false).emit({kind:'done',id,conversationId:'session',turnId:id,
+          suggestion:id==='L3'?{before:'a',replacement:'b',explanation:'c'}:undefined});
+      }
+      assert.equal(p.data.helpSeeking.recentOutcomes.length,2);
+      assert.equal(p.data.helpSeeking.recentOutcomes[0].action,'query');
+      o.patch('L3',false);
+      if(kind==='hint-guided'){o.patch('L3',true);o.action('file','edit');}
+    }
+    o.action('file','check');
+    o.check('file','same','pass','',{kind:'done',verdict:'passed'});
+    assert.equal(Number(p.data.concepts['io-format'].mastery.toFixed(2)),score);
+    const rows=(await fs.readFile(study.file,'utf8')).trim().split('\n').map(s=>JSON.parse(s));
+    assert.equal(rows.at(-1).fixAttribution,kind);
+    assert.equal(rows.filter(r=>r.type==='study.episode_end').length,1);
+    assert.equal(rows.filter(r=>r.type==='study.query' && r.episodeId===rows.at(-1).episodeId).length,kind==='unassisted'?0:3);
+    study.clear();
+  }
+});
+
+test('experiment log survives ordinary event rotation and produces the hand-calculated rates',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cms-study-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const study=new StudyLog(dir,'control');
+  const {Store}=await import('../electron/core/store');
+  const store=new Store(dir);
+  for(const [i,firstAction] of (['edit','edit','check','query'] as const).entries()) {
+    const queryId=String(i);
+    study.append({type:'study.query',queryId,behaviorIncluded:false,profileIncluded:false,tutorMode:'chat',stage:'L1_HINT',
+      hasLocalSample:false,profileRuleVersion:1,replyStatus:'done',repliedAt:new Date().toISOString()});
+    study.append({type:'study.turn_end',queryId,firstAction,firstActionDelayMs:1000,manualEdit:firstAction==='edit',
+      quickFollowup:firstAction==='query',endReason:'action'});
+  }
+  await fs.writeFile(path.join(dir,'events.jsonl'),(' '.repeat(2100)+'\n').repeat(1100));
+  await store.event('workspace.open','打开');
+  for(const queryId of ['0','1']){
+    study.append({type:'study.patch',queryId,episodeId:queryId,patchApplied:true,patchUndone:false,sameCheckRetried:queryId==='1',sameCheckPassed:false});
+    study.append({type:'study.episode_end',episodeId:queryId,endReason:'timeout',fixAttribution:'unknown'});
+  }
+  const {stdout}=await promisify(execFile)(process.execPath,['scripts/eval-learning.mjs',study.file]);
+  const {total}=JSON.parse(stdout);
+  assert.equal(total.firstWork,'3/4 (75.0%)');
+  assert.equal(total.quickFollowup,'1/4 (25.0%)');
+  assert.equal(total.patchRetry,'1/2 (50.0%)');
+  assert.equal(total.patchPass,'0/1 (0.0%)');
+  study.clear();
+  assert.equal(await fs.readFile(study.file,'utf8'),'');
+});
+
+test('v1 projection drops local fields and preserves the exact metric whitelist', () => {
+  const task = new TaskActivity(0, () => {});
+  const sample = task.snapshot(1000);
+  const extra = {queryId:'local',episodeId:'local',profileIncluded:true,caseId:'local',file:'local.c'};
+  const mixed = {...sample, ...extra, metrics:{...sample.metrics, ...extra}};
+  const records = [mixed,
+    {version:1,kind:'edits',eventId:randomUUID(),edits:1,inserted:2,deleted:0,...extra},
+    {version:1,kind:'check',eventId:randomUUID(),action:'test',verdict:'passed',...extra},
+    {version:1,kind:'outcome',sampleId:sample.sampleId,nextAction:'edit',...extra},
+  ] as const;
+  const upload = records.map(record=>({operatorId:'student', capturedAt:new Date().toISOString(), record:projectV1(record)}));
+  assert.ok(validLearningBatch({version:1,records:upload}));
+  assert.doesNotMatch(JSON.stringify(upload),/local|profileIncluded/);
+});
+
+test('case content persists without evidence, isolated by account, task and compiler settings', async t => {
+  const {SampleCases, caseScope, buildKey} = await import('../electron/core/sample-cases');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'cms-cases-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const cases = new SampleCases(root);
+  const first = caseScope('a',root,'a.c'), other = caseScope('b',root,'a.c');
+  const items = ['1','2'].map(caseId=>({caseId, input:caseId, name:caseId, expected:'', compareExpected:true,origin:{kind:'manual' as const}}));
+  cases.access(first,{scope:first,cases:items});
+  for (const item of items) cases.remember(first,item.caseId,buildKey(defaults),{
+    action:'test',scope:'file',file:'a.c',hash:'source',diagnostics:[],verdict:'passed',exitCode:0,
+    sample:{id:item.caseId,stdin:item.input,expected:'',stdout:'',stderr:''}
+  });
+  assert.ok(cases.find(first,'1',defaults));
+  assert.equal(cases.find(first,'1',{...defaults,timeoutMs:999}),undefined);
+  assert.equal(cases.find(other,'1',defaults),undefined);
+  assert.equal(cases.access(other).cases.length,0);
+  assert.throws(()=>cases.access(other,{scope:first,cases:items}));
+  assert.equal(cases.access(caseScope('a',root,'b.c')).cases.length,0);
+  items[0].input = 'changed';
+  cases.access(first,{scope:first,cases:items});
+  assert.equal(cases.find(first,'1',defaults),undefined);
+  assert.ok(cases.find(first,'2',defaults));
+  const restarted = new SampleCases(root);
+  assert.equal(restarted.access(first).cases[0].input,'changed');
+  assert.equal(restarted.find(first,'2',defaults),undefined);
+});
+
+test('account reset rejects late replies, and OJ AC is counted separately and only once', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'cms-reset-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const profiles = new Profiles(root);
+  const o = new Observations(profiles,new StudyLog(root,''));
+  profiles.select('A');
+  const old = o.beginQuery('file','chat','a',false);
+  profiles.submission(42,true,'二叉树');
+  profiles.submission(43,false,'数组');
+  profiles.submission(42,true,'二叉树');
+  assert.deepEqual(profiles.data.oj,{submissions:2,accepted:1});
+  assert.equal(profiles.data.concepts['tree-recursion'].exposureCount,1);
+  o.reset();
+  profiles.select('B');
+  old.emit({kind:'done',id:'a',conversationId:'session',turnId:'turn'});
+  assert.equal(profiles.data.helpSeeking.totalQueries,0);
+  assert.equal(profiles.data.oj,undefined);
+});
+
+test('turn timeout and repair timeout are independent; changing inputs does not count as fixing', async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'cms-timing-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const study=new StudyLog(root,'A');
+  let time=Date.now();
+  const o=new Observations(new Profiles(root),study,()=>time);
+  o.check('file','original','first','',{...formatFailure,caseId:'second'});
+  const q=o.beginQuery('file','chat','q',true);
+  assert.equal(q.retryCaseId,'second');
+  q.emit({id:'q',kind:'done',conversationId:'conversation',turnId:'turn'});
+  time+=300000;
+  o.expire();
+  assert.equal(o.activeFingerprint,'original');
+  o.check('file','changed','pass','',{kind:'done',verdict:'passed'});
+  o.check('file','another','failure','',formatFailure);
+  time+=1800000;
+  o.expire();
+  assert.equal(o.activeFingerprint,undefined);
+  const events=(await fs.readFile(study.file,'utf8')).trim().split('\n').map(r=>JSON.parse(r));
+  assert.deepEqual(events.filter(r=>r.type==='study.turn_end').map(r=>r.firstAction),['none']);
+  assert.deepEqual(events.filter(r=>r.type==='study.episode_end').map(r=>[r.fixAttribution,r.endReason]),
+    [['unknown','switched'],['unknown','timeout']]);
+  assert.equal(o.profiles.data.concepts['io-format'].unassistedFixes,0);
+});
+
+test('a clean F7 closes a build episode and gives the same success to the patch and the offline report', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cms-f7-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const study = new StudyLog(root,'A');
+  const p = new Profiles(root);
+  let now = Date.now();
+  const o = new Observations(p,study,()=>now);
+  const warning: RunEvent = {kind:'done',verdict:'built',diagnostics:[
+    {...formatFailure.diagnostics![0],severity:'warning'},
+    {...formatFailure.diagnostics![0],severity:'warning',message:"'x' is used uninitialized [-Wuninitialized]"},
+  ]};
+  const clear: RunEvent = {kind:'done',verdict:'built',diagnostics:[
+    {...formatFailure.diagnostics![0],severity:'warning',message:"unused variable 'i' [-Wunused-variable]"},
+  ]};
+  const check = (id:string,run:RunEvent)=>o.check('file','build',id,'',run);
+  const apply = (id:string)=>{
+    o.beginQuery('file','revision',id,false).emit({id,kind:'done',conversationId:'chat',turnId:id,
+      suggestion:{before:'x',replacement:'&x',explanation:'check address'}});
+    o.patch(id,false);
+  };
+  check('compile',formatFailure);
+  apply('patch-1');
+  now+=500;
+  check('compiled',clear);
+  assert.equal(p.data.helpSeeking.patchRecheckedPassCount,1);
+  assert.equal(o.activeFingerprint,undefined);
+  check('warnings',warning);
+  assert.equal(o.activeFingerprint,'build');
+  apply('patch-2');
+  check('same-warnings',warning);
+  assert.equal(p.data.helpSeeking.patchRecheckedCount,2);
+  assert.equal(p.data.helpSeeking.patchRecheckedPassCount,1);
+  assert.equal(p.data.concepts['init-boundary'].failureEpisodeCount,1);
+  assert.equal(p.data.concepts['io-format'].failureEpisodeCount,2);
+  now+=900;
+  check('clean',clear);
+  assert.equal(o.activeFingerprint,undefined);
+  assert.equal(p.data.helpSeeking.patchRecheckedPassCount,2);
+  assert.equal(p.data.concepts['io-format'].patchAssistedFixes,2);
+  const rows=(await fs.readFile(study.file,'utf8')).trim().split('\n').map(s=>JSON.parse(s));
+  assert.deepEqual(rows.filter(r=>r.sameCheckPassed).map(r=>r.timeToPassMs),[500,900]);
+  assert.deepEqual(rows.filter(r=>r.type==='study.episode_end').map(r=>r.fixAttribution),['patch-assisted','patch-assisted']);
+  const {stdout}=await promisify(execFile)(process.execPath,['scripts/eval-learning.mjs',study.file]);
+  assert.equal(JSON.parse(stdout).total.patchPass,'2/2 (100.0%)');
+});
+
+test('invalid sample JSON and invalid case shapes are archived before the next save',async t=>{
+  const {SampleCases,caseScope} = await import('../electron/core/sample-cases');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'cms-broken-cases-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const store=new SampleCases(root);
+  const scope=caseScope('a',root,'a.c');
+  const dir=path.join(root,'sample-cases');
+  const file=path.join(dir,scope+'.json');
+  for(const text of ['{"partial":', '[{"caseId":1}]']) {
+    await fs.writeFile(file,text);
+    assert.deepEqual(store.access(scope),{scope,cases:[],recovered:true});
+    const backups=(await fs.readdir(dir)).filter(name=>name.startsWith(scope+'.json.damaged-'));
+    assert.ok((await Promise.all(backups.map(name=>fs.readFile(path.join(dir,name),'utf8')))).includes(text));
+    const item={caseId:'1',name:'a',input:'restored',expected:'',compareExpected:false,origin:{kind:'manual' as const}};
+    store.access(scope,{scope,cases:[item]});
+    assert.equal(store.access(scope).cases[0].input,'restored');
+  }
 });

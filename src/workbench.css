@@ -291,3 +291,12 @@
 @media (max-width: 530px) {
   .run-stale { display: none; }
 }
+
+.learning-tabs { display:flex; border-bottom:1px solid var(--border); margin:6px 8px; }
+.learning-tabs button { flex:1; border-radius:0; border-bottom:2px solid transparent; }
+.learning-tabs button[aria-pressed="true"] { color:var(--accent); border-bottom-color:var(--accent); }
+.learner-profile { margin:14px 10px; font-size:12px; }
+.learner-profile :is(section,details) { padding:10px 0; border-bottom:1px solid var(--border); }
+.learner-profile p { color:var(--muted); line-height:1.5; margin:6px 0 10px; }
+.learner-profile progress { width:100%; accent-color:var(--accent); height:7px; }
+.learner-profile button { color:var(--accent); margin-top:4px; }

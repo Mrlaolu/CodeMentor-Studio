@@ -115,6 +115,9 @@ test('OJ account activity is captured by default, survives offline restart and i
     await edit();
     expect(await page.evaluate(() => window.desktop.learningSyncStatus())).toMatchObject({ value: { signedIn: false, pending: 0 } });
     expect((await page.evaluate(async ({ secret }) => window.desktop.oj.login('student-A', secret), { secret })).ok).toBe(true);
+    await page.getByRole('button', { name:'样例测试', exact:true }).click();
+    const sampleInput = page.getByLabel('标准输入', {exact:true});
+    await sampleInput.fill('private case A');
     await page.getByRole('button', { name: '学习记录' }).click();
     await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).not.toBeChecked();
     await edit();
@@ -144,6 +147,10 @@ test('OJ account activity is captured by default, survives offline restart and i
     expect(records()).toHaveLength(0);
     expect((await page.evaluate(() => window.desktop.oj.logout())).ok).toBe(true);
     expect((await page.evaluate(async ({ secret }) => window.desktop.oj.login('student-B', secret), { secret })).ok).toBe(true);
+    await page.getByRole('button', { name:'样例测试', exact:true }).click();
+    await expect(sampleInput).toBeEnabled();
+    await expect(sampleInput).toHaveValue('');
+    expect(await page.evaluate(() => window.desktop.profile())).toMatchObject({value:{seenEvidenceKeys:[]}});
     await edit();
     await app!.close();
     app = undefined;
@@ -165,7 +172,7 @@ test('OJ account activity is captured by default, survives offline restart and i
     expect(JSON.parse(String(rows.find(row => row.kind === 'check')!.payload))).toMatchObject({ action: 'build', verdict: 'built' });
     const originals = received.flatMap(body => JSON.parse(body).records);
     expect(rows).toHaveLength(originals.length);
-    for (const disallowed of [file, secret, codeMarker, question, 'oj_account=']) {
+    for (const disallowed of [file, secret, codeMarker, question, 'oj_account=', 'private case A', 'episodeId', 'profileIncluded']) {
       expect(received.join('')).not.toContain(disallowed);
     }
     const invalid = await fetch(receiverUrl + learningUploadPath, {

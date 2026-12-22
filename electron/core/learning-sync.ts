@@ -8,6 +8,29 @@ const batchDelayMs = 2_000;
 const editIntervalMs = 5_000;
 type EditGroup = { operatorId: string; startedAt: string; edits: number; inserted: number; deleted: number };
 
+// Project explicitly, so local additions can never extend the v1 wire format.
+export function projectV1(record: UploadedLearningRecord): UploadedLearningRecord {
+  const { version, kind } = record;
+  switch (kind) {
+    case 'edits': {
+      const {eventId,edits,inserted,deleted} = record;
+      return {version,kind,eventId,edits,inserted,deleted};
+    }
+    case 'check': {
+      const {eventId,action,verdict} = record;
+      return {version,kind,eventId,action,verdict};
+    }
+    case 'outcome': return {version,kind,sampleId:record.sampleId,nextAction:record.nextAction};
+    case 'sample': {
+      const {sampleId,sequenceId,state,lastVerdict} = record;
+      const {edits,inserted,deleted,buildChecks,runChecks,sampleChecks,failures,maxFailureStreak,editsAfterFailure,
+        failedRechecks,successfulRechecks,firstErrorToEditSec,observedSpanSec,sinceReplySec} = record.metrics;
+      return {version,kind,sampleId,sequenceId,state,lastVerdict,metrics:{edits,inserted,deleted,buildChecks,runChecks,
+        sampleChecks,failures,maxFailureStreak,editsAfterFailure,failedRechecks,successfulRechecks,firstErrorToEditSec,
+        observedSpanSec,sinceReplySec}};
+    }
+  }
+}
 export class LearningSync {
   private readonly db: DatabaseSync;
   private queuedEdits?: EditGroup;
@@ -81,7 +104,7 @@ export class LearningSync {
 
   record(operatorId: string, record: UploadedLearningRecord, capturedAt = new Date().toISOString()) {
     if (!this.enabled) return;
-    const upload: LearningUpload = { operatorId, capturedAt, record };
+    const upload: LearningUpload = { operatorId, capturedAt, record:projectV1(record) };
     if (!validLearningUpload(upload)) return;
     try {
       this.db.prepare('INSERT INTO outbox (operator_id, payload) VALUES (?, ?)').run(operatorId, JSON.stringify(upload));

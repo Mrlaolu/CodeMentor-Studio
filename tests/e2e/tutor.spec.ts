@@ -106,7 +106,7 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
   let debugConsolePid: number | undefined;
   try {
-    app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), '--user-data-dir=' + profile], env });
+    app = await _electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve('.')]), '--user-data-dir=' + profile, '--study-condition=control'], env });
     const page = await app.firstWindow();
     const rendererErrors: string[] = [];
     page.on('pageerror', error => rendererErrors.push(error.message));
@@ -118,6 +118,12 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await expect(page.getByRole('tab', { name: 'main.cpp' })).toBeVisible();
     await page.getByRole('button', { name: '学习记录', exact: true }).click();
     const tracking = page.getByRole('checkbox', { name: '启用行为辅导' });
+    const emptyStudy = path.join(temp,'empty-study.jsonl');
+    await app.evaluate(({dialog},filePath)=>{
+      dialog.showSaveDialog = (async()=>({canceled:false,filePath})) as typeof dialog.showSaveDialog;
+    },emptyStudy);
+    await page.getByRole('button',{name:'导出研究日志'}).click();
+    await expect.poll(()=>fs.readFile(emptyStudy,'utf8').catch(()=>null)).toBe('');
     await expect(tracking).not.toBeChecked();
     await tracking.check();
     await page.getByRole('button', { name: '教学 AI', exact: true }).click();
@@ -250,6 +256,11 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.keyboard.press('Control+z');
     await expect.poll(() => fs.readFile(file, 'utf8')).toBe(original);
 
+    const studyRows = async () => (await fs.readFile(path.join(profile,'study-events.jsonl'),'utf8')).trim().split('\n').map(row=>JSON.parse(row));
+    await expect.poll(async () => (await studyRows()).filter(r=>r.type==='study.patch').map(r=>r.patchUndone)).toEqual([false,true]);
+    const audit = await studyRows();
+    expect(audit.some(r=>r.type==='study.query' && !r.behaviorIncluded && r.tutorMode==='revision')).toBeTruthy();
+    expect(JSON.stringify(audit)).not.toContain('return 0');
     const gdb = await page.evaluate(() => window.desktop.debuggerInfo());
     if (gdb.ok && gdb.value) {
       const debugEvents = await page.evaluateHandle(() => {

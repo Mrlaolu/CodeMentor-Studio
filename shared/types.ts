@@ -18,7 +18,7 @@ export interface Settings {
   recentWorkspaces: string[]; lastWorkspace?: string;
 }
 export interface Diagnostic { file: string; line: number; column: number; severity: 'error' | 'warning' | 'note'; message: string }
-export interface RunRequest { file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test' | 'debug'; stdin: string; expected?: string; execution?: 'console' | 'capture'; closeInput?:boolean }
+export interface RunRequest { cases?: import('./sample').SampleCase[]; caseScope?: string; file: string; mode: 'file' | 'project'; action: 'build' | 'run' | 'test' | 'debug'; stdin: string; expected?: string; execution?: 'console' | 'capture'; closeInput?:boolean }
 export interface RuntimeFrame { functionName: string; file?: string; line?: number; column?: number }
 export interface RuntimeFailure {
   source: 'gdb' | 'process';
@@ -29,9 +29,12 @@ export interface RuntimeFailure {
   stack: RuntimeFrame[];
 }
 export interface RunEvent {
-  sampleId?: string;
+  caseId?: string;
+  stdout?: string;
+  stderr?: string;
+  runEvidenceId?: string;
   sampleTooLarge?: boolean;
-  kind: 'output' | 'phase' | 'console' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
+  kind: 'case' | 'output' | 'phase' | 'console' | 'done'; stream?: 'stdout' | 'stderr' | 'system'; text?: string;
   consolePid?: number; consoleTitle?: string;
   phase?: 'compiling' | 'starting' | 'running'; diagnostics?: Diagnostic[]; exitCode?: number | null;
   runtimeFailure?: RuntimeFailure;
@@ -46,7 +49,7 @@ export interface CompletionStatus { state: 'disabled'|'ready'|'starting'|'missin
 export interface LearningEvent { time: string; type: string; file?: string; detail: string; learning?: LearningRecord }
 export interface LearningSyncStatus { available: boolean; signedIn: boolean; pending: number; retrying: boolean; quarantined?: number }
 export interface Example { id: string; name: string; subtitle: string; files: Record<string, string>; input: string; output: string; statement: string; skills: string[] }
-export type TutorMode = 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
+export type TutorMode = 'concept' | 'chat' | 'selection' | 'diagnostics' | 'hint' | 'revision';
 export type TutorStage = 'L1_HINT' | 'L2_EVIDENCE' | 'L3_PATCH' | 'CONSOLIDATE';
 export type TutorGuidance = 'explore' | 'respond' | 'verify';
 export type HintLevel = 1 | 2 | 3;
@@ -85,6 +88,9 @@ export interface TutorTurn {
   checks?: SandboxCheck[];
   stage?: TutorStage;
   observation?: string;
+  suggestedInput?: string;
+  profileIncluded?: boolean;
+  profileRuleVersion?: number;
   choices?: string[];
   submissionId?: number;
 }
@@ -104,7 +110,7 @@ export interface TutorRequest {
   exampleId?: string;
   level?: HintLevel;
   includeEvidence?: boolean;
-  sampleId?: string;
+  runEvidenceId?: string;
   oj?: OjTutorRef;
 }
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
@@ -113,10 +119,15 @@ export type TutorEvent =
   | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
   | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }
-  | { id: string; kind: 'done'; conversationId: string; turnId: string; suggestion?: TutorSuggestion; usage?: TutorUsage; choices?: string[] }
+  | { id: string; kind: 'done'; queryId?: string; retryCaseId?: string; conversationId: string; turnId: string; suggestion?: TutorSuggestion; usage?: TutorUsage; choices?: string[]; suggestedInput?: string }
   | { id: string; kind: 'error'; message: string; usage?: TutorUsage }
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
+  profile(action?: 'dismiss'|'restore'|'clear', id?: import('./profile').ConceptId): Promise<Result<import('./profile').LearnerProfile & { cleared?: boolean }>>;
+  trackTask(file: string): void;
+  patch(queryId: string, undo: boolean): void;
+  cases(file: string, save?: { scope: string; cases: import('./sample').SampleCase[] }): Promise<Result<{scope:string; cases:import('./sample').SampleCase[]; recovered?:boolean}>>;
+  study(action?: 'export' | 'clear'): Promise<Result<string>>;
   oj: OjAPI;
   openOjWorkspace(): Promise<Result<WorkspaceInfo>>;
   bootstrap(): Promise<Result<{ settings: Settings; version: string }>>;
@@ -156,6 +167,7 @@ export interface DesktopAPI {
   learningSyncStatus(): Promise<Result<LearningSyncStatus>>;
   recordEdit(root: string, file: string, inserted: number, deleted: number): void;
   onLearningRecord(listener: () => void): () => void;
+  onAccountChanged(listener: (account: string | null) => void): () => void;
   exportEvents(): Promise<Result<boolean>>;
   clearEvents(): Promise<Result<boolean>>;
   quit(): Promise<Result<void>>;

@@ -58,22 +58,27 @@ const models = new Map<string, monaco.editor.ITextModel>();
 export const setEditorTheme = (theme: Settings['theme']) => monaco.editor.setTheme(`codementor-${theme}`);
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 export function disposeModels(keep: string[]) { for (const [key, model] of models) if (!keep.includes(key)) { model.dispose(); models.delete(key); viewStates.delete(key); } }
+// Monaco retains the model across diff/normal view switches. Its alternative
+// version returns to the saved value on undo, unlike a text comparison.
+const patchVersions = new WeakMap<monaco.editor.ITextModel, Map<number,string>>();
 export type EditorHandle = {
   command: (name: string) => void;
   reveal: (line: number, column: number) => void;
   text: () => string;
-  apply: (expected: string, replacement: string) => boolean;
+  apply: (expected: string, replacement: string, queryId:string) => boolean;
 };
-export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onEdit, onPosition, onAttachSelection, handle }: {
+export default function Editor({ id, path, value, settings, diagnostics, liveDiagnostics, original, proposal, onChange, onEdit, onPatchUndo, onPosition, onAttachSelection, handle }: {
   id: string; path: string; value: string; settings: Settings; diagnostics: Diagnostic[]; liveDiagnostics: LiveDiagnostic[]; original?: string; proposal?: string;
   onChange: (value: string) => void; onPosition: (line: number, column: number) => void; handle: React.RefObject<EditorHandle | null>;
   onAttachSelection: (code: TutorCodeAttachment) => void;
+  onPatchUndo: (queryId:string)=>void;
   onEdit: (inserted: number, deleted: number) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
+  const undoRef = useRef(onPatchUndo); undoRef.current = onPatchUndo;
   const editRef = useRef(onEdit); editRef.current = onEdit;
   const onPositionRef = useRef(onPosition); onPositionRef.current = onPosition;
   const attachRef = useRef(onAttachSelection); attachRef.current = onAttachSelection;
@@ -123,18 +128,32 @@ export default function Editor({ id, path, value, settings, diagnostics, liveDia
       command: name => { if (name === 'find') void active.getAction('actions.find')?.run(); if (name === 'replace') void active.getAction('editor.action.startFindReplaceAction')?.run(); if (name === 'undo') active.trigger('user', 'undo', null); if (name === 'redo') active.trigger('user', 'redo', null); },
       reveal: (line, column) => { active.setPosition({ lineNumber: line, column }); active.revealLineInCenter(line); active.focus(); },
       text: () => fileModel.getValue(),
-      apply: (expected, replacement) => {
+      apply: (expected, replacement, queryId) => {
         if (fileModel.getValue() !== expected) return false;
         fileModel.pushStackElement();
+        const before = fileModel.getAlternativeVersionId();
         applyingSuggestion = true;
         try { fileModel.pushEditOperations([], [{ range: fileModel.getFullModelRange(), text: replacement }], () => null); }
         finally { applyingSuggestion = false; }
         fileModel.pushStackElement();
+        const versions = patchVersions.get(fileModel) ?? new Map<number,string>();
+        versions.set(before, queryId);
+        patchVersions.set(fileModel,versions);
         return true;
       },
     };
     const subscription = model.onDidChangeContent(event => {
       onChangeRef.current(fileModel.getValue());
+      if (event.isUndoing) {
+        const versions = patchVersions.get(fileModel);
+        const version = fileModel.getAlternativeVersionId();
+        const queryId = versions?.get(version);
+        if (queryId) {
+          versions?.delete(version);
+          undoRef.current(queryId);
+          return;
+        }
+      }
       if (!event.isFlush && !applyingSuggestion && language === 'cpp') {
         let inserted = 0, deleted = 0;
         for (const change of event.changes) { inserted += change.text.length; deleted += change.rangeLength; }

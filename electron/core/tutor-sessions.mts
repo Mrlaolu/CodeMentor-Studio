@@ -13,7 +13,7 @@ const scopeKey = (scope: Scope) => createHash('sha256').update(JSON.stringify(sc
 const scopeKeyPattern = /^[a-f0-9]{64}$/;
 const storage = (root: string) => path.join(root, 'tutor-sessions');
 const turnMeta = 'codementor-turn';
-type ReplyDetails = Pick<TutorTurn, 'thinking' | 'checks' | 'choices' | 'observation'> & { scaffold?: ScaffoldState };
+type ReplyDetails = Pick<TutorTurn, 'thinking' | 'checks' | 'choices' | 'suggestedInput' | 'observation' | 'profileIncluded' | 'profileRuleVersion'> & { scaffold?: ScaffoldState };
 type TurnMeta = ReplyDetails & Pick<TutorTurn, 'question' | 'mode' | 'code' | 'submissionId'> & {
   prompt?: string;
   includesSource?: boolean;
@@ -48,7 +48,7 @@ function readTurns(entries: SessionEntry[]): SavedTurn[] {
     const reply = answer.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
     turns.push({ id: entry.id, label: entry.message.content, question: data.question, mode: data.mode, code: data.code, reply,
       usage: tutorUsage(answer.message), checks: data.checks, scaffold: data.scaffold,
-      choices: data.choices, submissionId: data.submissionId,
+      choices: data.choices, suggestedInput:data.suggestedInput, submissionId: data.submissionId,
       observation: typeof data.observation === 'string' ? data.observation : undefined,
       thinking: typeof data.thinking === 'string' ? data.thinking : undefined,
       prompt: data.prompt, includesSource: data.includesSource, cacheKey: data.cacheKey });
@@ -144,8 +144,8 @@ export class TutorSessions {
 
   open(id: string): TutorConversation {
     const session = this.get(id);
-    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply, thinking, usage, checks, scaffold, observation, choices, submissionId }) =>
-      ({ id, label, question, mode, code, reply, thinking, usage, checks, stage: scaffold?.stage, observation, choices, submissionId }));
+    const turns = readTurns(session.getBranch()).map(({ id, label, question, mode, code, reply, thinking, usage, checks, scaffold, observation, choices, suggestedInput, submissionId }) =>
+      ({ id, label, question, mode, code, reply, thinking, usage, checks, stage: scaffold?.stage, observation, choices, suggestedInput, submissionId }));
     return { id, turns };
   }
 
@@ -168,7 +168,8 @@ export class TutorSessions {
       }
     }
     const forkPoint = editing ? branch[editIndex - 1].parentId : null;
-    const turns = readTurns(editing ? branch.slice(0, editIndex - 1) : branch);
+    const turns = readTurns(editing ? branch.slice(0, editIndex - 1) : branch)
+      .filter(turn => (turn.mode === 'concept') === (request.mode === 'concept'));
     const cacheKey = !session || editing ? randomUUID() : turns.at(-1)?.cacheKey ?? session.getSessionId();
     const recent = recentMessages(turns, referencePrompt ?? fullPrompt, request.file);
     const reuseSource = referencePrompt !== undefined && recent.previousSource === request.source;

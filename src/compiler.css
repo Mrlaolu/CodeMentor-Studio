@@ -89,6 +89,9 @@
 .sample-stderr { max-height: 37%; overflow: auto; margin: 0; color: var(--error); font: 12px/1.5 var(--code-font); white-space: pre-wrap; }
 .sample-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
 .sample-actions button { padding-block: 3px; }
+.sample-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-right: auto; color: var(--muted); }
+.sample-retry button { color: var(--accent); }
+.app-shell:has(.sample-panel) > .toast { top: 54px; bottom: auto; }
 .sample-actions .sample-discuss { margin-right: auto; color: var(--accent); }
 .sample-verdict { margin-left: 8px; border-radius: 4px; padding: 1px 6px; background: var(--error-bg); color: var(--error); font-weight: 500; }
 .sample-verdict:is([data-verdict="passed"], [data-verdict="finished"]) { background: var(--accent-bg); color: var(--accent); }
@@ -102,3 +105,15 @@
   .compile-summary, .diagnostic-table :is(th, td) { padding-inline: 5px; }
   .sample-panel { gap: 6px; padding: 6px; }
 }
+
+.sample-panel { grid-template-rows: auto minmax(48px,1fr) auto; gap:6px; }
+.sample-panel:has(.sample-description) { grid-template-rows: auto auto minmax(48px,1fr) auto; }
+.case-bar,.case-tabs { display:flex; align-items:center; min-width:0; gap:5px; white-space:nowrap; }
+.case-bar { grid-column:1/-1; }
+.case-tabs { flex:1; overflow-x:auto; scrollbar-width:thin; }
+.case-bar button { flex-shrink:0; padding:3px 7px; }
+.case-tabs button[aria-pressed=true] { background:var(--accent-bg); color:var(--accent); }
+.case-tabs button[data-state]::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--error); margin-right:5px; }
+.case-tabs button[data-state=passed]::before { background:#20965d; }
+.case-tabs button:is([data-state=previous],[data-state=finished],[data-state=stopped])::before { background:var(--muted); }
+.case-bar small { color:var(--muted); white-space:normal; max-width:45%; }

@@ -6,6 +6,8 @@ import FileTree from './FileTree';
 import OjPanel, { type OjView } from './OjPanel';
 import PanelDivider from './PanelDivider';
 import LearningPanel from './LearningPanel';
+import { useSampleCases } from './useSampleCases';
+import type { SampleCase } from '../shared/sample';
 import SampleOutput from './SampleOutput';
 import TutorPanel, { type OjTutorDraft, type ProposedEdit } from './TutorPanel';
 import { ojVerdict, type OjSubmission } from '../shared/oj';
@@ -63,6 +65,8 @@ export default function App() {
   const [ojHistoryRequest, setOjHistoryRequest] = useState(0);
   const [ojView, setOjView] = useState<OjView>(null);
   const [ojDraft, setOjDraft] = useState<OjTutorDraft>();
+  const lastAccount = useRef<string | undefined>(undefined);
+  const [chatRevision, setChatRevision] = useState(0);
   const [ojAccountRevision, setOjAccountRevision] = useState(0);
   const [codeDraft, setCodeDraft] = useState<{ root: string; code: TutorCodeAttachment }>();
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -78,19 +82,12 @@ export default function App() {
   const [panelPreview, setPanelPreview] = useState<{ panel: PanelName; width: number }>();
   const panels = panelLayout(layoutWidth, showStudy, panelPreview?.panel === 'explorerWidth' ? panelPreview.width : settings.explorerWidth,
     panelPreview?.panel === 'studyWidth' ? panelPreview.width : settings.studyWidth);
+  const [retry,setRetry] = useState<{queryId:string; item:SampleCase}>();
   const [preview, setPreview] = useState<ProposedEdit | null>(null);
   const [bottomOpen, setBottomOpen] = useState(true);
   const [bottomTab, setBottomTab] = useState<CompilerTab>('diagnostics');
   const [mode, setMode] = useState<'file' | 'project'>('file');
-  const [input, setInput] = useState('');
-  const [expected, setExpected] = useState('');
-  const [sampleStdout,setSampleStdout]=useState('');
-  const [sampleStderr,setSampleStderr]=useState('');
-  const [sampleResult,setSampleResult]=useState<RunEvent|null>(null);
-  const [tested, setTested] = useState<{ file: string; input: string }>();
   const [sampleDraft, setSampleDraft] = useState<{ id: string }>();
-  const [sampleComparedWith, setSampleComparedWith] = useState<string>();
-  const [compareExpected,setCompareExpected]=useState(false);
   const runTarget=useRef<'sample'|'toolbar'>('toolbar');
   const runAction = useRef<RunRequest['action']>('run');
   const startingRun = useRef(false);
@@ -114,7 +111,9 @@ export default function App() {
   const [compilers, setCompilers] = useState<CompilerInfo | null>(null);
   const [debuggerInfo, setDebuggerInfo] = useState<ToolInfo | null>(null);
   const [compilerChecking, setCompilerChecking] = useState(false);
-  const [completionInfo,setCompletionInfo]=useState<CompletionStatus>({state:'starting',path:'',message:'正在检查 clangd'});
+  const [completionService,setCompletionInfo]=useState<CompletionStatus>({state:'starting',path:'',message:'正在检查 clangd'});
+  const completionInfo: CompletionStatus = settings.completionEnabled ? completionService
+    : { ...completionService, state: 'disabled' };
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [eventRevision, refreshEvents] = useState(0);
@@ -125,6 +124,7 @@ export default function App() {
   const workspaceRef = useRef(workspace); workspaceRef.current = workspace;
   const active = tabs.find(t => t.path === activePath);
   const sourceFile = active && /\.(c|cpp|cc|cxx|h|hpp)$/i.test(active.path) ? active.path : undefined;
+  useEffect(() => { if (sourceFile) api.trackTask(sourceFile); }, [sourceFile, api]);
   const usesCpp = mode === 'project' && workspace
     ? flatten(workspace.tree).some(entry => !entry.directory && /\.(cpp|cc|cxx)$/i.test(entry.path))
     : /\.(cpp|cc|cxx|hpp)$/i.test(activePath);
@@ -136,10 +136,16 @@ export default function App() {
   const runStatus = busy ? phase : verdict ? verdictText[verdict] : '就绪';
   const runMetrics = result ? `${result.durationMs ?? '—'} ms · 退出码 ${result.exitCode ?? '—'}` : '';
   const staleRun = Boolean(result && evidenceStale);
-  const currentSample = !busy && !evidenceStale && tested?.file === sourceFile && tested?.input === input &&
-    sampleComparedWith === (compareExpected ? expected : undefined) && sampleResult !== null && sampleResult === result;
-  const sampleMismatch = currentSample && verdict === 'wrong-answer';
-  const evidenceId = currentSample ? sampleResult.sampleId : undefined;
+  const notify = (message: string, error = false) => setToast({ message, error });
+  const cases = useSampleCases(api, workspace?.root, sourceFile, ojAccountRevision,
+    JSON.stringify([mode,settings.cStandard,settings.standard,settings.timeoutMs,settings.compilerC,settings.compilerCpp]),sample,notify);
+  const {input,expected,compareExpected,caseId} = cases.current;
+  const outcome = cases.results[caseId];
+  const sampleResult = outcome?.event;
+  const sampleStdout = sampleResult?.stdout ?? '', sampleStderr = sampleResult?.stderr ?? '';
+  const currentSample = !busy && !!sampleResult && !outcome.stale;
+  const sampleMismatch = currentSample && sampleResult.verdict === 'wrong-answer';
+  const evidenceId = currentSample ? sampleResult.runEvidenceId : undefined;
   const runStatusDetails = [runStatus, runMetrics, staleRun && '代码已修改，请重新运行', '点击查看详情'].filter(Boolean).join(' · ');
   const runStatusColor = verdict === 'compile-error' || verdict === 'runtime-error' ? 'error'
     : busy || (verdict && !['built', 'passed', 'finished'].includes(verdict)) ? 'working' : '';
@@ -150,11 +156,14 @@ export default function App() {
     else if (result?.runtimeFailure) showCompilerTab('runtime');
     else showCompilerTab('log');
   };
-  const notify = (message: string, error = false) => setToast({ message, error });
+
   const attempt = async (task: () => Promise<unknown>) => { try { await task(); } catch (e) { notify((e as Error).message, true); } };
   const updateSettings = async (value: Partial<Settings>) => {
     setSettings(previous => ({ ...previous, ...value }));
-    try { unwrap(await api.settings(value)); }
+    try {
+      unwrap(await api.settings(value));
+      if (value.completionEnabled !== undefined) await refreshCompletion();
+    }
     catch (error) { setSettings(unwrap(await api.settings())); throw error; }
   };
   const divider = (panel: PanelName, label: string, controls: string) =>
@@ -181,22 +190,37 @@ export default function App() {
   const refreshCompletion=async()=>setCompletionInfo(unwrap(await api.completionStatus()));
 
   useEffect(() => {
+    if (!api) return;
+    void api.oj.account().then(result => {
+      if (result.ok && result.value && !lastAccount.current) lastAccount.current = result.value;
+    });
+    return api.onAccountChanged(name => {
+      if (name && lastAccount.current && lastAccount.current !== name) {
+        setChatRevision(r => r + 1);
+        setCodeDraft(undefined);
+      }
+      if (name) lastAccount.current = name;
+      setPreview(null);
+      setEvidenceStale(true); setResult(null); setRuntimeFailure(null); setOutput(''); setDiagnostics([]);
+      setOjDraft(undefined); setSampleDraft(undefined);
+      setOjAccountRevision(value => value + 1);
+    });
+  }, [api]);
+
+  useEffect(() => {
     if (!api) { notify('请通过桌面应用启动 CodeMentor Studio（npm start）。', true); return; }
     void attempt(async () => { const data = unwrap(await api.bootstrap()); setSettings(data.settings); setVersion(data.version); await detect(); });
     return api.onRun(event => {
       if (event.kind === 'output') {
         setOutput(previous => previous + (event.text ?? ''));
-        if(runTarget.current==='sample'&&executionPhase.current==='running'){
-          if(event.stream==='stdout')setSampleStdout(previous=>previous+(event.text??''));
-          if(event.stream==='stderr')setSampleStderr(previous=>previous+(event.text??''));
-        }
+
       }
       if (event.kind === 'console') setConsoleTitle(event.consoleTitle ?? 'CodeMentor Studio');
       if (event.kind === 'phase') { executionPhase.current=event.phase??'';setPhase(event.phase === 'compiling' ? '正在编译' : event.phase === 'starting' ? '正在启动' : '正在运行'); if (event.diagnostics) setDiagnostics(event.diagnostics); }
       if (event.kind === 'done') {
         setBusy(false); setPhase(''); setResult(event); setDiagnostics(event.diagnostics ?? []);
         setRuntimeFailure(event.runtimeFailure ?? null);
-        if(runTarget.current==='sample')setSampleResult(event);
+
         setOutput(previous => previous + `\n[${event.verdict ? verdictText[event.verdict] : '结束'}] 退出码 ${event.exitCode ?? '—'} · ${event.durationMs ?? 0} ms\n` +
           (event.runtimeFailure ? event.runtimeFailure.message + '\n' : ''));
         if (event.verdict === 'compile-error') showCompilerTab('diagnostics');
@@ -235,7 +259,7 @@ export default function App() {
   useEffect(() => { if (sidebar === 'history' && activePath) void attempt(async () => setHistory(unwrap(await api.history(activePath)))); }, [sidebar, activePath, saving, result]);
   useEffect(() => { if (toast && !toast.error) { const timer = setTimeout(() => setToast(null), 4000); return () => clearTimeout(timer); } }, [toast]);
   useEffect(() => { if (settings.autoSave && dirtyCount) { const timer = setTimeout(() => void attempt(() => saveAll(false)), 1100); return () => clearTimeout(timer); } }, [tabs, settings.autoSave]);
-  useEffect(() => { setSnapshot(null); setPreview(null); }, [activePath, workspace?.root]);
+  useEffect(() => { setSnapshot(null); setPreview(null); setRetry(undefined); }, [activePath, workspace?.root,ojAccountRevision]);
 
   async function savePaths(paths: string[], includeBlocked = true) {
     const task = saveQueue.current.then(async () => {
@@ -264,18 +288,18 @@ export default function App() {
   }
   async function activate(w: WorkspaceInfo | null) {
     if (!w) return;
-    setWorkspace(w); setTabs([]); setActivePath(''); setSelected([]); setFilter(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setInput(''); setExpected(''); setMode('file'); setCodeDraft(undefined);
+    setWorkspace(w); setTabs([]); setActivePath(''); setSelected([]); setFilter(''); setDiagnostics([]); setResult(null); setOutput(''); setSnapshot(null); setSidebar('files'); setSampleId(''); setMode('file'); setCodeDraft(undefined);
     setFileMenu(null); setCopiedPaths([]);
     setRuntimeFailure(null);
     showCompilerTab('diagnostics');
-    setSampleStdout('');setSampleStderr('');setSampleResult(null);setCompareExpected(false);
+
     // Dispose old editor models after React unmounts the previous editor.
     setTimeout(() => disposeModels(flatten(w.tree).filter(e => !e.directory).map(e => w.root + '/' + e.path)), 0);
     const all = flatten(w.tree);
     const first = all.find(e => /^main\.(cpp|c)$/.test(e.name)) ?? all.find(e => /\.(cpp|c|cc|cxx)$/.test(e.name));
     if (first) await openFile(first.path);
     if (all.some(e => e.path === 'practice.json')) {
-      try { const config = JSON.parse(unwrap(await api.readFile('practice.json')).content); const ex = examples.find(e => e.id === config.example); if (ex) { setSampleId(ex.id); setInput(ex.input); setExpected(ex.output); setMode(ex.id === 'bfs' ? 'project' : 'file'); } } catch { /* A practice description is optional; source editing remains available. */ }
+      try { const config = JSON.parse(unwrap(await api.readFile('practice.json')).content); const ex = examples.find(e => e.id === config.example); if (ex) { setSampleId(ex.id); setMode(ex.id === 'bfs' ? 'project' : 'file'); } } catch { /* A practice description is optional; source editing remains available. */ }
     }
     setSettings(unwrap(await api.settings()));
   }
@@ -291,14 +315,9 @@ export default function App() {
     await openFile(name);
     await refreshTree();
   }
-  function loadOjSample(sampleInput: string, sampleOutput?: string) {
+  function loadOjSample(sampleInput: string, sampleOutput: string|undefined, problemId:number|null, sampleIndex:number) {
     setSampleId('');
-    setInput(sampleInput);
-    setExpected(sampleOutput ?? '');
-    setCompareExpected(sampleOutput !== undefined);
-    setSampleStdout('');
-    setSampleStderr('');
-    setSampleResult(null);
+    cases.insert(sampleInput, sampleOutput, problemId === null ? {kind:'manual'} : {kind:'oj',problemId,sampleIndex});
     setMode('file');
     showCompilerTab('input');
   }
@@ -405,7 +424,7 @@ export default function App() {
     if (active.content !== active.saved) throw new Error('请先将当前修改另存为或关闭标签，再重新打开，避免丢失内容。');
     const file = unwrap(await api.readFile(active.path)); setTabs(previous => previous.map(t => t.path === file.path ? { ...file, saved: file.content } : t)); notify('已从磁盘重新载入');
   }
-  async function run(action: RunRequest['action'], target: 'sample' | 'toolbar' = 'toolbar') {
+  async function run(action: RunRequest['action'], target: 'sample' | 'toolbar' = 'toolbar', tests: SampleCase[] = [cases.current]) {
     if (busy || startingRun.current) return;
     if (!active) throw new Error('请先打开 C/C++ 源文件。');
     startingRun.current = true;
@@ -416,25 +435,20 @@ export default function App() {
       runTarget.current = target;
       runAction.current = action;
       executionPhase.current = '';
-      if (sampleRun) {
-        setTested({ file: activePath, input });
-        setSampleStdout('');
-        setSampleStderr('');
-        setSampleResult(null);
-        setSampleComparedWith(action === 'test' ? expected : undefined);
-      }
+      if (sampleRun) setRetry(undefined);
+      const batch = sampleRun ? cases.start(tests) : undefined;
       showCompilerTab(sampleRun ? 'input' : 'diagnostics');
       setOutput(''); setDiagnostics([]); setResult(null); setRuntimeFailure(null); setEvidenceStale(false);
       setBusy(true); setPhase('准备运行'); setExternalRun(consoleRun); setConsoleTitle('');
       unwrap(await api.run({
-        file: activePath, action, mode, stdin: sampleRun ? input : '', expected: sampleRun ? expected : undefined,
+        file: activePath, action, mode, ...batch, stdin: sampleRun ? tests[0].input : '', expected: sampleRun ? tests[0].expected : undefined,
         execution: consoleRun ? 'console' : 'capture', closeInput: sampleRun,
       }));
       setWorkspace(current => current ? { ...current, trusted: true } : current);
-    } catch (e) { setBusy(false); setPhase(''); throw e; }
+    } catch (e) { cases.cancel(); setBusy(false); setPhase(''); throw e; }
     finally { startingRun.current = false; }
   }
-  function changeContent(value: string) { setTabs(previous => previous.map(t => t.path === activePath ? { ...t, content: value } : t)); setEvidenceStale(true); }
+  function changeContent(value: string) { cases.invalidate(); setTabs(previous => previous.map(t => t.path === activePath ? { ...t, content: value } : t)); setEvidenceStale(true); }
   function showEdit(edit: ProposedEdit) {
     if (edit.file !== activePath || edit.base !== editor.current?.text()) {
       notify('代码已变更，请重新生成修改建议。', true);
@@ -452,9 +466,22 @@ export default function App() {
     if (disk.hash !== tabsRef.current.find(tab => tab.path === active.path)?.hash) {
       throw new Error('文件已在外部修改，请重新载入后再生成建议。');
     }
-    if (!targetEditor.apply(activePreview.base, proposedCode)) throw new Error('代码已变更，请重新生成修改建议。');
+    if (!targetEditor.apply(activePreview.base, proposedCode, activePreview.queryId)) throw new Error('代码已变更，请重新生成修改建议。');
+    api.patch(activePreview.queryId,false);
     setPreview(null);
-    notify('修改已应用到编辑器，可用 Ctrl+Z 撤销。');
+    const failed = [cases.current,...cases.items].find(item=>{
+      if (activePreview.retryCaseId && item.caseId !== activePreview.retryCaseId) return false;
+      const row=cases.results[item.caseId];
+      return !row?.stale && ['wrong-answer','runtime-error','timeout','output-limit','compile-error'].includes(row?.event.verdict??'');
+    });
+    if (failed) {
+      setToast(null);
+      setRetry({queryId:activePreview.queryId,item:failed});
+      showCompilerTab('input');
+    } else {
+      notify('已应用修改。请重新编译或运行，检查原问题是否解决。');
+    }
+
   }
   async function jump(d: { file?: string; line?: number; column?: number }) {
     if (!d.file || !d.line || d.line < 1) return;
@@ -501,11 +528,12 @@ export default function App() {
   useEffect(() => api?.onCommand(name => commandRef.current(name)), []);
   useEffect(() => {
     const handleRunShortcut = (event: KeyboardEvent) => {
-      if (event.key !== 'F5' || event.altKey || event.metaKey) return;
+      const build = event.key === 'F7' && !event.ctrlKey && !event.shiftKey;
+      if ((!build && event.key !== 'F5') || event.altKey || event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      const command = event.ctrlKey ? (event.shiftKey ? 'stop' : 'run') : (event.shiftKey ? 'locate-crash' : 'debug');
+      const command = build ? 'build' : event.ctrlKey ? (event.shiftKey ? 'stop' : 'run') : (event.shiftKey ? 'locate-crash' : 'debug');
       commandRef.current(command);
     };
     window.addEventListener('keydown', handleRunShortcut, true);
@@ -595,6 +623,7 @@ export default function App() {
             {snapshot && <div className="diff-banner"><History size={14} /><span>左：{new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码</span><span className="spacer" /><button onClick={() => setModal({ type: 'restore', content: snapshot.content })}>还原到编辑器</button><button aria-label="关闭版本对比" onClick={() => setSnapshot(null)}><X size={14} /></button></div>}
             {activePreview && <div className="diff-banner tutor-preview"><Diff size={15} /><span>左侧为当前代码，右侧为修改建议</span><span className="spacer" /><button onClick={() => void attempt(applyEdit)}>应用到编辑器</button><button onClick={() => setPreview(null)}>取消预览</button></div>}
             <Editor id={workspace!.root + '/' + active.path} path={active.path} value={active.content} settings={settings} diagnostics={evidenceStale ? [] : diagnostics} liveDiagnostics={liveDiagnostics} original={snapshot?.content} proposal={proposedCode ?? undefined} onChange={changeContent} onPosition={(line,column) => setPosition([line,column])} handle={editor}
+              onPatchUndo={id=>{ api.patch(id,true); setRetry(prev=>prev?.queryId===id ? undefined : prev); }}
               onEdit={(inserted, deleted) => api.recordEdit(workspace!.root, active.path, inserted, deleted)}
               onAttachSelection={code => { setCodeDraft({ root: workspace!.root, code }); setTutorOpen(true); setStudyTab('ai'); }} />
           </> : <div className="welcome">
@@ -658,26 +687,49 @@ export default function App() {
           </section>}
           {bottomOpen&&bottomTab==='log'&&<pre className="compile-log" data-testid="compile-log">{output}</pre>}
           {bottomOpen&&bottomTab==='input'&&<div className="sample-panel">
+            <div className="case-bar">
+              <div className="case-tabs">
+                {cases.items.map(item=>{
+                  const row=cases.results[item.caseId];
+                  const state=row?.stale?'previous':row?.event.verdict;
+                  return <button key={item.caseId} aria-pressed={caseId===item.caseId} data-state={state} disabled={busy}
+                    title={state==='previous'?'需要重跑':state?verdictText[state]:'未运行'}
+                    onClick={()=>cases.select(item.caseId)}>{item.name}</button>;
+                })}
+                <button disabled={busy||!cases.scope} onClick={()=>cases.insert()}>+ 新增</button>
+                {cases.items.length>1&&<button disabled={busy} onClick={cases.remove}>删除当前</button>}
+              </div>
+              {cases.summary && <small role="status">{cases.summary}</small>}
+              {cases.items.length>1 && <button className="secondary" disabled={busy||!cases.scope}
+                onClick={()=>void attempt(()=>run(cases.items.some(c=>c.compareExpected)?'test':'run','sample',cases.items))}>运行全部</button>}
+            </div>
             {sample && <p className="sample-description">{sample.statement}</p>}
-            <label>样例输入<textarea aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} disabled={busy} /></label>
-            <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => setExpected(e.target.value)} disabled={busy} /></label>
+            <label>样例输入<textarea aria-label="标准输入" value={input} onChange={e => cases.update({input:e.target.value})} disabled={busy||!cases.scope} maxLength={65536} /></label>
+            <label>预期输出<textarea aria-label="预期输出" value={expected} onChange={e => cases.update({expected:e.target.value})} disabled={busy||!cases.scope} maxLength={65536} placeholder={cases.current.origin.kind==='ai'?'先预测这组输入的输出':''} /></label>
             <div className="sample-output-group">
               <span title={sampleResult?.verdict ? `${verdictText[sampleResult.verdict]} · 退出码 ${sampleResult.exitCode ?? '—'}` : undefined}>程序输出
                 {sampleResult?.verdict && <strong className="sample-verdict" data-verdict={currentSample ? sampleResult.verdict : 'previous'}>
                   {currentSample ? verdictText[sampleResult.verdict] : '上次结果 · 请重新运行'}
                 </strong>}
               </span>
-              <SampleOutput output={sampleStdout} expected={sampleResult?.verdict === 'wrong-answer' ? sampleComparedWith : undefined} />
+              <SampleOutput output={sampleStdout} expected={sampleResult?.verdict === 'wrong-answer' ? outcome.expected : undefined} />
               {sampleStderr && <pre className="sample-stderr" aria-label="标准错误">{sampleStderr}</pre>}
             </div>
             <div className="sample-actions">
+              {retry && cases.items.includes(retry.item) && <div className="sample-retry">
+                <span role="status">已应用修改。你预计哪一行输出会变化？</span>
+                <button className="secondary" disabled={busy} title={retry.item.name} onClick={()=>{
+                    cases.select(retry.item.caseId);
+                    void attempt(()=>run(retry.item.compareExpected?'test':'run','sample',[retry.item]));
+                  }}>复测原样例</button>
+              </div>}
               {evidenceId && <button className="secondary sample-discuss" title="在教学 AI 中预填问题，确认发送后才会附上这组样例"
                 onClick={() => { setSampleDraft({ id: evidenceId }); setTutorOpen(true); setStudyTab('ai'); }}>与 AI 讨论样例</button>}
               {currentSample && sampleResult.sampleTooLarge && <span>样例过长，请缩小后再与 AI 讨论</span>}
               <button className="primary" aria-label="样例编译运行" disabled={!active||busy} onClick={()=>void attempt(()=>run(compareExpected?'test':'run','sample'))}><Play size={13} fill="currentColor"/>编译运行</button>
-              <label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>setCompareExpected(e.target.checked)} disabled={busy}/>比较预期输出</label>
-              <button disabled={busy} onClick={()=>{setSampleStdout('');setSampleStderr('');setSampleResult(null);}}>清空输出</button>
-              {sample&&<button disabled={busy} onClick={()=>{setInput(sample.input);setExpected(sample.output);}}>恢复练习样例</button>}
+              <label className="sample-compare"><input type="checkbox" aria-label="比较预期输出" checked={compareExpected} onChange={e=>cases.update({compareExpected:e.target.checked})} disabled={busy||!cases.scope}/>比较预期输出</label>
+              <button disabled={busy} onClick={cases.clear}>清空输出</button>
+              {sample&&<button disabled={busy} onClick={()=>{cases.update({input:sample.input,expected:sample.output});}}>恢复练习样例</button>}
             </div>
           </div>}
         </section>}
@@ -692,15 +744,16 @@ export default function App() {
           view={ojView} onView={next => { setOjView(next); if (next) setStudyTab('oj'); }} source={active} running={busy}
           historyRequest={ojHistoryRequest} onOpenSource={openOjSource} onSample={loadOjSample} onVerdict={setOjVerdictRow}
           onAsk={draft => { setOjDraft(draft); setTutorOpen(true); setStudyTab('ai'); }}
-          onClearContext={() => { setOjDraft(undefined); setOjAccountRevision(value => value + 1); }} />}
-        <TutorPanel key={workspace?.root ?? ''} api={api} open={showTutor} theme={settings.theme} file={sourceFile} ojDraft={ojDraft} ojAccountRevision={ojAccountRevision}
+          />}
+        <TutorPanel key={JSON.stringify([workspace?.root,chatRevision])} api={api} open={showTutor} theme={settings.theme} file={sourceFile} ojDraft={ojDraft} ojAccountRevision={ojAccountRevision}
           attachment={codeDraft && codeDraft.root === workspace?.root ? codeDraft.code : undefined}
           exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
-          sampleId={evidenceId} sampleDraft={sampleDraft} sampleMismatch={sampleMismatch}
+          runEvidenceId={evidenceId} sampleDraft={sampleDraft} sampleMismatch={sampleMismatch}
           adaptive={!!settings.adaptiveTutor} onLearning={() => setSidebar('events')}
           canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null || sampleMismatch)}
           diagnosticLabel={sampleMismatch ? '解释样例不符' : runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
           getSource={() => sourceFile ? editor.current?.text() ?? active?.content : undefined}
+          onAddInput={value=>{ if(busy) return notify('请等待当前运行结束。',true); cases.insert(value,undefined,{kind:'ai'}); showCompilerTab('input'); }}
           onClose={() => setTutorOpen(false)} onPreview={showEdit} />
       </div>
     </div>

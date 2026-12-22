@@ -14,10 +14,11 @@ type Check = {
 };
 
 // Interactive console input is unknown. Only compare builds and closed, captured runs.
-function fingerprint(file: string, request: RunRequest, settings: Settings) {
+export function fingerprint(file: string, request: RunRequest, settings: Settings) {
   if (request.action !== 'build' && !(request.execution === 'capture' && request.closeInput)) return;
-  return hashText(JSON.stringify([file, request.action, request.mode, request.execution,
-    request.stdin, request.action === 'test' ? request.expected : undefined, settings.standard, settings.cStandard ?? 'c11', settings.timeoutMs]));
+  const inputs = request.cases?.map(c => [c.input, c.compareExpected ? c.expected : null]) ??
+    [[request.stdin, request.action === 'test' ? request.expected : null]];
+  return hashText(JSON.stringify([file, request.mode, request.execution, request.action === 'build', inputs, settings.standard, settings.cStandard ?? 'c11', settings.timeoutMs, settings.compilerC, settings.compilerCpp]));
 }
 
 export class LearningSession {
@@ -85,7 +86,7 @@ export class LearningSession {
     }
   }
 
-  tutor(key: string, conversationId?: string) {
+  tutor(key: string, conversationId?: string, queryId?:string) {
     const includeInPrompt = Boolean(this.settings().adaptiveTutor);
     if (!includeInPrompt && (!this.account || this.settings().classroomSync === false)) return;
     const task = this.task(key);
@@ -95,7 +96,12 @@ export class LearningSession {
     return {
       includeInPrompt,
       failureSeries: () => current() && includeInPrompt ? task.failureSeries() : undefined,
-      observe: () => current() ? task.snapshot(Date.now(), conversationId) : undefined,
+      observe: () => {
+        if (!current()) return;
+        const sample = task.snapshot(Date.now(), conversationId);
+        if (queryId) sample.sampleId = queryId;
+        return sample;
+      },
       sent: (sample: LearningSample) => {
         if (!current()) return;
         sampleId = sample.sampleId;

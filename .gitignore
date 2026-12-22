@@ -22,3 +22,5 @@ vendor/
 /learning-export*/
 /learner-*.json
 /codementor-events*.json
+/study-events*.jsonl
+/sample-cases/

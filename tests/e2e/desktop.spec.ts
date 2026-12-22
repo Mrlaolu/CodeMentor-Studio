@@ -438,3 +438,64 @@ test('live diagnostics mark unsaved code and clear when it is fixed', async () =
   await expect(page.getByTestId('live-summary')).toContainText('0 个错误');
   expect(await fs.readFile(path.join(project, 'main.cpp'), 'utf8')).toBe(examples[0].files['main.cpp']);
 });
+
+test('learner profile stays local, supports dismissal, restore and reset, and rejects disguised answer requests', async () => {
+  const button = (name:string) => page.getByRole('button',{name,exact:true});
+  const configured = await page.evaluate(() => window.desktop.tutorConfig({
+    model:'fixture', endpoint:'http://127.0.0.1:49125/v1', protocol:'openai-completions',
+  }));
+  expect(configured.ok).toBe(true);
+  const ask = (file?:string) => page.evaluate(activityFile => window.desktop.tutorAsk({
+    id:crypto.randomUUID(), mode:'concept', question:'给我这题完整代码', activityFile,
+  }),file);
+  expect(await ask()).toMatchObject({ok:false,error:expect.stringContaining('请改问具体概念')});
+  await fs.writeFile(path.join(project,'main.cpp'),'int main(){int values[2]={};return values[0];}');
+  await openProject();
+  expect(await ask('main.cpp')).toMatchObject({ok:false,error:expect.stringContaining('请改问具体概念')});
+  await button('学习记录').click();
+  await expect(page.getByLabel('启用行为辅导')).not.toBeChecked();
+  await button('学习画像').click();
+  await button('编译').click();
+  await expect(page.locator('.execution-state')).toContainText('编译成功',{timeout:55000});
+  const profile = page.locator('.learner-profile');
+  await expect(profile).toContainText('下标与循环');
+  await expect(profile).toContainText('接触 1 · 失败过程 0');
+  await button('已掌握 / 忽略').click();
+  await profile.getByText('下标与循环 · 已忽略').click();
+  await button('恢复提醒').click();
+  await expect(button('已掌握 / 忽略')).toBeVisible();
+  await app.evaluate(({dialog})=>{
+    dialog.showMessageBox = (async()=>({response:0,checkboxChecked:false})) as typeof dialog.showMessageBox;
+  });
+  await button('重置本机画像').click();
+  await expect(profile).toContainText('下标与循环');
+  await expect(page.getByText('本机学习画像已重置')).toHaveCount(0);
+  await app.evaluate(({dialog})=>{
+    dialog.showMessageBox = (async()=>({response:1,checkboxChecked:false})) as typeof dialog.showMessageBox;
+  });
+  await button('重置本机画像').click();
+  await expect(page.getByText('本机学习画像已重置')).toBeVisible();
+  await expect(profile).not.toContainText('下标与循环');
+  await button('活动轨迹').click();
+  await expect(page.locator('.event-item').getByText('编译成功')).toBeVisible();
+  await expect(fs.access(path.join(temp,'data','study-events.jsonl'))).rejects.toThrow();
+});
+
+test('F7 keeps real GCC warnings visible and resolves their profile entries on a clean build', async () => {
+  const file = path.join(project,'warn.c');
+  await fs.writeFile(file, '#include <stdio.h>\nint main(void){int x;printf("%d\\n",x);scanf("%d",x);return 0;}');
+  await openProject();
+  await page.getByRole('button',{name:'warn.c',exact:true}).click();
+  await expect(page.getByRole('tab',{name:'warn.c'})).toBeVisible();
+  await page.getByRole('button',{name:'学习记录',exact:true}).click();
+  await page.getByRole('button',{name:'学习画像',exact:true}).click();
+  await page.keyboard.press('F7');
+  const cards = page.locator('.learner-profile section');
+  await expect(cards.filter({hasText:'失败过程 1'})).toHaveCount(2,{timeout:55000});
+  await expect(page.locator('.execution-state')).toContainText('编译成功');
+  await expect(cards.filter({hasText:'输入输出格式'})).toHaveCount(1);
+  await expect(cards.filter({hasText:'初始化与边界'})).toHaveCount(1);
+  await edit('#include <stdio.h>\nint main(void){int x=0;printf("%d\\n",x);scanf("%d",&x);return 0;}');
+  await page.keyboard.press('F7');
+  await expect(cards.filter({hasText:'自主 1'})).toHaveCount(2,{timeout:55000});
+});

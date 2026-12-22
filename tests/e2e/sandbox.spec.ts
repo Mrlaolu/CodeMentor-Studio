@@ -17,7 +17,7 @@ test('C tutor checks replies before display, then runs the attachment on a quick
     let body = '';
     for await (const data of req.setEncoding('utf8')) body += data;
     calls.push(JSON.parse(body));
-    const content = ['```c\nint spoiler = 42;\n```', '先想一想输入会存在哪里？', '这次输入的第一个数是多少？'][calls.length - 1];
+    const content = ['```c\nint spoiler = 42;\n```', '先想一想输入会存在哪里？', '这次输入的第一个数是多少？', '概念独立演示。你读到了几个值？', '只看原题。'][calls.length - 1];
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     for (const choice of [{ delta: { content }, finish_reason: null }, { delta: {}, finish_reason: 'stop' }]) {
       res.write('data: ' + JSON.stringify({ id: 'stage', model: 'test', choices: [{ index: 0, ...choice }] }) + '\n\n');
@@ -55,14 +55,26 @@ test('C tutor checks replies before display, then runs the attachment on a quick
     expect(calls).toHaveLength(3);
     expect(JSON.stringify(calls[2].messages.at(-1))).toContain('value=42');
     expect(JSON.stringify(calls[2].messages)).not.toContain('spoiler');
+    const ask = page.getByLabel('向教学 AI 提问');
+    await ask.fill('/概念 scanf 返回什么');
+    await button('发送').click();
+    await expect(page.getByText('概念讲解', { exact: true })).toBeVisible();
+    await expect(page.getByText('概念独立演示。你读到了几个值？')).toBeVisible();
+    expect(JSON.stringify(calls[3].messages)).not.toMatch(/看看变量|value=|main\.c|learning|latestRun/);
+    expect(calls[3].tools?.length ?? 0).toBe(0);
     await button('新建对话').click();
     await button('历史对话').click();
     await page.getByRole('region', { name: '历史对话' }).getByRole('button', { name: /看看变量/ }).click();
-    await expect(page.locator('.tutor-stage')).toHaveText(['L1 · 方向启发', 'L2 · 实证反例']);
+    await expect(page.locator('.tutor-stage')).toHaveText(['L1 · 方向启发', 'L2 · 实证反例', '概念讲解']);
     await page.locator('.tutor-check summary').click();
     await expect(page.locator('.tutor-check')).toContainText('使用本轮代码附件');
     await expect(page.locator('.tutor-check')).toContainText('value=42');
     await expect(page.locator('.tutor-check')).toContainText('提问中的输入');
+    await ask.fill('/概念 帮我把这道题的代码改对');
+    await button('发送').click();
+    await expect(page.getByText('只看原题。')).toBeVisible();
+    await expect(page.locator('.tutor-stage').last()).toHaveText('L1 · 方向启发');
+    await expect(page.locator('.tutor-question').last()).toHaveText('帮我把这道题的代码改对');
   } finally {
     await app?.close().catch(() => {});
     server.closeAllConnections();
@@ -83,11 +95,16 @@ test('local sample is opt-in, survives enabling guidance, and drives L2 replay',
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const data of req.setEncoding('utf8')) body += data;
-    const message = JSON.parse(body).messages.at(-1).content;
+    const {messages,tools} = JSON.parse(body);
+    const message = messages.at(-1).content;
     prompts.push(JSON.parse(typeof message === 'string' ? message : message[0].text));
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const content = '核对第' + prompts.length + '次观察，你猜输出是什么？';
-    for (const choice of [{ delta: { content }, finish_reason: null }, { delta: {}, finish_reason: 'stop' }]) {
+    const content = '核对第' + prompts.length + '次观察，你猜输出是什么？' + (prompts.length===3?'\n[[测试输入:1\\n-7]]':'');
+    const patch = tools?.[0]?.function.name === 'propose_edit';
+    const delta = patch ? {tool_calls:[{index:0,id:'sample-fix',type:'function',function:{
+      name:'propose_edit',arguments:JSON.stringify({before:'printf("value=%d",n)',replacement:'printf("value=%d",n+1)',explanation:'检查相邻值。'}),
+    }}]} : {content};
+    for (const choice of [{ delta, finish_reason: null }, { delta: {}, finish_reason: patch?'tool_calls':'stop' }]) {
       res.write('data: ' + JSON.stringify({ id: 'stage', model: 'test', choices: [{ index: 0, ...choice }] }) + '\n\n');
     }
     res.end('data: [DONE]\n\n');
@@ -112,7 +129,15 @@ test('local sample is opt-in, survives enabling guidance, and drives L2 replay',
     await page.getByLabel('标准输入', { exact: true }).fill('1789\n');
     await page.getByLabel('比较预期输出').check();
     await page.getByLabel('预期输出', { exact: true }).fill('value=1790');
-    await button('样例编译运行').click();
+    await button('+ 新增').click();
+    await page.getByLabel('标准输入',{exact:true}).fill('2');
+    await button('+ 新增').click();
+    await page.getByLabel('标准输入',{exact:true}).fill('3');
+    await page.getByLabel('比较预期输出').check();
+    await page.getByLabel('预期输出',{exact:true}).fill('value=3');
+    await button('运行全部').click();
+    await expect(page.getByText('已比较 2 组，通过 1 组，未比较 1 组')).toBeVisible({timeout:55000});
+    await button('样例 1').click();
     await expect(page.locator('.sample-verdict')).toHaveText('输出不符', { timeout: 30000 });
     await button('学习记录').click();
     await expect(page.locator('.event-item').getByText('样例输出不符')).toBeVisible();
@@ -181,6 +206,19 @@ test('local sample is opt-in, survives enabling guidance, and drives L2 replay',
     await button('用原样例验证').click();
     await expect(page.getByText(/核对第3次观察/)).toBeVisible({ timeout: 55000 });
     expect(prompts[2].sandboxEvidence).toMatchObject({ inputOrigin: 'local', stdin: '1789\n', result: expect.stringContaining('value=1789') });
+    await page.getByRole('button',{name:/加入样例测试/}).click();
+    await expect(page.getByLabel('标准输入',{exact:true})).toHaveValue('1\n-7');
+    await expect(page.getByLabel('比较预期输出')).not.toBeChecked();
+    await input.fill('/修改 只修改输出表达式');
+    await button('发送').click();
+    await button('预览修改').click();
+    await button('应用到编辑器').click();
+    await expect(page.locator('.sample-retry')).toContainText('已应用修改');
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await button('样例编译运行').click({trial:true,timeout:1500});
+    await button('复测原样例').click({timeout:1500});
+    await expect(page.getByLabel('标准输入',{exact:true})).toHaveValue('1789\n');
+    await expect(page.locator('.sample-verdict')).toHaveText('样例通过',{timeout:55000});
     await page.getByLabel('标准输入', { exact: true }).fill('99');
     await expect(chip).toHaveCount(0);
     await expect(button('与 AI 讨论样例')).toHaveCount(0);

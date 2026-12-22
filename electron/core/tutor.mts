@@ -14,7 +14,7 @@ import { tutorUsage, type TutorSessions } from './tutor-sessions.mjs';
 import type { SandboxCheck } from '../../shared/types.js';
 import { runSandbox } from './sandbox.js';
 import { advanceScaffold, allowSandboxTool, evidenceCheck, type FailureSeries } from './scaffolding.js';
-import { localSuggestion, splitChoices, teachingPrompt, violation } from './tutor-policy.js';
+import { conceptViolation, localSuggestion, splitTeachingTail, teachingPrompt, violation } from './tutor-policy.js';
 
 export interface TutorEvidence {
   sample?: { id: string; stdin: string; expected?: string; stdout: string; stderr: string };
@@ -36,6 +36,7 @@ const ojLanguageRule = '校内 OJ 只用 C 语言（ISO C11）辅导。示例、
   + '即使历史回复或附件使用 C++，也要给出 C11 写法。遇到 .cpp 文件时提醒学生将转换后的 C 代码另存为 .c。';
 
 const instructions = {
+  concept: '独立讲解 C 语言或数据结构概念。用直白中文回答，最多一个不超过 6 行的独立 C11 示例或 ASCII 图，最后给一句自检问题。禁止解答作业、改写当前代码、输出完整程序或调用工具。',
   chat: '围绕学生当前卡住的地方，给一条具体线索，用一个小问题引导学生自己推导。不要直接给出解题路线。',
   selection: '仅看选区，从给定起始行定位一个关键操作，请学生先预测它对变量或控制流的影响。缺少上下文时先确认一个必要条件。',
   diagnostics: '区分样例不符、编译诊断和运行异常。样例不符先对照预期与实际，没附样例时请学生勾选本地样例。其他情况只解释第一条相关诊断，或一个 GDB 信号和最近的工程栈帧。引导学生检查一个条件，不代改。无法确定根因时明确标为推测。',
@@ -86,11 +87,11 @@ async function prepare(request: TutorRequest, workspace: Workspace | null, evide
     if (editedSource || (request.file && !expected) || !await evidenceMatches(workspace, evidence)) evidence = undefined;
   }
   const local = evidence?.sample;
-  if (request.sampleId !== undefined && (!local || local.id !== request.sampleId || !workspace ||
+  if (request.runEvidenceId !== undefined && (!local || local.id !== request.runEvidenceId || !workspace ||
       request.file !== evidence?.file || request.source === undefined || request.mode === 'selection')) {
     throw new Error('样例与当前代码不匹配，请重新运行样例后再附上。');
   }
-  const attached = request.sampleId ? local : undefined;
+  const attached = request.runEvidenceId ? local : undefined;
   const sendEvidence = ['diagnostics', 'hint', 'revision'].includes(request.mode) ||
     (request.mode === 'chat' && Boolean(evidence?.runtimeFailure || attached));
   if (request.mode === 'diagnostics' && !evidence?.diagnostics.length && !evidence?.runtimeFailure && evidence?.verdict !== 'wrong-answer') {
@@ -139,20 +140,30 @@ export class Tutor {
   async ask(request: TutorRequest, workspace: Workspace | null, connection: Connection, sessions: TutorSessions,
     emit: (event: TutorEvent) => void, evidence?: TutorEvidence, getOjContext?: () => Promise<OjTutorContext>,
     learning?: { includeInPrompt?: boolean; observe: () => LearningSample | undefined; sent: (sample: LearningSample) => void;
-      failureSeries?: () => FailureSeries | undefined }, taskKey?: string) {
+      failureSeries?: () => FailureSeries | undefined }, taskKey?: string,
+    personalization?: { summary: string; flags: {behaviorIncluded: boolean; profileIncluded: boolean} }) {
     if (this.active) throw new Error('已有 AI 请求正在处理。');
     const controller = new AbortController();
     const task = { id: request?.id, controller, oj: request?.oj !== undefined };
     this.active = task;
     try {
-      const prepared = await prepare(request, workspace, evidence, getOjContext);
+      const concept = request.mode === 'concept';
+      if (concept) {
+        if (!request.question?.trim()) throw new Error('请输入想了解的概念。');
+        const { id, question, conversationId, editTurnId, mode } = request;
+        request = { id, question, conversationId, editTurnId, mode, label: '概念讲解 · ' + question };
+        learning = undefined;
+      }
+      const prepared = await prepare(request, workspace, concept ? undefined : evidence, concept ? undefined : getOjContext);
       if (controller.signal.aborted) return emit({ id: task.id, kind: 'cancelled' });
       const sample = learning?.observe();
       const promptSample = learning?.includeInPrompt === false ? undefined : sample;
       const context = { ...prepared.context, learning: promptSample && {
         state: learningStates[promptSample.state].title, metrics: promptSample.metrics, lastVerdict: promptSample.lastVerdict, guidance: learningStates[promptSample.state].guidance,
       } };
-      const basePrompt = prepared.system + (promptSample ? '\nlearning 是当前任务可观察到的操作摘要。只依据本轮状态调整讲解，遵守阶段限制，不推断动机或评判学生。' : '');
+      const profile = !concept && personalization?.summary;
+      const basePrompt = prepared.system + (profile
+        ? '\n仅根据画像摘要微调讲解切入点与步幅，不得在回复中复述掌握度、失败次数、追问比例或内部统计。不得改变阶段权限。\n' + profile : '') + (promptSample ? '\nlearning 是当前任务可观察到的操作摘要。只依据本轮状态调整讲解，遵守阶段限制，不推断动机或评判学生。' : '');
       const referencePrompt = request.mode === 'chat' && context.code !== undefined
         ? JSON.stringify({ ...context, code: undefined, codeRef: 'previous' }) : undefined;
       const conversation = sessions.prepare(request, JSON.stringify(context), referencePrompt);
@@ -219,7 +230,7 @@ export class Tutor {
       const topic = [context.question, context.oj?.problem.title, context.oj?.problem.statement, context.exercise?.skills, context.code].join('\n');
       const style = request.guidance && request.guidance !== 'verify' ? undefined :
         scaffold?.repeated && context.oj?.submission ? 'repeated-failure' : promptSample?.state;
-      const system = stage ? teachingPrompt(basePrompt, stage, style, topic, labPrompt, initialCheck)
+      const system = concept ? instructions.concept : stage ? teachingPrompt(basePrompt, stage, style, topic, labPrompt, initialCheck)
         : sandbox ? basePrompt + '\n' + labPrompt : basePrompt;
       let rewriting = false;
       if (sandbox) tools.push({
@@ -291,9 +302,11 @@ export class Tutor {
       });
       let reply = '';
       let choices: string[] | undefined;
+      let suggestedInput: string | undefined;
       function extractChoices() {
         if (!stage) return;
-        const parsed = splitChoices(reply);
+        const parsed = splitTeachingTail(reply, stage);
+        suggestedInput = parsed.suggestedInput;
         reply = parsed.text;
         choices = stage === 'L3_PATCH' ? undefined : parsed.choices;
       }
@@ -301,7 +314,7 @@ export class Tutor {
       let answer: AssistantMessage | undefined;
       let failed = false;
       let toolCalled = false;
-      const guard = stage ?? (request.mode === 'hint' ? request.level === 1 ? 'L1_HINT' : 'L2_EVIDENCE' : undefined);
+      const guard = concept ? 'concept' : stage ?? (request.mode === 'hint' ? request.level === 1 ? 'L1_HINT' : 'L2_EVIDENCE' : undefined);
       const quick = style === 'quick-followup' && ordinary;
       const onAbort = () => agent.abort();
       controller.signal.addEventListener('abort', onAbort, { once: true });
@@ -331,6 +344,10 @@ export class Tutor {
         }
       });
       try {
+        if (personalization) {
+          personalization.flags.profileIncluded = !!profile;
+          personalization.flags.behaviorIncluded = !!promptSample;
+        }
         if (sample) learning?.sent(sample);
         // Keep untrusted VM output in the user data, never in a system instruction.
         await agent.prompt(initialCheck
@@ -338,7 +355,9 @@ export class Tutor {
           : conversation.prompt);
         extractChoices();
         const citedSource = context.code ?? context.selection?.text;
-        const reason = guard && violation(reply, guard, quick, citedSource);
+        const review = () => guard === 'concept' ? (toolCalled ? '不得调用工具' : conceptViolation(reply))
+          : guard && violation(reply, guard, quick, citedSource);
+        const reason = review();
         if (guard && reason && !failed && !controller.signal.aborted) {
           rewriting = true;
           agent.state.tools = [];
@@ -347,9 +366,9 @@ export class Tutor {
           if (checks.length) updateChecks();
           await agent.prompt(JSON.stringify({ question: '只改写上一条答复，禁止调用工具。' + reason }));
           extractChoices();
-          if (!controller.signal.aborted && (failed || !reply.trim() || toolCalled || violation(reply, guard, quick, citedSource))) {
-            choices = undefined;
-            reply = stage === 'CONSOLIDATE' ? '这次检查通过了。换成最小规模的合法输入，你预计结果会怎样？'
+          if (!controller.signal.aborted && (failed || !reply.trim() || toolCalled || review())) {
+            choices = suggestedInput = undefined;
+            reply = concept ? '我们先把概念拆开。你想了解它的定义、用途，还是一个具体的语法细节？' : stage === 'CONSOLIDATE' ? '这次检查通过了。换成最小规模的合法输入，你预计结果会怎样？'
               : context.latestRun?.verdict === 'wrong-answer' ? '这次样例输出和预期不同。先对照两个输出框，第一处不同是数值、空格，还是换行？'
               : context.latestRun?.diagnostics[0]?.line ? `先看第 ${context.latestRun.diagnostics[0].line} 行附近的诊断。你觉得编译器在这里期待看到什么？`
               : '先用一个最小输入手动推演。在哪一步，你预期的变量值第一次和实际观察不同？';
@@ -375,11 +394,12 @@ export class Tutor {
         emit({ id: request.id, kind: 'error', message, usage });
       } else {
         const saved = conversation.save(answer, reply || suggestion?.explanation || '模型提出一处局部修改。', {
-          thinking: thinking.trim() || undefined, checks: checks.length ? checks : undefined, scaffold, choices, observation,
+          profileIncluded: !!profile, profileRuleVersion: 1,
+          thinking: thinking.trim() || undefined, checks: checks.length ? checks : undefined, scaffold, choices, suggestedInput, observation,
         });
         if (guard && reply) emit({ id: request.id, kind: 'delta', text: reply });
         await sessions.remember().catch(() => {});
-        emit({ id: request.id, kind: 'done', suggestion, usage, choices, ...saved });
+        emit({ id: request.id, kind: 'done', suggestion, usage, choices, suggestedInput, ...saved });
       }
     } finally {
       if (this.active === task) this.active = undefined;

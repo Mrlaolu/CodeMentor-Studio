@@ -440,7 +440,7 @@ export class OjService {
     } finally { this.submitting = false; }
   }
 
-  async follow(input: OjProblemRef) {
+  async follow(input: OjProblemRef): Promise<OjReceipt> {
     const ref = target(input);
     const watch = this.watches.get(ojProblemKey(ref));
     return watch ? this.match(this.session, watch) : {};

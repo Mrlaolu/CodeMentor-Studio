@@ -4,9 +4,15 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashText, Workspace } from './core/workspace';
+import { StudyLog } from './core/study';
+import { conceptRoute } from './core/tutor-policy';
 import { Store } from './core/store';
 import { activityKey } from './core/learning';
-import { LearningSession } from './core/learning-session';
+import { checkedCases, type SampleCase } from '../shared/sample';
+import { SampleCases, buildKey, caseScope } from './core/sample-cases';
+import { Profiles } from './core/learner-profile';
+import { Observations } from './core/observations';
+import { LearningSession, fingerprint } from './core/learning-session';
 import { LearningSync } from './core/learning-sync';
 import { learningStates, type LearningRecord } from '../shared/learning';
 import { learningUploadPath } from '../shared/learning-upload';
@@ -18,7 +24,7 @@ import { TutorConfigStore } from './core/tutor-config';
 import { OjService } from './core/oj';
 import type { Tutor, TutorEvidence } from './core/tutor.mjs' with { "resolution-mode": "import" };
 import { normalizeLines } from '../shared/tutor';
-import { ojProblemKey, type OjProblemRef } from '../shared/oj';
+import { ojProblemKey, type OjProblemRef, type OjReceipt } from '../shared/oj';
 import type { Result, RunRequest, Settings, TutorArchiveItem, TutorConfigUpdate, TutorRequest, WorkspaceInfo } from '../shared/types';
 
 let window: BrowserWindow;
@@ -30,13 +36,29 @@ let tutor: Tutor | undefined;
 let tutorConfig: TutorConfigStore;
 let learningSync: LearningSync | undefined;
 let learning: LearningSession;
+let study: StudyLog;
+let samples: SampleCases;
+let batch: {scope:string; cases:SampleCase[]; settings:Settings; request:RunRequest; results:Map<string,TutorEvidence>} | undefined;
+let observations: Observations;
+let accountRevision = 0;
+let runRevision = 0;
+let observedRun: { key: string; source: string; fingerprint?: string; evidence: string } | undefined;
 const oj = new OjService(undefined, account => {
   learning.reset(account);
-  tutor?.cancelOj();
+  accountRevision++;
+  if (runner?.busy) void runner.stop();
+  samples.reset(); batch = undefined;
+  observations.reset();
+  observations.profiles.select(account);
+  observedRun = undefined;
+  latestEvidence = lastCrashEvidence = pendingEvidence = pendingSample = undefined;
+  tutor?.cancel();
+  if (window && !window.isDestroyed()) window.webContents.send('oj:account-changed', account);
 });
 let pendingEvidence: Pick<TutorEvidence, 'file' | 'hash' | 'scope' | 'action' | 'sourceHashes'> | undefined;
 let pendingSample: TutorEvidence['sample'];
 let capturingSample = false;
+let runSettings = '';
 let latestEvidence: TutorEvidence | undefined;
 let lastCrashEvidence: TutorEvidence | undefined;
 function recordLearning(record: LearningRecord) {
@@ -82,6 +104,8 @@ async function activate(root: string) {
   latestEvidence = undefined;
   lastCrashEvidence = undefined;
   completion.stop();
+  observations.reset();
+  samples.reset();
   workspace = next;
   learning.reset();
   await store.visit(workspace.root);
@@ -107,9 +131,21 @@ function setupIPC() {
   });
   handle('oj:image', file => oj.image(file));
   handle('oj:prepare', ref => oj.prepare(ref));
-  handle('oj:submit', (ref, language, source, verification) => oj.submit(ref, language, source, verification));
+  async function trackSubmission(ref: OjProblemRef, request: () => Promise<OjReceipt>) {
+    const revision = accountRevision;
+    const receipt = await request();
+    const row = receipt.submission;
+    if (revision === accountRevision && oj.account() && row && !row.pending) {
+      let title = '';
+      try { title = oj.tutorProblem(ref).title; } catch { /* The statement may have left the cache. */ }
+      observations.profiles.submission(row.id, row.accepted, title);
+    }
+    return receipt;
+  }
+  handle('oj:submit', (ref, language, source, verification) =>
+    trackSubmission(ref, () => oj.submit(ref, language, source, verification)));
   handle('oj:submissions', ref => oj.submissions(ref));
-  handle('oj:follow', ref => oj.follow(ref));
+  handle('oj:follow', ref => trackSubmission(ref, () => oj.follow(ref)));
   handle('oj:details', id => oj.details(id));
   handle('oj:workspace', async () => {
     idle();
@@ -175,7 +211,7 @@ function setupIPC() {
     if ((previous.classroomSync !== false) !== (value.classroomSync !== false)) {
       // Begin a fresh reporting window on resume so paused activity cannot be uploaded later.
       if (value.classroomSync !== false && oj.account()) learning.reset();
-      learningSync?.setEnabled(value.classroomSync !== false);
+      learningSync?.setEnabled(!study.condition && value.classroomSync !== false);
     }
     window.webContents.setZoomFactor(value.uiZoom/100);
     if (previous.theme !== value.theme) window.setBackgroundColor(workbenchBackground[value.theme]);
@@ -257,20 +293,46 @@ function setupIPC() {
     const connection = tutorConfig.connection();
     const opened = workspace;
     const account = oj.account();
+    const revision = accountRevision;
     const service = await getTutor().catch(() => { throw new Error('无法加载 Pi，请检查 IDE 安装。'); });
     if (request?.oj !== undefined && !request.oj?.problem) throw new Error('无效的 OJ 教学上下文。');
     const sessions = await getSessions(request?.oj?.problem);
-    if (opened !== workspace || account !== oj.account()) throw new Error('会话已切换，请重新提问。');
+    if (revision !== accountRevision || opened !== workspace || account !== oj.account()) throw new Error('会话已切换，请重新提问。');
     const problem = request.oj && oj.tutorProblem(request.oj.problem);
     const key = problem ? 'oj:' + (problem.problemId ?? ojProblemKey(problem.ref))
       : activityKey(request.activityFile ?? request.file);
-    const trace = request.editTurnId ? undefined : learning.tutor(key, request.conversationId);
-    await service.ask(request, opened, connection, sessions, event => {
+    if (request.mode === 'concept') {
+      const route = conceptRoute(request.question, request.activityFile ?? request.file, !!problem || key.startsWith('oj:'));
+      if (route === 'reject') throw new Error('请改问具体概念，或去掉 /概念 后使用常规问答或 /修改。');
+      if (route === 'chat') {
+        if (request.editTurnId) throw new Error('请新发一条题目提问。');
+        request = { id:request.id, question:request.question, conversationId:request.conversationId,
+          activityFile:request.activityFile ?? request.file, oj:request.oj && {problem:request.oj.problem},
+          mode:'chat', guidance:'explore', label: request.question };
+      }
+    }
+    const queryId = randomUUID();
+    const trace = request.mode === 'concept' || request.editTurnId ? undefined : learning.tutor(key, request.conversationId,queryId);
+    const query = observations.beginQuery(key, request.mode, queryId, !!request.runEvidenceId);
+    const summary = store.value.adaptiveTutor && request.mode !== 'concept' ? observations.profiles.summary() : '';
+    const evidence = request.runEvidenceId && opened && request.file
+      ? samples.find(caseScope(account,opened.root,request.file), request.runEvidenceId, store.value) : latestEvidence;
+    try {
+      await service.ask(request, opened, connection, sessions, event => {
+      if (event.kind === 'done') {
+        event.queryId = queryId;
+        if (event.suggestion) event.retryCaseId = query.retryCaseId;
+      }
+      query.emit(event);
       if (event.kind === 'done') trace?.reply(event.conversationId);
       if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
-    }, request?.includeEvidence === true ? latestEvidence : undefined,
+    }, request?.includeEvidence === true ? evidence : undefined,
     request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!), trace,
-    hashText(JSON.stringify([account, key, !!store.value.adaptiveTutor])));
+    hashText(JSON.stringify([account, key, !!store.value.adaptiveTutor])), { summary, flags: query.flags });
+    } catch (error) {
+      query.emit({ kind: 'error', message: '提问未完成', id: request.id });
+      throw error;
+    }
   });
   handle('tutor:cancel', async (id: string) => {
     if (typeof id === 'string') (await getTutor()).cancel(id);
@@ -298,9 +360,19 @@ function setupIPC() {
     completion.stop();
     return selected.filePaths[0];
   });
+  handle('samples:cases', (file: string, save) => {
+    if (typeof file !== 'string' || !file || file.length > 1024) throw new Error('用例必须关联文件。');
+    return samples.access(caseScope(oj.account(), current().root, file), save);
+  });
   handle('run:start', async (request: RunRequest) => {
     idle(); const w = current();
     const account = oj.account();
+    const revision = accountRevision;
+    const scope = caseScope(account, w.root, request.file);
+    if (request.cases !== undefined) {
+      if (request.caseScope !== scope) throw new Error('样例已切换，请重新载入。');
+      request.cases = checkedCases(request.cases);
+    }
     if (!store.trusted.has(w.root)) {
       const trust = await dialog.showMessageBox(window, { type: 'warning', title: '信任此工程以本地运行', message: '本地程序拥有与你相同的文件和网络访问权限。', detail: `${w.root}\n\n仅运行你编写或信任的代码。停止和超时不是安全沙箱；陌生代码应交给后续隔离判题服务。`, buttons: ['取消', '信任此工程并继续'], defaultId: 0, cancelId: 0 });
       if (trust.response !== 1) throw new Error('已取消运行，工程尚未获得信任。');
@@ -318,16 +390,24 @@ function setupIPC() {
       }));
       sourceHashes = Object.fromEntries(snapshots.filter(snapshot => snapshot !== undefined));
     }
-    if (w !== workspace) throw new Error('工程已切换，请重新编译。');
+    if (w !== workspace || revision !== accountRevision) throw new Error('工程或账号已切换，请重新编译。');
     idle();
     latestEvidence = undefined;
     capturingSample = false;
-    pendingSample = entry && sampleRun ? { id: randomUUID(), stdin: request.stdin,
+    runRevision = revision;
+    runSettings = buildKey(store.value);
+    for (const item of request.cases ?? []) samples.invalidate(scope,item.caseId);
+    batch = entry && sampleRun && request.cases ? {scope,cases:request.cases,settings:store.value,request,results:new Map()} : undefined;
+    pendingSample = entry && sampleRun && !batch ? { id: randomUUID(), stdin: request.stdin,
       expected: request.action === 'test' ? request.expected ?? '' : undefined, stdout: '', stderr: '' } : undefined;
     pendingEvidence = entry ? { file: entry.path, hash: hashText(normalizeLines(entry.content)), scope: request.mode, action: request.action, sourceHashes } : undefined;
-    if (entry && account === oj.account()) learning.beginCheck(entry.path, request);
+    if (entry && account === oj.account()) {
+      learning.beginCheck(entry.path, request);
+      observedRun = { key: activityKey(entry.path), source: entry.content, fingerprint: fingerprint(entry.path, request, store.value),
+        evidence: pendingSample?.id ?? randomUUID() };
+    }
     try { await runner.start(w, request, store.value); }
-    catch (error) { pendingEvidence = undefined; pendingSample = undefined; learning.cancelCheck(); throw error; }
+    catch (error) { batch = undefined; observedRun = undefined; pendingEvidence = undefined; pendingSample = undefined; learning.cancelCheck(); throw error; }
     await store.event('run.start', `${request.action} / ${request.mode}`, request.file);
   });
   handle('run:stdin', (text: string, end: boolean) => runner.input(text, end === true));
@@ -348,6 +428,34 @@ function setupIPC() {
     void store.event('debug.locate-crash', `${frame.file}:${frame.line}`, frame.file).catch(() => {});
     return { frame, failure };
   });
+  handle('learning:profile', async (action, id) => {
+    const revision = accountRevision;
+    if (action === 'clear') {
+      const choice = await dialog.showMessageBox(window, { message: '重置当前身份的学习画像？', detail: '保留对话、活动日志和同步队列。', buttons: ['取消','重置画像'], cancelId: 0 });
+      if (choice.response === 1 && revision === accountRevision) {
+        observations.reset();
+        observations.profiles.clear();
+        return { ...observations.profiles.data, cleared: true };
+      }
+    } else if (action === 'dismiss' || action === 'restore') observations.profiles.dismiss(id, action === 'dismiss');
+    return observations.profiles.data;
+  });
+  ipcMain.on('learning:task', (event, file) => {
+    if (validSender(event) && typeof file === 'string' && file) observations.switchTask(activityKey(file));
+  });
+  ipcMain.on('learning:patch', (event, queryId, undo) => {
+    if (validSender(event) && typeof queryId === 'string' && typeof undo === 'boolean') observations.patch(queryId, undo);
+  });
+  handle('study:manage', async (action?: string) => {
+    if (action === 'export') {
+      const result = await dialog.showSaveDialog(window, { title: '导出本地研究日志', defaultPath: 'study-events.jsonl' });
+      if (!result.canceled && result.filePath) await study.exportTo(result.filePath);
+    } else if (action === 'clear') {
+      const result = await dialog.showMessageBox(window, { message: '清除本机全部研究日志？此操作无法撤销。', buttons: ['取消', '清除'], cancelId: 0 });
+      if (result.response === 1) { observations.reset(); study.clear(); }
+    }
+    return study.condition ?? '';
+  });
   handle('events:list', () => store.events(200));
   handle('events:sync-status', () => learningSync?.status(oj.account()) ??
     { available: false, signedIn: Boolean(oj.account()), pending: 0, retrying: false });
@@ -359,6 +467,7 @@ function setupIPC() {
     });
     if (choice.response !== 1) return false;
     learning.reset();
+    observations.reset();
     await store.clearEvents();
     return true;
   });
@@ -372,6 +481,7 @@ function setupIPC() {
     if (!validSender(event) || workspace?.root !== root ||
         typeof file !== 'string' || !/\.(c|cpp|cc|cxx|h|hpp)$/i.test(file) ||
         ![inserted, deleted].every(n => Number.isSafeInteger(n) && n >= 0) || !(inserted || deleted)) return;
+    observations.action(activityKey(file), 'edit');
     learning.edit(file, inserted, deleted);
   });
 }
@@ -391,7 +501,7 @@ function menu() {
       { label: '调试运行', accelerator: 'F5', registerAccelerator: false, click: () => command('debug') },
       { label: '定位崩溃', accelerator: 'Shift+F5', registerAccelerator: false, click: () => command('locate-crash') },
       { label: '普通运行', accelerator: 'Ctrl+F5', registerAccelerator: false, click: () => command('run') },
-      { label: '编译', accelerator: 'F7', click: () => command('build') },
+      { label: '编译', accelerator: 'F7', registerAccelerator: false, click: () => command('build') },
       { label: '停止运行', accelerator: 'Ctrl+Shift+F5', registerAccelerator: false, click: () => command('stop') },
       { type: 'separator' },
       { label: '查看运行结果', click: () => command('run-details') },
@@ -404,7 +514,13 @@ app.whenReady().then(async () => {
     if (window && !window.isDestroyed()) window.webContents.send('learning:updated');
   });
   await store.load();
-  try { learningSync = new LearningSync(path.join(store.root, 'learning-outbox.sqlite'), learningTestEndpoint, store.value.classroomSync !== false); }
+  samples = new SampleCases(store.root);
+  study = new StudyLog(store.root, app.commandLine.getSwitchValue('study-condition'));
+  observations = new Observations(new Profiles(store.root, () => {
+    if (window && !window.isDestroyed()) window.webContents.send('learning:updated');
+  }), study);
+  setInterval(() => observations.expire(), 1000).unref();
+  try { learningSync = new LearningSync(path.join(store.root, 'learning-outbox.sqlite'), learningTestEndpoint, !study.condition && store.value.classroomSync !== false); }
   catch { console.warn('无法打开学习同步队列'); }
   learning = new LearningSession(() => store.value, recordLearning, learningSync);
   tutorConfig = new TutorConfigStore(path.join(store.root, 'tutor-config.json'));
@@ -420,7 +536,48 @@ app.whenReady().then(async () => {
     webPreferences: { zoomFactor: store.value.uiZoom / 100, preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true },
   });
   runner = new RunnerHost(path.join(app.getPath('userData'), 'builds'), event => {
+    if (runRevision !== accountRevision) {
+      if (event.kind === 'done' && !window.isDestroyed()) {
+        window.webContents.send('run:event', {kind:'done', verdict:'stopped'});
+      }
+      return;
+    }
+    if (batch && pendingEvidence && event.kind === 'case' && event.caseId) {
+      const item = batch.cases.find(c => c.caseId === event.caseId);
+      if (!item) return;
+      const {input:stdin, expected, compareExpected} = item;
+      const {stdout='',stderr=''} = event;
+      event.sampleTooLarge = Buffer.byteLength(stdin)>8192 || [compareExpected ? expected : '',stdout,stderr].some(s=>s.length>4096);
+      const sample = event.sampleTooLarge || event.verdict === 'stopped' ? undefined :
+        {id:randomUUID(),stdin,expected:compareExpected?expected:undefined,stdout,stderr};
+      const data: TutorEvidence = {...pendingEvidence,action:compareExpected?'test':'run',sample,
+        verdict:event.verdict,exitCode:event.exitCode,runtimeFailure:event.runtimeFailure,diagnostics:event.diagnostics??[]};
+      batch.results.set(item.caseId,data);
+      samples.remember(batch.scope,item.caseId,buildKey(batch.settings),data);
+      event.runEvidenceId = sample?.id;
+    }
+    let observation = event;
+    if (batch && event.kind === 'done' && event.caseId && observedRun && event.verdict !== 'stopped') {
+      // The batch result describes the first failure. Track a previous repair against its own case.
+      const {request, settings, results} = batch;
+      const signature = (item:SampleCase) => fingerprint(request.file, {...request,cases:[item]},settings);
+      const previous = observations.activeFingerprint;
+      const item = (previous && batch.cases.find(c => results.has(c.caseId) && signature(c) === previous))
+        || batch.cases.find(c => c.caseId === event.caseId);
+      if (item) {
+        const result = results.get(item.caseId);
+        observedRun.fingerprint = signature(item);
+        observedRun.evidence = result?.sample?.id ?? observedRun.evidence;
+        if (result) observation = {...event, caseId:item.caseId, verdict:result.verdict, runtimeFailure:result.runtimeFailure};
+      }
+    }
     learning.onRun(event);
+    if (observedRun && event.phase === 'compiling') observations.action(observedRun.key, 'check');
+    if (observedRun && event.kind === 'done') {
+      const {key, source, evidence, fingerprint} = observedRun;
+      observations.check(key, fingerprint, evidence, source, observation);
+      observedRun = undefined;
+    }
     // Exclude compiler messages and interactive console input. Only the opaque ID crosses IPC.
     if (pendingSample && event.kind === 'phase' && event.phase === 'running') capturingSample = true;
     if (pendingSample && capturingSample && event.kind === 'output' && (event.stream === 'stdout' || event.stream === 'stderr')) {
@@ -432,12 +589,20 @@ app.whenReady().then(async () => {
         const { stdin, expected, stdout, stderr } = pendingSample;
         if (Buffer.byteLength(stdin) > 8192 || [expected ?? '', stdout, stderr].some(value => value.length > 4096)) {
           event.sampleTooLarge = true;
-        } else event.sampleId = pendingSample.id;
+        } else event.runEvidenceId = pendingSample.id;
       }
       if (pendingEvidence) latestEvidence = {
-        sample: event.sampleId ? pendingSample : undefined,
+        sample: event.runEvidenceId ? pendingSample : undefined,
         ...pendingEvidence, diagnostics: event.diagnostics ?? [], verdict: event.verdict, exitCode: event.exitCode, runtimeFailure: event.runtimeFailure,
       };
+      if (!batch && latestEvidence?.sample && workspace) {
+        samples.remember(caseScope(oj.account(),workspace.root,latestEvidence.file),'single',runSettings,latestEvidence);
+      }
+      if (batch && event.caseId && latestEvidence) {
+        const selected = batch.results.get(event.caseId);
+        if (selected) latestEvidence = {...selected,diagnostics:event.diagnostics??[]};
+      }
+      batch = undefined;
       pendingSample = undefined;
       capturingSample = false;
       if (latestEvidence?.runtimeFailure?.kind === 'signal') lastCrashEvidence = latestEvidence;
@@ -450,7 +615,7 @@ app.whenReady().then(async () => {
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   window.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) { tutor?.cancel(); learning.reset(); }
+    if (details.isMainFrame && !details.isSameDocument) { tutor?.cancel(); learning.reset(); observations.reset(); }
   });
   window.webContents.session.setPermissionRequestHandler((_wc,_permission,callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -473,5 +638,5 @@ app.whenReady().then(async () => {
   window.show();
 });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { learningSync?.close(); });
+app.on('will-quit', () => { observations?.reset(); learningSync?.close(); });
 app.on('before-quit', () => { completion?.stop(); tutor?.cancel(); });

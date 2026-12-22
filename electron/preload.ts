@@ -19,6 +19,11 @@ const api: DesktopAPI = {
     details: id => invoke('oj:details', id),
   },
   openOjWorkspace: () => invoke('oj:workspace'),
+  profile: (action, id) => invoke('learning:profile', action, id),
+  trackTask: file => ipcRenderer.send('learning:task', file),
+  patch: (id, undo) => ipcRenderer.send('learning:patch', id, undo),
+  cases: (file,save) => invoke('samples:cases',file,save),
+  study: action => invoke('study:manage', action),
   bootstrap: () => invoke('app:bootstrap'), openWorkspace: recent => invoke('workspace:open', recent),
   openMenu: (label, left, bottom) => invoke('app:menu', label, left, bottom),
   completion: request=>invoke('completion:request',request), completionStatus:()=>invoke('completion:status'), browseClangd:()=>invoke('completion:browse'),
@@ -55,6 +60,11 @@ const api: DesktopAPI = {
     const updated = () => listener();
     ipcRenderer.on('learning:updated', updated);
     return () => ipcRenderer.removeListener('learning:updated', updated);
+  },
+  onAccountChanged: listener => {
+    const notify = (_: unknown, account: string | null) => listener(account);
+    ipcRenderer.on('oj:account-changed', notify);
+    return () => ipcRenderer.removeListener('oj:account-changed', notify);
   },
   onRun: listener => { const wrapped = (_: unknown, e: RunEvent) => listener(e); ipcRenderer.on('run:event', wrapped); return () => ipcRenderer.removeListener('run:event', wrapped); },
   onCommand: listener => { const wrapped = (_: unknown, command: string) => listener(command); ipcRenderer.on('app:command', wrapped); return () => ipcRenderer.removeListener('app:command', wrapped); },

@@ -168,3 +168,25 @@ test('sample run with empty input closes stdin and preserves stdout/stderr separ
   await f.runner.start(f.ws,{...request,file:'main.c',execution:'capture',closeInput:true,stdin:''},defaults);
   const result=await f.done;assert.equal(result.verdict,'runtime-error');assert.equal(result.exitCode,7);assert.equal(allOutput(f.events),'');assert.ok(allOutput(f.events,'stderr').includes('no input'));assert.equal(f.events.some(e=>e.kind==='console'),false);
 });
+
+test('batch compiles once, preserves the first mismatch and distinguishes empty expected from no comparison', {timeout:90000},async t=>{
+  const f=await fixture(t,{'a.c':'#include <stdio.h>\nint main(void){int n;scanf("%d",&n);if(n)printf("%d",n);return 0;}'});
+  const cases=['2','0','9'].map((input,i)=>({caseId:'case'+i,name:'case',input,expected:'',compareExpected:i<2,origin:{kind:'manual' as const}}));
+  await f.runner.start(f.ws,{...request,file:'a.c',execution:'capture',closeInput:true,action:'test',cases},defaults);
+  const done=await f.done;
+  assert.equal(done.verdict,'wrong-answer');
+  assert.equal(done.caseId,'case0');
+  assert.equal(f.events.filter(e=>e.phase==='compiling').length,1);
+  assert.deepEqual(f.events.filter(e=>e.kind==='case').map(e=>e.verdict),['wrong-answer','passed','finished']);
+});
+
+test('stopping a batch cancels the current process and leaves later cases unrun',{timeout:90000},async t=>{
+  const f=await fixture(t,{'a.c':'int main(void){for(;;){} }'},(event,runner)=>{
+    if(event.phase==='running') void runner.stop();
+  });
+  const cases=['1','2','3'].map(caseId=>({caseId,name:caseId,input:'',expected:'',compareExpected:true,origin:{kind:'manual' as const}}));
+  await f.runner.start(f.ws,{...request,file:'a.c',execution:'capture',closeInput:true,action:'test',cases},defaults);
+  assert.equal((await f.done).verdict,'stopped');
+  assert.deepEqual(f.events.filter(e=>e.phase==='starting').map(e=>e.caseId),['1']);
+  assert.equal(f.events.some(e=>e.verdict==='passed'),false);
+});

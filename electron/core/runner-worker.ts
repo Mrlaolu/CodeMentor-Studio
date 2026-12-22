@@ -9,8 +9,9 @@ process.on('message', async (message: { type: string; root: string; buildRoot: s
     if (message.type === 'start') {
       const workspace = await Workspace.open(message.root, message.buildRoot);
       runner = new Runner(message.buildRoot, event => {
-        process.send?.({ type: 'event', event });
-        if (event.kind === 'done') process.disconnect?.();
+        if (event.kind === 'done') {
+          process.send?.({type:'event',event}, undefined, undefined, () => { if (process.connected) process.disconnect?.(); });
+        } else process.send?.({type:'event',event});
       },message.consoleRunner);
       await runner.start(workspace, message.request, message.settings);
       process.send?.({ type: 'accepted' });

@@ -5,7 +5,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { CompilerInfo, Diagnostic, RunEvent, RunRequest, RuntimeFailure, Settings } from '../../shared/types';
 import { processFailure } from './runtime';
 import type { Workspace } from './workspace';
-import { normalizeOutput } from '../../shared/sample';
+import { checkedCases, normalizeOutput } from '../../shared/sample';
 export { normalizeOutput } from '../../shared/sample';
 
 export function parseDiagnostics(text: string, root: string): Diagnostic[] {
@@ -81,6 +81,10 @@ export class Runner {
   async start(workspace: Workspace, request: RunRequest, settings: Settings) {
     if (this.active) throw new Error('已有编译或运行任务，请先停止。');
     if (!['file', 'project'].includes(request.mode) || !['build', 'run', 'test', 'debug'].includes(request.action) || typeof request.stdin !== 'string' || request.stdin.length > 65536 || (request.expected !== undefined && (typeof request.expected !== 'string' || request.expected.length > 65536))) throw new Error('无效的运行参数（输入上限 64 KB）。');
+    if (request.cases !== undefined) {
+      if (request.execution !== 'capture' || !request.closeInput || !['test','run'].includes(request.action)) throw new Error('多组用例仅支持样例测试。');
+      request.cases = checkedCases(request.cases);
+    }
     if(request.execution!==undefined&&!['console','capture'].includes(request.execution))throw new Error('未知的运行方式。');
     if(request.closeInput!==undefined&&typeof request.closeInput!=='boolean')throw new Error('输入流设置无效。');
     if (request.execution === 'console' && request.action !== 'run' && request.action !== 'debug') throw new Error('样例测试使用独立的输入和输出面板。');
@@ -117,6 +121,7 @@ export class Runner {
     let verdict: RunEvent['verdict'] = 'runtime-error';
     let exitCode: number | null = null;
     let runtimeFailure: RuntimeFailure | undefined;
+    let caseId: string | undefined;
     let debugDuration: number | undefined;
     try {
       this.emit({ kind: 'phase', phase: 'compiling' });
@@ -124,13 +129,37 @@ export class Runner {
       this.emit({ kind: 'output', stream: 'system', text: `[编译] ${path.basename(compilerPath)} · ${sources.length} 个源文件 · ${standard}\n` });
       const args = ['-std=' + standard, '-Wall', '-Wextra', '-g', '-O0', '-fdiagnostics-color=never', '-finput-charset=UTF-8', '-fexec-charset=UTF-8', '-I', workspace.root, ...sources, '-o', executable];
       const env = { ...process.env, PATH: path.dirname(compilerPath) + path.delimiter + process.env.PATH, LC_ALL: 'C', LANG: 'C' };
-      const compiled = await this.process(compilerPath, args, workspace.root, env, 30000, '', true, true);
+      const compiled = await this.process(compilerPath, args, workspace.root, env, 45000, '', true, true);
       diagnostics = parseDiagnostics(compiled.stderr, workspace.root);
       if(compiled.code!==0&&!diagnostics.length&&!this.stopReason)diagnostics.push({file:'',line:0,column:0,severity:'error',message:compiled.stderr.trim()||`编译器异常退出（${compiled.code ?? '未知退出码'}），请查看编译日志。`});
       exitCode = compiled.code;
       if (this.stopReason) verdict = this.stopReason;
       else if (compiled.code !== 0) verdict = 'compile-error';
       else if (request.action === 'build') verdict = 'built';
+      else if (request.cases) {
+        // Preserve the first failure even when later cases pass. Run each in a new process.
+        let selected: RunEvent | undefined;
+        for (const item of request.cases) {
+          if (this.stopReason) break;
+          caseId = item.caseId;
+          this.emit({kind:'phase',phase:'starting',diagnostics,caseId});
+          const output = await this.process(executable, [], workspace.root, env, settings.timeoutMs, item.input, true);
+          await this.stopPromise;
+          const result: RunEvent = {kind:'case', caseId, diagnostics, stdout:output.stdout, stderr:output.stderr, exitCode:output.code,
+            verdict:this.stopReason ?? (output.code !== 0 ? 'runtime-error' : !item.compareExpected ? 'finished'
+              : normalizeOutput(output.stdout) === normalizeOutput(item.expected) ? 'passed' : 'wrong-answer')};
+          if (result.verdict === 'runtime-error') result.runtimeFailure = processFailure(output.code, 'process');
+          this.emit(result);
+          if (result.verdict === 'stopped') { selected = result; break; }
+          if (!selected || (['passed','finished'].includes(selected.verdict!) && result.verdict !== 'passed')) selected = result;
+          this.stopReason = undefined;
+          this.stopPromise = undefined;
+        }
+        caseId = selected?.caseId;
+        verdict = selected?.verdict ?? 'stopped';
+        exitCode = selected?.exitCode ?? null;
+        runtimeFailure = selected?.runtimeFailure;
+      }
       else {
         exitCode = null;
         this.emit({ kind: 'phase', phase: 'starting', diagnostics });
@@ -169,7 +198,7 @@ export class Runner {
       this.active = false;
       this.child = null;
       this.consoleChild = null;
-      this.emit({ kind: 'done', verdict, exitCode, diagnostics, runtimeFailure, durationMs: debugDuration ?? Date.now() - start });
+      this.emit({ kind: 'done', caseId, verdict, exitCode, diagnostics, runtimeFailure, durationMs: debugDuration ?? Date.now() - start });
     }
   }
   private externalConsole(executable:string,cwd:string,env:NodeJS.ProcessEnv,file:string):Promise<{code:number|null;stdout:string;stderr:string}> {
