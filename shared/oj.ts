@@ -67,7 +67,7 @@ export interface OjSubmission {
   hasDetails: boolean;
 }
 
-export const ojVerdict = (row: OjSubmission) => row.verdict.replace(/^\s*\*\s*/, '').replace(/-\d+$/, '');
+export const ojVerdict = (row: Pick<OjSubmission, 'verdict'>) => row.verdict.replace(/^\s*\*\s*/, '').replace(/-\d+$/, '');
 
 export interface OjLanguage {
   id: string;

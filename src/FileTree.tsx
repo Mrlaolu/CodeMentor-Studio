@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { ChevronDown, ChevronRight, FileCode2, Folder } from 'lucide-react';
+import { isHeaderFile } from '../shared/files';
 import type { FileEntry } from '../shared/types';
 
 function visibleRows(entries: FileEntry[], collapsed: Set<string>, depth = 0) {
@@ -13,7 +14,7 @@ function visibleRows(entries: FileEntry[], collapsed: Set<string>, depth = 0) {
   return rows;
 }
 
-export default function FileTree({ entries, active, selected, filtered, onOpen, onSelect, onMenu, onCopy, onPaste, onDelete }: {
+interface FileTreeProps {
   entries: FileEntry[];
   active: string;
   selected: string[];
@@ -24,13 +25,26 @@ export default function FileTree({ entries, active, selected, filtered, onOpen, 
   onCopy: () => void;
   onPaste: (entry?: FileEntry) => void;
   onDelete: () => void;
-}) {
-  const [collapsed, setCollapsed] = useState(new Set<string>());
+}
+
+export default function FileTree({
+  entries,
+  active,
+  selected,
+  filtered,
+  onOpen,
+  onSelect,
+  onMenu,
+  onCopy,
+  onPaste,
+  onDelete,
+}: FileTreeProps) {
+  const [collapsed, setCollapsed] = useState(() => new Set<string>());
   const rows = useMemo(() => visibleRows(entries, collapsed), [entries, collapsed]);
-  const selection = new Set(selected);
+  const selection = useMemo(() => new Set(selected), [selected]);
   const anchor = useRef('');
 
-  function click(event: MouseEvent, entry: FileEntry, index: number) {
+  function handleClick(event: MouseEvent, entry: FileEntry, index: number) {
     const additive = event.ctrlKey || event.metaKey;
     if (event.shiftKey) {
       const start = selection.has(anchor.current) ? anchor.current : selected[0];
@@ -50,42 +64,79 @@ export default function FileTree({ entries, active, selected, filtered, onOpen, 
     onSelect([entry.path]);
     if (event.shiftKey) return;
     if (!entry.directory) return onOpen(entry.path);
+
     const next = new Set(collapsed);
     if (!next.delete(entry.path)) next.add(entry.path);
     setCollapsed(next);
   }
 
-  function keyDown(event: KeyboardEvent) {
+  function handleKeyDown(event: KeyboardEvent) {
     if (event.altKey || event.shiftKey) return;
     const key = event.key.toLowerCase();
     if (event.ctrlKey || event.metaKey) {
       if (key === 'a') {
         anchor.current = rows[0]?.entry.path ?? '';
         onSelect(rows.map(row => row.entry.path));
-      } else if (key === 'c' && selected.length) onCopy();
-      else if (key === 'v') onPaste(rows.find(row => row.entry.path === selected[0])?.entry);
-      else return;
-    } else if (key === 'escape') onSelect([]);
-    else if (key === 'delete' && selected.length) {
+      } else if (key === 'c' && selected.length) {
+        onCopy();
+      } else if (key === 'v') {
+        onPaste(rows.find(row => row.entry.path === selected[0])?.entry);
+      } else {
+        return;
+      }
+    } else if (key === 'escape') {
+      onSelect([]);
+    } else if (key === 'delete' && selected.length) {
       if (!event.repeat) onDelete();
-    } else return;
+    } else {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
   }
 
-  return <div className="file-tree" tabIndex={0} role="group" aria-label="工程文件列表" onKeyDown={keyDown}
-    onClick={event => { if (event.target === event.currentTarget) onSelect([]); }}
-    onContextMenu={event => onMenu(event)}>
-    {rows.map(({ entry, depth }, index) =>
-      <button key={entry.path} className={`tree-row ${selection.has(entry.path) ? 'selected' : ''} ${active === entry.path ? 'active' : ''}`}
-        style={{ paddingLeft: 12 + depth * 15 }} title={entry.path} aria-haspopup="menu"
-        aria-pressed={selection.has(entry.path)} aria-expanded={entry.directory ? !collapsed.has(entry.path) : undefined}
-        onContextMenu={event => onMenu(event, entry)}
-        onClick={event => click(event, entry, index)}>
-        {entry.directory ? <>{collapsed.has(entry.path) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<Folder size={15} className="folder-icon" /></>
-          : <><span className="tree-spacer" /><FileCode2 size={15} className={/\.h(pp)?$/.test(entry.name) ? 'header-icon' : 'code-icon'} /></>}
-        <span>{entry.name}</span>
-      </button>)}
-    {!rows.length && <p className="empty-note">{filtered ? '没有匹配的文件' : '工程还是空的，创建第一个源文件。'}</p>}
-  </div>;
+  return (
+    <div
+      className="file-tree"
+      tabIndex={0}
+      role="group"
+      aria-label="工程文件列表"
+      onKeyDown={handleKeyDown}
+      onClick={event => {
+        if (event.target === event.currentTarget) onSelect([]);
+      }}
+      onContextMenu={event => onMenu(event)}
+    >
+      {rows.map(({ entry, depth }, index) => (
+        <button
+          type="button"
+          key={entry.path}
+          className={`tree-row ${selection.has(entry.path) ? 'selected' : ''} ${active === entry.path ? 'active' : ''}`}
+          style={{ paddingLeft: 12 + depth * 15 }}
+          title={entry.path}
+          aria-haspopup="menu"
+          aria-pressed={selection.has(entry.path)}
+          aria-expanded={entry.directory ? !collapsed.has(entry.path) : undefined}
+          onContextMenu={event => onMenu(event, entry)}
+          onClick={event => handleClick(event, entry, index)}
+        >
+          {entry.directory ? (
+            <>
+              {collapsed.has(entry.path) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              <Folder size={15} className="folder-icon" />
+            </>
+          ) : (
+            <>
+              <span className="tree-spacer" />
+              <FileCode2 size={15} className={isHeaderFile(entry.name) ? 'header-icon' : 'code-icon'} />
+            </>
+          )}
+          <span>{entry.name}</span>
+        </button>
+      ))}
+      {!rows.length && (
+        <p className="empty-note">{filtered ? '没有匹配的文件' : '工程还是空的，创建第一个源文件。'}</p>
+      )}
+    </div>
+  );
 }
