@@ -19,6 +19,7 @@ const api: DesktopAPI = {
     details: id => invoke('oj:details', id),
   },
   openOjWorkspace: () => invoke('oj:workspace'),
+  setLearnerLevel: level => invoke('learning:level', level),
   profile: (action, id) => invoke('learning:profile', action, id),
   trackTask: file => ipcRenderer.send('learning:task', file),
   patch: (id, undo) => ipcRenderer.send('learning:patch', id, undo),
@@ -35,6 +36,7 @@ const api: DesktopAPI = {
   tutorOpen: (id, problem) => invoke('tutor:open', id, problem),
   tutorArchive: problem => invoke('tutor:archive', problem),
   tutorArchiveOpen: (item, problem) => invoke('tutor:archive-open', item, problem),
+  tutorArchiveResume: (item, problem, fileId) => invoke('tutor:archive-resume', item, problem, fileId),
   tutorClear: (id, problem) => invoke('tutor:clear', id, problem),
   onTutor: listener => {
     const wrapped = (_: unknown, event: TutorEvent) => listener(event);

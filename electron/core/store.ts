@@ -5,7 +5,7 @@ import type { LearningRecord } from '../../shared/learning';
 import { validLearningRecord } from '../../shared/learning-upload';
 import { compilerMinHeight, panelMin, panelMax } from '../../shared/panels';
 
-export const defaults: Settings = { compilerCpp: '', compilerC: '', gdbPath: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+export const defaults: Settings = { adaptiveTutor: true, classroomSync: true, compilerCpp: '', compilerC: '', gdbPath: '', autoSave: true, fontSize: 14, uiZoom:100, uiFontSize:13, completionEnabled:true, clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 function parseEvent(line: string): LearningEvent | undefined {
   let row;
   try { row = JSON.parse(line); }

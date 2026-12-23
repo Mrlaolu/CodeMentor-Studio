@@ -243,7 +243,7 @@ test('partial and malformed JSONL rows do not hide earlier events or swallow the
 
 test('damaged settings are preserved for recovery and defaults still load', async t => {
   const { root } = await fixture(t); await fs.writeFile(path.join(root,'settings.json'), '{broken'); const store = new Store(root); await store.load();
-  assert.equal(store.value.fontSize,14); assert.ok((await fs.readdir(root)).some(f=>f.startsWith('settings-recovery-')));
+  assert.equal(store.value.fontSize,14); assert.equal(store.value.adaptiveTutor,true); assert.equal(store.value.classroomSync,true); assert.ok((await fs.readdir(root)).some(f=>f.startsWith('settings-recovery-')));
 });
 test('local learning metadata can be listed and deleted', async t => {
   const { root } = await fixture(t); const store = new Store(path.join(root,'events')); await store.load();

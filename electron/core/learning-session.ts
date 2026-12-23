@@ -87,7 +87,7 @@ export class LearningSession {
   }
 
   tutor(key: string, conversationId?: string, queryId?:string) {
-    const includeInPrompt = Boolean(this.settings().adaptiveTutor);
+    const includeInPrompt = this.settings().adaptiveTutor !== false;
     if (!includeInPrompt && (!this.account || this.settings().classroomSync === false)) return;
     const task = this.task(key);
     // An upload or reply can arrive after logout, workspace change or session expiry.

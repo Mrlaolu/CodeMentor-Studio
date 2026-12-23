@@ -14,6 +14,7 @@ function ask(label: string, question: string, guidance: TutorGuidance = 'explore
 
 const predict = ask('预测变量', '挑一个关键变量，给我一个小输入，让我猜它下一步的值。');
 const boundary = ask('找边界', '从一个容易忽略的限制出发，问我怎样构造刚好碰到它的输入。');
+const explain = ask('直接讲这一步', '我还没听懂，请直接讲这一步，用一个通用的小例子说明。', 'respond');
 const smaller = ask('再拆小一步', '这一步我还不确定。能换个更小的例子，只问我其中一步吗？', 'respond');
 export const verify = ask('验证猜想', '用当前代码或一个小例子验证刚才的判断。若有差异，先让我找出从哪一步开始不同。', 'verify');
 export const compareOutput = { ...ask('核对输出', '请对照这组样例，带我找出预期和实际输出第一次不同的地方。'), previewSample: true };
@@ -52,9 +53,16 @@ export function starters(context: {
 }
 
 export function followups(turn: TutorTurn): TutorPrompt[] {
+  if (turn.posture === 'DIAGNOSE') {
+    return turn.choices?.length === 2 ? turn.choices.map(choice => ask(choice, choice, 'respond')) : [
+      ask('读入写法', '我不懂怎么用 scanf 读入数据', 'respond'),
+      ask('题目要求', '我想先理清这道题的输入输出要求', 'respond'),
+    ];
+  }
   if (turn.choices?.length === 2) return [
     ...turn.choices.map(choice => ask(choice, '我猜是“' + choice + '”。', 'respond')),
     ask('还不确定', '我还不确定。能给我一条更小的线索，再让我猜一次吗？', 'respond'),
+    ...(turn.posture === 'SOCRATIC_GUIDE' ? [explain] : []),
   ];
   switch (turn.stage) {
     case 'CONSOLIDATE': return reflect;
@@ -65,8 +73,8 @@ export function followups(turn: TutorTurn): TutorPrompt[] {
     ];
     case 'L2_EVIDENCE': return [
       ask('找分歧', '沿用刚才的证据，只问我哪一步和预期不同，不要再运行。', 'respond'),
-      smaller, boundary,
+      smaller, explain, boundary,
     ];
-    default: return [smaller, ask('换个例子', '换一组更简单的数据，让我先推演第一步。'), verify];
+    default: return [smaller, ...(turn.posture === 'SOCRATIC_GUIDE' ? [explain] : []), ask('换个例子', '换一组更简单的数据，让我先推演第一步。'), verify];
   }
 }

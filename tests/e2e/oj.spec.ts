@@ -243,6 +243,9 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     expect(modelRequests[1][0].content).toContain('gcc -std=c11');
     expect(judgedContext.code).toBeUndefined();
     expect(judgedContext.codeRef).toBe('previous');
+    expect(judgedContext.oj?.problem).toMatchObject({ problemRef:'previous', problemId:1000 });
+    expect(judgedContext.oj?.problem.statement).toBeUndefined();
+    expect(judgedContext.oj?.problem.samples).toBeUndefined();
     expect(modelRequests[1][1]).toEqual(modelRequests[0][1]);
     expect(judgedContext).toMatchObject({
       oj: { problem: { ref: { contestId: 502, index: 0 } },
@@ -309,6 +312,7 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
     await expect(attachment).toHaveCount(0);
     await expect(history).toHaveCount(0);
     expect(await page.evaluate(item => window.desktop.tutorArchiveOpen(item), { id, scopeKey })).toMatchObject({ ok: false });
+    expect(await page.evaluate(item => window.desktop.tutorArchiveResume(item, {contestId:502, index:0}), {id,scopeKey})).toMatchObject({ok:false});
     await fs.unlink(path.join(data, 'tutor-sessions', scopeKey, 'scope.json'));
     const anonymous = await page.evaluate(async id => {
       const ref = { contestId: 502, index: 0 };
@@ -316,6 +320,17 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
       return { problem, history: await window.desktop.tutorHistory(ref), open: await window.desktop.tutorOpen(id, ref) };
     }, exerciseChat);
     expect(anonymous).toMatchObject({ problem: { ok: true }, history: { ok: true, value: [] }, open: { ok: false } });
+    // A conversation started from oj-1000.c before login should still be usable after login.
+    await tutor.getByRole('button', { name: '是这道题' }).click();
+    await tutor.getByLabel('向教学 AI 提问').fill('未登录时的问题');
+    await tutor.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('已收到教学上下文。');
+    const guest = await page.evaluate(async () => {
+      const archive = await window.desktop.tutorArchive();
+      if (!archive.ok) throw new Error(archive.error);
+      const { id, scopeKey } = archive.value.find(item => item.problemKey === 'p1000')!;
+      return { id, scopeKey };
+    });
     const restored = await page.evaluate(async ({ account, secret, id }) => {
       const ref = { contestId: 502, index: 0 };
       const login = await window.desktop.oj.login(account, secret);
@@ -328,6 +343,47 @@ test('OJ submits the editor buffer and sends only the selected problem and own v
       archive: { ok: true, value: expect.arrayContaining([expect.objectContaining({ id: exerciseChat })]) },
       open: { ok: true, value: { turns: [expect.anything(), expect.objectContaining({ choices: ['编译阶段', '运行阶段'] }),
         expect.objectContaining({ question: '我猜是“编译阶段”。' })] } } });
+    const resume = (copyFromGuest: boolean, problemId: number, fileId: number) =>
+      page.evaluate(({guest,copyFromGuest,problemId,fileId}) =>
+        window.desktop.tutorArchiveResume({...guest,copyFromGuest}, {id:problemId}, fileId),
+      {guest,copyFromGuest,problemId,fileId});
+    expect(await resume(false,1000,1000)).toMatchObject({ok:false});
+    expect(await resume(true,1001,1001)).toMatchObject({ok:false});
+    expect(await resume(true,1000,1001)).toMatchObject({ok:false,error:expect.stringContaining('#1001')});
+    await tutor.getByRole('button',{name:'历史对话'}).click();
+    await tutor.getByRole('button',{name:/未登录时的问题.*未登录时/}).click();
+    await tutor.getByRole('button',{name:'复制到当前账号并继续'}).click();
+    await expect(attachment).toBeChecked();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('未登录时的问题');
+    expect(modelRequests).toHaveLength(5);
+    await tutor.getByLabel('向教学 AI 提问').fill('继续上次的问题');
+    await tutor.getByRole('button',{name:'发送',exact:true}).click();
+    await expect(tutor.getByLabel('AI 对话').getByText('已收到教学上下文。')).toHaveCount(2);
+    expect(JSON.stringify(modelRequests[5])).toContain('未登录时的问题');
+    expect(readContext(5).oj?.problem).toMatchObject({ref:{id:1000},statement:expect.stringContaining('Compute a + b.')});
+    expect(readContext(5).oj?.submission).toBeUndefined();
+    const copy = await page.evaluate(async guest => ({
+      original: await window.desktop.tutorArchiveOpen(guest),
+      current: await window.desktop.tutorHistory({id:1000}),
+    }),guest);
+    expect(copy.original).toMatchObject({ok:true,value:{active:false,conversation:{id:guest.id,turns:[expect.anything()]}}});
+    expect(copy.current).toMatchObject({ok:true,value:[{id:expect.not.stringMatching(guest.id)}]});
+    // Switch from a public problem to a saved contest chat without clicking “问 AI”.
+    await tutor.getByRole('button',{name:'历史对话'}).click();
+    await tutor.getByRole('button',{name:/竞赛 #502 A/}).click();
+    await tutor.getByRole('button',{name:'检查当前位置并继续'}).click();
+    await expect(attachment).toBeChecked();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('我猜是“编译阶段”。');
+    await expect(tutor.getByLabel('向教学 AI 提问')).toBeEditable();
+    await page.evaluate(() => window.desktop.oj.logout());
+    // The original guest chat is still usable without any confirmed draft or current OJ login.
+    await tutor.getByRole('button',{name:'历史对话'}).click();
+    await tutor.getByRole('button',{name:/未登录时的问题/}).click();
+    await tutor.getByRole('button',{name:'检查当前位置并继续'}).click();
+    await expect(attachment).toBeChecked();
+    await expect(tutor.getByLabel('AI 对话')).toContainText('未登录时的问题');
+    await expect(tutor.getByLabel('AI 对话')).not.toContainText('继续上次的问题');
+    expect(modelRequests).toHaveLength(6);
   } finally {
     if (app) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {});

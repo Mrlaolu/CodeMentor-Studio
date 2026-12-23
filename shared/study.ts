@@ -5,10 +5,12 @@ export type FixAttribution = 'unassisted' | 'hint-guided' | 'patch-assisted' | '
 type QueryLink = { queryId: string; episodeId?: string };
 export type StudyEvent =
   | QueryLink & { type: 'study.query'; behaviorIncluded: boolean; profileIncluded: boolean; tutorMode: TutorMode;
-      stage?: TutorStage; hasLocalSample: boolean; profileRuleVersion: number; replyStatus: 'done' | 'error' | 'cancelled';
+      rewriteCount?: number; rewriteReason?: string; sandboxReused?: boolean;
+      stage?: TutorStage; deadlockEscape?: boolean; teacherPosture?: import('./types').TeacherPosture; codeShape?: import('./types').CodeShape;
+      evidenceState?: import('./types').EvidenceState; learnerLevel?: import('./profile').LearnerLevel; hasLocalSample: boolean; profileRuleVersion: number; replyStatus: 'done' | 'error' | 'cancelled';
       sentAt?: string; repliedAt: string; conversationId?: string; turnId?: string }
   | QueryLink & { type: 'study.turn_end'; firstAction: 'edit' | 'check' | 'query' | 'none'; firstActionDelayMs: number | null;
-      manualEdit: boolean; quickFollowup: boolean; endReason: 'action' | 'next-query' | 'timeout' | 'reset' }
+      manualEdit: boolean; excludedFromDependency?: boolean; quickFollowup: boolean; endReason: 'action' | 'next-query' | 'timeout' | 'reset' }
   | QueryLink & { type: 'study.patch'; patchApplied: boolean; patchUndone: boolean; sameCheckRetried: boolean;
       conversationId?: string; turnId?: string; taskId?: string; sameCheckPassed: boolean; timeToPassMs?: number }
   | { type: 'study.episode_end'; episodeId: string; fixAttribution: FixAttribution;

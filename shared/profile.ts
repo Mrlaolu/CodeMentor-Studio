@@ -49,7 +49,17 @@ export interface HelpSeekingProfile {
   recentOutcomes: RecentQueryOutcome[]; // 滑动窗口：仅保留最近 20 条有可观察首个动作的有效题目回复（排除概念/失败/取消）
 }
 
+export const learnerLevels = { beginner: '入门练习', developing: '常规练习', independent: '自主刷题' } as const;
+export type LearnerLevel = keyof typeof learnerLevels;
+export interface FoundationSignals {
+  basicIoBuilt: number;
+  basicIoPassed: number;
+  basicLoopBuilt: number;
+  basicLoopPassed: number;
+}
 export interface LearnerProfile {
+  level?: LearnerLevel;
+  foundation?: FoundationSignals;
   version: 1;
   ruleVersion: 1;
   updatedAt: string;

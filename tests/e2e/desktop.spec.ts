@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { OJ_HOME } from '../../shared/oj';
 import { examples } from '../../shared/examples';
 
 let app: ElectronApplication;
@@ -453,8 +454,16 @@ test('learner profile stays local, supports dismissal, restore and reset, and re
   await openProject();
   expect(await ask('main.cpp')).toMatchObject({ok:false,error:expect.stringContaining('请改问具体概念')});
   await button('学习记录').click();
-  await expect(page.getByLabel('启用行为辅导')).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: '参与课堂行为同步' })).toHaveCount(0);
+  await button('打开设置').click();
+  await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '参与课堂行为同步' })).toBeChecked();
+  await button('完成').click();
   await button('学习画像').click();
+  await expect(button('常规练习')).toHaveAttribute('aria-pressed','true');
+  await button('入门练习').click();
+  await expect(button('入门练习')).toHaveAttribute('aria-pressed','true');
   await button('编译').click();
   await expect(page.locator('.execution-state')).toContainText('编译成功',{timeout:55000});
   const profile = page.locator('.learner-profile');
@@ -476,6 +485,7 @@ test('learner profile stays local, supports dismissal, restore and reset, and re
   await button('重置本机画像').click();
   await expect(page.getByText('本机学习画像已重置')).toBeVisible();
   await expect(profile).not.toContainText('下标与循环');
+  await expect(button('常规练习')).toHaveAttribute('aria-pressed','true');
   await button('活动轨迹').click();
   await expect(page.locator('.event-item').getByText('编译成功')).toBeVisible();
   await expect(fs.access(path.join(temp,'data','study-events.jsonl'))).rejects.toThrow();
@@ -498,4 +508,107 @@ test('F7 keeps real GCC warnings visible and resolves their profile entries on a
   await edit('#include <stdio.h>\nint main(void){int x=0;printf("%d\\n",x);scanf("%d",&x);return 0;}');
   await page.keyboard.press('F7');
   await expect(cards.filter({hasText:'自主 1'})).toHaveCount(2,{timeout:55000});
+});
+
+import { createServer } from 'node:http';
+test('CASE-001 diagnoses a C skeleton and teaches one syntax point on click or typed confirmation', async () => {
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  const calls:{messages:{content:string}[];tools?:{function:{name:string}}[]}[]=[];
+  const server=createServer(async(req,res)=>{
+    let raw='';
+    for await (const data of req.setEncoding('utf8')) raw+=data;
+    const call=JSON.parse(raw);
+    for(const entry of call.messages) if(Array.isArray(entry.content)) entry.content=entry.content.map((part:{text:string})=>part.text).join('');
+    calls.push(call);
+    const answer=[
+      '想先看哪一步？\n[[选项:不懂读入写法|不懂题目要求]]',
+      '例如 `scanf("%d", &x);`，& 取地址。',
+      '你想先学什么？',
+      'printf("%d", a+b);',
+      'int main(){return 0;}',
+      '目前缺少题目要求，请告诉我题号。',
+      '已核对题面。',
+    ][calls.length-1] ?? '额外请求';
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    for(const choice of [{delta:{content:answer},finish_reason:null},{delta:{},finish_reason:'stop'}]){
+      res.write('data: '+JSON.stringify({id:'demo',model:'demo',choices:[{index:0,...choice}]})+'\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try {
+    const endpoint='http://127.0.0.1:'+(server.address() as {port:number}).port+'/v1';
+    await page.evaluate(endpoint=>window.desktop.tutorConfig({endpoint,model:'demo'}),endpoint);
+    await app.evaluate((_,base)=>{
+      const original=globalThis.fetch;
+      globalThis.fetch=(input,init)=>{
+        const url=new URL(input instanceof Request?input.url:String(input));
+        if (url.origin!==new URL(base).origin) return original(input,init);
+        if (!url.pathname.endsWith('/problem.php') || url.searchParams.get('id')!=='1000')
+          return Promise.resolve(new Response('',{status:404}));
+        return Promise.resolve(new Response('<div id=main><center><h2>A+B Problem</h2></center><h2>题目描述</h2><div>计算两个整数的和。</div><h2>样例输入</h2><div>1 2</div></div>'));
+      };
+    },OJ_HOME);
+    await fs.writeFile(path.join(project,'oj-1000.c'),'#include <stdio.h>\nint main(){int a;int b;}');
+    await openProject();
+    await button('oj-1000.c').click();
+    await expect(page.getByRole('tab',{name:'oj-1000.c'})).toBeVisible();
+    await button('教学 AI').click();
+    const ask=async(text:string)=>{
+      await page.getByLabel('向教学 AI 提问').fill(text);
+      await button('发送').click();
+    };
+    for (const typed of [false,true]) {
+      if (typed) await button('新建对话').click();
+      await ask('后面怎么写 我写不来了');
+      if (!typed) {
+        const picker=page.getByRole('group',{name:'关联 OJ 题目'});
+        await expect(picker).toContainText('#1000 · A+B Problem');
+        expect(calls).toHaveLength(0);
+        await button('确认并发送').click();
+      }
+      await expect(page.locator('.tutor-posture')).toHaveText('先确认卡点');
+      if (typed) {
+        await expect(button('读入写法')).toBeVisible();
+        await ask('我不懂 scanf 写法');
+      } else await button('不懂读入写法').click();
+      await expect(page.locator('.tutor-posture')).toHaveText(['先确认卡点','基础语法示范']);
+      await expect(page.locator('.tutor-stage')).toHaveText(['L1 · 方向启发','L1 · 方向启发']);
+      await expect(page.locator('.tutor-transcript')).toContainText('scanf("%d", &x);');
+      await expect(page.locator('.tutor-transcript')).not.toContainText('a+b');
+      await expect(page.locator('.tutor-check')).toHaveCount(0);
+    }
+    expect(calls).toHaveLength(5);
+    expect(calls.flatMap(c=>c.tools??[]).every(tool=>tool.function.name==='oj_read_problem')).toBe(true);
+    expect(JSON.parse(calls[0].messages.at(-1)!.content).oj.problem.statement).toContain('计算两个整数的和');
+    expect(JSON.parse(calls[1].messages.at(-1)!.content).oj.problem.problemRef).toBe('previous');
+    expect(JSON.stringify(calls[1].messages)).not.toContain('我猜是');
+    expect(await page.evaluate(async()=>{const p=await window.desktop.profile();return p.ok && p.value.helpSeeking.quickFollowupCount})).toBe(0);
+    await ask('不懂接下来怎么写');
+    await expect(page.getByText('需要核对题面，请确认当前题目或输入题库编号。')).toBeVisible();
+    await button('换个题号').click();
+    await page.getByLabel('OJ 题号').fill('9999');
+    await button('查题').click();
+    await expect(page.getByRole('group',{name:'关联 OJ 题目'})).toContainText('404');
+    expect(calls).toHaveLength(6);
+    await page.getByLabel('OJ 题号').fill('1000');
+    await button('查题').click();
+    await button('是这道题').click();
+    await ask('我懂了，请继续');
+    await expect(page.getByLabel('AI 对话')).toContainText('已核对题面。');
+    expect(JSON.parse(calls[6].messages.at(-1)!.content).oj.problem).toMatchObject({
+      ref:{id:1000},statement:expect.stringContaining('计算两个整数的和')
+    });
+    await page.getByRole('tab',{name:'main.cpp'}).click();
+    await expect(page.getByLabel('附上 OJ 上下文')).toHaveCount(0);
+    await ask('这道题怎么理解');
+    await expect(page.getByLabel('OJ 题号')).toHaveValue('');
+    expect(calls).toHaveLength(7);
+    await page.getByLabel('OJ 题号').fill('1000');
+    await button('查题').click();
+    await expect(page.getByRole('group',{name:'关联 OJ 题目'})).toContainText('A+B Problem');
+    await button('不附题面发送').click();
+    await expect(page.getByLabel('AI 对话')).toContainText('额外请求');
+    expect(JSON.parse(calls[7].messages.at(-1)!.content).oj).toBeUndefined();
+  } finally { server.closeAllConnections();server.close(); }
 });

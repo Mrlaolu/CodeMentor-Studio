@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { conceptIds, conceptNames, effectiveMastery, rules, type ConceptId, type ConceptRecord, type LearnerProfile } from '../../shared/profile';
+import { syntaxFeatures, type CodeInfo } from './code-readiness';
+import { learnerLevels, type LearnerLevel, conceptIds, conceptNames, effectiveMastery, rules, type ConceptId, type ConceptRecord, type LearnerProfile } from '../../shared/profile';
 import type { FixAttribution } from '../../shared/study';
 import type { RunEvent } from '../../shared/types';
 
@@ -66,7 +67,21 @@ export class Profiles {
     }
   }
   select(account: string | null) { this.key = account ? 'oj:' + account : 'local'; }
-  get data() { return this.buckets[this.key] ??= initial(); }
+  get data() {
+    const profile = this.buckets[this.key] ??= initial();
+    if (!profile.level || !Object.hasOwn(learnerLevels, profile.level)) profile.level = 'developing';
+    profile.foundation ??= { basicIoBuilt: 0, basicIoPassed: 0, basicLoopBuilt: 0, basicLoopPassed: 0 };
+    return profile;
+  }
+  setLevel(level: LearnerLevel) {
+    if (typeof level !== 'string' || !Object.hasOwn(learnerLevels, level)) throw new Error('未知学习偏好');
+    const previous = this.data.level;
+    this.data.level = level;
+    if (!this.save()) {
+      this.data.level = previous;
+      throw new Error('无法保存学习偏好。');
+    }
+  }
   save() {
     this.data.updatedAt = new Date().toISOString();
     try {
@@ -105,6 +120,12 @@ export class Profiles {
     seen.push(evidence);
     if (seen.length > rules.seen) seen.shift();
     const { exposed, strong } = signals;
+    if (!strong.size && (run.verdict === 'built' || run.verdict === 'passed')) {
+      const { hasInputCall, hasOutputCall, hasLoop } = syntaxFeatures(source);
+      const counts = this.data.foundation!;
+      if (hasInputCall && hasOutputCall) counts[run.verdict === 'built' ? 'basicIoBuilt' : 'basicIoPassed']++;
+      if (hasLoop) counts[run.verdict === 'built' ? 'basicLoopBuilt' : 'basicLoopPassed']++;
+    }
     for (const id of exposed) concepts[id].exposureCount++;
     if (episode) for (const [id, signalCode] of strong) {
       if (episode.charged.has(id)) continue;
@@ -132,7 +153,7 @@ export class Profiles {
     }
     this.save();
   }
-  summary(now = Date.now()) {
+  summary(now = Date.now(), context?: CodeInfo) {
     const p = this.data;
     const focus = conceptIds.map(id => p.concepts[id])
       .filter(c => !c.dismissedAt && c.failureEpisodeCount >= rules.minFailures && effectiveMastery(c, now) < rules.weak)
@@ -140,8 +161,15 @@ export class Profiles {
     const parts = focus.map(c => conceptNames[c.id] + '有' + Number(c.failureEpisodeCount) + '次排查记录。');
     const old = p.recentEpisodes.slice().reverse().find(n => n.resolved && focus.some(c => c.id === n.conceptId));
     if (old) parts.push('曾在' + (/^OJ #\d+$/.test(old.taskRef ?? '') ? old.taskRef : '本地练习') + '解决过' + conceptNames[old.conceptId] + '问题。');
+    const shape = context?.codeShape;
+    if (p.level === 'beginner') parts.unshift('学生偏好入门练习节奏，优先用通俗语言和小步说明，不预设熟悉库函数细节。');
+    else if (p.level === 'independent') parts.unshift('学生偏好自主刷题节奏，减少基础语法铺垫，直接聚焦关键逻辑与边界。');
+    else if (context && !context.hasInputCall && shape !== 'absent' && shape !== 'selection' &&
+        !p.foundation!.basicIoBuilt && !p.foundation!.basicIoPassed) {
+      parts.unshift('暂无基础输入输出通过记录，不要假设学生已熟悉 scanf 返回值或 EOF 写法。');
+    }
     const recent = p.helpSeeking.recentOutcomes;
-    if (recent.length >= rules.minOutcomes) {
+    if (shape !== 'empty' && shape !== 'skeleton' && recent.length >= rules.minOutcomes) {
       if (recent.filter(r => r.quickFollowup).length / recent.length >= rules.quickRatio) parts.push('近期直接追问较多，用两三个元素引导手推。');
       else if (recent.filter(r => r.action !== 'query').length > recent.length / 2) parts.push('近期常先动手，直接聚焦关键变量。');
     }

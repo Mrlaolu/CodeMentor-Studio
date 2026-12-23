@@ -1,3 +1,5 @@
+import type { teachingIntent } from './pedagogy';
+import type { CodeInfo } from './code-readiness';
 import type { LearningSample, LearningState } from '../../shared/learning';
 import type { OjTutorContext } from '../../shared/oj';
 import type { RunEvent, SandboxCheck, TutorRequest, TutorStage } from '../../shared/types';
@@ -33,16 +35,24 @@ interface Observation {
   submission?: OjTutorContext['submission'];
   sample?: LearningSample;
   series?: FailureSeries;
+  info?: CodeInfo;
+  intent?: ReturnType<typeof teachingIntent>;
+}
+
+export function sourceHash(source?: string) {
+  return source === undefined ? undefined : hashText(normalizeLines(source));
 }
 
 export function advanceScaffold(previous: ScaffoldState | undefined, observation: Observation): ScaffoldState {
   const { key, request, run, sample, submission, series } = observation;
   const prior = previous?.key === key ? previous : undefined;
-  const codeHash = request.source ? hashText(normalizeLines(request.source)) : undefined;
+  const codeHash = sourceHash(request.source);
   const changed = prior?.lastCodeHash !== codeHash;
-  const success = submission ? submission.accepted : sample?.state === 'rechecked';
-  const cleared = success || (!submission && ['built', 'finished', 'passed'].includes(run?.verdict ?? sample?.lastVerdict ?? ''));
-  const observed = submission ? 'oj:' + submission.verdict.replace(/^\s*\*\s*|-\d+$/g, '')
+  const { info, intent } = observation;
+  const starting = info?.codeShape === 'empty' || info?.codeShape === 'skeleton';
+  const success = !starting && (submission ? submission.accepted : sample?.state === 'rechecked');
+  const cleared = submission ? submission.accepted : success || ['built', 'finished', 'passed'].includes(run?.verdict ?? sample?.lastVerdict ?? '');
+  const observed = submission?.accepted ? undefined : submission ? 'oj:' + submission.verdict.replace(/^\s*\*\s*|-\d+$/g, '')
     : errorType(run) ?? (sample?.metrics.failures ? series?.type ?? errorType({ verdict: sample.lastVerdict ?? undefined }) : undefined);
   const tag = cleared ? undefined : observed ?? (!changed ? prior?.lastErrorType : undefined);
   const same = !!tag && tag === prior?.lastErrorType;
@@ -54,7 +64,7 @@ export function advanceScaffold(previous: ScaffoldState | undefined, observation
   const newVerdict = submission && submission.id > (prior?.lastSubmissionId ?? 0);
   let consecutiveFailures = same ? prior.consecutiveFailures : 0;
   if (submission) {
-    if (newVerdict && !success) consecutiveFailures++;
+    if (newVerdict && !submission.accepted) consecutiveFailures++;
   } else if (sample && series && series.type === tag) {
     consecutiveFailures = series.count;
   } else if (observed && tag) {
@@ -65,10 +75,12 @@ export function advanceScaffold(previous: ScaffoldState | undefined, observation
   let stage: TutorStage = 'L1_HINT';
   if (request.mode === 'revision') stage = 'L3_PATCH';
   else if (success) stage = 'CONSOLIDATE';
+  else if (intent?.deadlockEscape) stage = prior?.stage === 'L2_EVIDENCE' ? 'L2_EVIDENCE' : 'L1_HINT';
+  else if (intent?.diagnose || intent?.topic || intent?.solution) stage = 'L1_HINT';
   // A student answering a prompt is not necessarily asking for stronger help.
   else if (request.guidance === 'verify') stage = 'L2_EVIDENCE';
   else if (request.guidance === 'respond' && prior?.stage === 'L2_EVIDENCE' && !fresh) stage = 'L2_EVIDENCE';
-  else if (request.guidance || request.mode === 'selection') stage = 'L1_HINT';
+  else if (request.guidance || intent?.response || request.mode === 'selection') stage = 'L1_HINT';
   else if (!fresh) {
     const hintsOnly = /只(?:想要|要|给|需)(?:一点)?提示|(?:别|不要|不用|禁止|无需).{0,8}(?:代写|代码|改法|答案|修改)/.test(request.question);
     if (prior?.stage === 'L2_EVIDENCE' && prior.repeated && repeated && same &&

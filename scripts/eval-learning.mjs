@@ -41,6 +41,8 @@ export function evaluate(rows) {
     conceptRate:rate(done.filter(r=>r.tutorMode),r=>r.tutorMode==='concept'),
     firstWork:rate(actions,r=>r.firstAction!=='query'),
     quickFollowup:rate(actions.filter(r=>typeof r.quickFollowup==='boolean'),r=>r.quickFollowup),
+    quickFollowupAdjusted:rate(actions.filter(r=>r.excludedFromDependency===false && typeof r.quickFollowup==='boolean'),r=>r.quickFollowup),
+    legacyUnmarkedTurns:actions.filter(r=>typeof r.excludedFromDependency!=='boolean').length,
     missingAction:eligible.length-actions.length,
     patchApplied:linked.length, patchUndone:linked.filter(r=>r.patchUndone).length,
     patchRetry:rate(complete,r=>r.sameCheckRetried), patchPass:rate(retried,r=>r.sameCheckPassed),

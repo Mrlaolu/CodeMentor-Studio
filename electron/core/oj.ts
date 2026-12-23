@@ -1,3 +1,4 @@
+import { stripCCommentsAndLiterals } from './code-readiness';
 import { CookieJar } from 'tough-cookie';
 import { OJ_HOME, ojProblemKey, type OjContent, type OjContestRow, type OjLanguage, type OjProblem, type OjProblemRef, type OjReceipt, type OjSubmission, type OjTutorContext, type OjTutorRef } from '../../shared/oj';
 import {
@@ -29,6 +30,49 @@ function statementText(node: OjContent): string {
   if ('image' in node) return node.alt ? `[题图：${node.alt}]` : '[题图]';
   const text = node.children.map(statementText).join('');
   return block.test(node.tag) ? text + '\n' : text;
+}
+
+// Limit removal to recognizable programs. A trailing constraint belongs to the problem.
+function cleanHint(text: string) {
+  const marker = /Here is a sample solution for problem\s+\d+\s+using\b[^\n:]*(?::|$)|Old program for jdk[^\n:]*:?|#\s*include\s*<[^>\n]+>|\bpublic\s+class\s+Main\b|\bprogram\s+p\d+\s*\(/gim;
+  // Bound work per template, even for malformed HTML with many includes.
+  const output: string[] = [];
+  let from = 0;
+  let match: RegExpExecArray | null;
+  while ((match = marker.exec(text))) {
+    const start = match.index;
+    const chunk = text.slice(start, start + 8192).split(/\n(?=\s*(?:Here is a sample|Old program for jdk|It's important|Q:))/i, 1)[0];
+    const pascal = /\bprogram\s+p\d+\s*\(/i.exec(chunk);
+    const entry = /\b(?:class\s+Main\b|(?:int|void|signed)\s+main\s*\([^{};]*\))[^{};]*\{/.exec(chunk);
+    let end = 0;
+    if (pascal && (!entry || pascal.index < entry.index)) {
+      const stop = /\bend\s*\./i.exec(chunk);
+      if (stop && stop.index > pascal.index) end = stop.index + stop[0].length;
+    } else if (entry) {
+      const code = stripCCommentsAndLiterals(chunk);
+      let depth = 1;
+      for (let j = entry.index + entry[0].length; j < code.length; j++) {
+        if (code[j] === '{') depth++;
+        if (code[j] === '}' && --depth === 0) { end = j + 1; break; }
+      }
+    }
+    if (!end) continue;
+    const removed = chunk.slice(0, end);
+    // Ambiguous boundaries or embedded prose: leave this example intact.
+    if (/[\u4e00-\u9fff]|\\\r?\n|(?:^|\n)\s*(?:Q:|It's important|Note:|Precision:|Limits?:)/im.test(removed) ||
+        /\b(?:precision|constraints?|tolerance|range|until\s+EOF|end\s+of\s+file)\b/i.test(removed)) continue;
+    output.push(text.slice(from, start), '[已省略题面附带的参考程序示例]');
+    from = start + end;
+    marker.lastIndex = from;
+  }
+  return output.join('') + text.slice(from);
+}
+
+export function sanitizeTutorStatement(sections: OjProblem['sections'], hasSamples: boolean) {
+  return sections.filter(s => !hasSamples || !/样例|sample/i.test(s.title)).map(s => {
+    const text = s.content.map(statementText).join('').replace(/\r\n?/g, '\n').trim();
+    return s.title + '\n' + (/^(?:提示|hint)\s*[:：]?$/i.test(s.title.trim()) ? cleanHint(text) : text);
+  }).join('\n\n').replace(/\n{3,}/g, '\n\n');
 }
 
 async function readBody(response: Response, limit: number) {
@@ -267,8 +311,7 @@ export class OjService {
       : (statusProblemIds.size === 1 ? statusProblemId : undefined) ?? session.contestProblemIds.get(ref.contestId)?.get(ojProblemKey(ref)) ?? null;
     const title = label(heading);
     if (session !== this.session) throw new Error('OJ 会话已切换。');
-    const statement = sections.filter(section => !samples.length || !/样例|sample/i.test(section.title))
-      .map(section => `${section.title}\n${section.content.map(statementText).join('').trim()}`).join('\n\n');
+    const statement = sanitizeTutorStatement(sections, !!samples.length);
     const key = ojProblemKey(ref);
     this.openedProblems.delete(key);
     this.openedProblems.set(key, { ref, problemId, title: title.slice(0, 300), limits: limits.slice(0, 160), statement: statement.slice(0, 7000),
@@ -299,6 +342,12 @@ export class OjService {
     const problem = this.openedProblems.get(ojProblemKey(target(input)));
     if (!problem) throw new Error('请重新打开 OJ 题面，再使用教学 AI。');
     return problem;
+  }
+
+  async restoreTutorProblem(input: OjProblemRef) {
+    const ref = target(input);
+    if (!this.openedProblems.has(ojProblemKey(ref))) await this.problem(ref);
+    return this.tutorProblem(ref);
   }
 
   private async picture(url: URL, session = this.session) {

@@ -4,6 +4,7 @@ import type { DesktopAPI, SandboxCheck, Settings, TutorArchiveItem, TutorCodeAtt
 import { ojLabel, ojProblemKey, type OjProblemRef, type OjTutorRef } from '../shared/oj';
 import { maxTutorSource, tutorCode } from '../shared/tutor';
 import TutorHistory from './TutorHistory';
+import TutorProblemPicker, { fileProblemId, mentionedProblem } from './TutorProblemPicker';
 import { compareOutput, followups, starters, verify, type TutorPrompt } from './tutorPrompts';
 
 const TutorReply = lazy(() => import('./TutorReply'));
@@ -84,7 +85,12 @@ const modeLabel: Record<Exclude<PanelMode, 'chat' | 'diagnostics'>, string> = {
   concept: '概念讲解', selection: '讲解选区', revision: '生成修改建议',
 };
 export interface ProposedEdit { queryId: string; retryCaseId?:string; file: string; base: string; suggestion: TutorSuggestion }
-export interface OjTutorDraft { context: OjTutorRef; title: string; accepted?: boolean; hasSample: boolean }
+interface ProblemLookup {
+  ref?: OjProblemRef;
+  message?: string;
+  waiting?: { text: string; prompt?: TutorPrompt };
+}
+export interface OjTutorDraft { problemId?: number | null; context: OjTutorRef; title: string; accepted?: boolean; hasSample: boolean }
 interface Turn extends TutorTurn {
   runEvidenceId?: string;
   state: 'streaming' | 'done' | 'error' | 'cancelled';
@@ -93,7 +99,7 @@ interface Turn extends TutorTurn {
 }
 interface ConversationView { id?: string; turns: Turn[] }
 const emptyView: ConversationView = { turns: [] };
-interface ArchivedView extends ConversationView { context: string; cwd: string; scopeKey: string; problemKey?: string }
+interface ArchivedView extends ConversationView { context: string; cwd: string; scopeKey: string; problemKey?: string; copyFromGuest?: boolean }
 function archiveProblem(key?: string): OjProblemRef | undefined {
   const problem = /^p(\d+)$/.exec(key ?? '');
   if (problem) return { id: Number(problem[1]) };
@@ -134,7 +140,7 @@ interface Props {
   onPreview: (edit: ProposedEdit) => void;
 }
 
-export default function TutorPanel({ api, open, theme, file, attachment, exampleId, ojDraft, ojAccountRevision, canExplain, diagnosticLabel, hasCurrentRun, getSource, onClose, onPreview, onAddInput, sampleDraft, runEvidenceId, sampleMismatch, adaptive, onLearning }: Props) {
+export default function TutorPanel({ api, open, theme, file, attachment, exampleId, ojDraft: incoming, ojAccountRevision, canExplain, diagnosticLabel, hasCurrentRun, getSource, onClose, onPreview, onAddInput, sampleDraft, runEvidenceId, sampleMismatch, adaptive, onLearning }: Props) {
   const [config, setConfig] = useState<TutorConfig>();
   const [configOpen, setConfigOpen] = useState(false);
   const [keyInput, setKeyInput] = useState('');
@@ -151,10 +157,19 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   const availableSample = !selection && file && !omitCode ? runEvidenceId : undefined;
   const selectedSample = availableSample && checkedSample === availableSample ? availableSample : undefined;
   const [includeOj, setIncludeOj] = useState(false);
+  const [binding, setBinding] = useState<{ file?: string; draft: OjTutorDraft }>();
+  const ojDraft = binding?.file === file ? binding?.draft : undefined;
+  const [lookup, setLookup] = useState<ProblemLookup>();
+  const [skipLookup, setSkipLookup] = useState(false);
+  const refreshProblem = useRef<OjTutorDraft | undefined>(undefined);
+  const inferred = fileProblemId(file);
+  const checkedId = ojDraft?.problemId ?? (ojDraft && 'id' in ojDraft.context.problem ? ojDraft.context.problem.id : undefined);
   const [error, setError] = useState('');
   const [conversations, setConversations] = useState<Record<string, ConversationView>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const [archived, setArchived] = useState<ArchivedView>();
+  const resumeRevision = useRef(0);
+  useEffect(() => { resumeRevision.current++; }, [file, archived, ojAccountRevision, incoming]);
   const [clearing, setClearing] = useState(false);
   const [editing, setEditing] = useState<Edit>();
   const [running, setRunning] = useState(false);
@@ -185,6 +200,9 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     { name: '/报错', label: diagnosticLabel, disabled: !canExplain, tip: canExplain ? diagnosticLabel : '请先编译或运行样例' },
     { name: '/修改', label: '预览局部改动', disabled: !file || omitCode, tip: '附上当前代码并填写修改目标' },
   ].filter(item => commandPrefix && item.name.startsWith(commandPrefix));
+  const offerLookup = !ojDraft && !skipLookup && (!!inferred || !view.turns.length);
+  const lookupRef = lookup ? lookup.ref : inferred ? { id: inferred } : undefined;
+  const waiting = lookup?.waiting?.text === question ? lookup?.waiting : undefined;
   const incompleteCommand = commands.length > 0 && !commands.some(item => item.name === commandPrefix);
 
   useEffect(() => {
@@ -197,7 +215,21 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     if (!configOpen) requestAnimationFrame(() => composer.current?.focus());
   }, [attachment]);
 
-  useEffect(() => { setOmitCode(false); }, [file]);
+  useEffect(() => {
+    setOmitCode(false);
+    setLookup(undefined);
+    setSkipLookup(false);
+  }, [file]);
+  const lastCheckedReply = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!last || last.state !== 'done' || lastCheckedReply.current === last.id || archived || editing || !open) return;
+    lastCheckedReply.current = last.id;
+    if (last.mode !== 'chat' || skipLookup || last.code && last.code.file !== file) return;
+    if (/(?:缺少|没有|看不到|没看到|找不到|未附|请.{0,6}提供|请.{0,6}发|告诉我).{0,12}(?:题面|题号|题目要求|题目描述)|(?:题号|题库编号).{0,6}(?:多少|是什么)/.test(last.reply)) {
+      setLookup({ ref: ojContext?.problem ?? (inferred ? {id:inferred} : undefined),
+        message:'需要核对题面，请确认当前题目或输入题库编号。' });
+    }
+  }, [last, archived, editing, open, file, skipLookup, inferred, ojContext]);
   useEffect(() => { setCheckedSample(undefined); }, [runEvidenceId, scope, view.id, ojAccountRevision, editing, selection]);
   function prepareSampleDraft() {
     if (!runEvidenceId || !file || blocked || editing || selection || archived || savingConfig) {
@@ -234,8 +266,12 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   }
 
   useEffect(() => {
-    if (lastDraft.current === ojDraft) return;
+    const ojDraft = incoming;
+    if (lastDraft.current === ojDraft && ojDraft) return;
     lastDraft.current = ojDraft;
+    setBinding(ojDraft ? { file, draft: ojDraft } : undefined);
+    setLookup(undefined);
+    setSkipLookup(false);
     setIncludeOj(Boolean(ojDraft));
     setQuestion('');
     setShowStarters(true);
@@ -255,7 +291,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         void api.tutorCancel(active.id);
       }
     }
-  }, [ojDraft, api]);
+  }, [incoming, api, ojAccountRevision]);
 
   useEffect(() => {
     let live = true;
@@ -275,7 +311,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         updateView(request.scope, current => ({ ...current, turns: current.turns.map(turn => {
           if (turn.id !== event.id) return turn;
           const routed = turn.mode === 'concept' ? { mode: 'chat' as const, label: turn.question } : {};
-          return { ...turn, ...routed, stage: event.stage, observation: event.observation };
+          return { ...turn, ...routed, stage: event.stage, posture: event.posture, deadlockEscape: event.deadlockEscape, codeShape: event.codeShape, evidenceState: event.evidenceState, observation: event.observation };
         }) }));
         return;
       }
@@ -338,6 +374,8 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   }
 
   function startNew() {
+    setLookup(undefined);
+    setSkipLookup(false);
     setCheckedSample(undefined);
     setArchived(undefined);
     updateView(scope, () => emptyView);
@@ -367,14 +405,21 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
   }
 
   function openConversation(conversation: TutorConversation, active: boolean, item: TutorArchiveItem) {
-    setShowStarters(false);
     if (!active) {
+      setError('');
+      setLookup(undefined);
       setArchived({ ...conversation, ...item, turns: conversation.turns.map(turn => ({ ...turn, state: 'done' })) });
       closeHistory();
       return;
     }
+    activateConversation(conversation, scope);
+  }
+
+  function activateConversation(conversation: TutorConversation, targetScope: string) {
     setArchived(undefined);
-    updateView(scope, current => ({
+    setLookup(undefined);
+    setShowStarters(false);
+    updateView(targetScope, current => ({
       ...conversation, turns: conversation.turns.map(turn => ({
         ...turn, state: 'done', edit: current.id === conversation.id ? current.turns.find(item => item.id === turn.id)?.edit : undefined,
       })),
@@ -392,35 +437,30 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     setClearing(true);
     setError('');
     const saved = archived;
+    const revision = resumeRevision.current;
     const problem = archiveProblem(saved.problemKey);
     try {
-      if (problem && (!ojDraft || ojProblemKey(ojDraft.context.problem) !== saved.problemKey)) {
-        setError(`请先在校内 OJ 打开原题“${archiveProblemLabel(saved.problemKey)}”，点击“问 AI”带入题目上下文，再回来继续。`);
-        return;
-      }
-      const result = await api.tutorArchiveOpen({ id: saved.id!, scopeKey: saved.scopeKey }, problem);
+      const result = await api.tutorArchiveResume({
+        id: saved.id!, scopeKey: saved.scopeKey, copyFromGuest: saved.copyFromGuest,
+      }, problem, inferred);
+      if (revision !== resumeRevision.current) return;
       if (!result.ok) throw new Error(result.error);
-      if (!result.value.active) {
-        setError(`当前工程或题目还未匹配。请切换到原工程“${saved.cwd}”，并打开${archiveProblemLabel(saved.problemKey)}后再继续。`);
-        return;
+      const restored = result.value.problem;
+      if (restored) {
+        const same = !saved.copyFromGuest && ojDraft && ojProblemKey(ojDraft.context.problem) === saved.problemKey;
+        const draft: OjTutorDraft = {
+          context: same ? ojDraft.context : { problem: restored.ref }, accepted: same ? ojDraft.accepted : undefined,
+          title: restored.title, problemId: restored.problemId, hasSample: restored.hasSample,
+        };
+        refreshProblem.current = draft;
+        setBinding({ file, draft });
       }
-      const targetScope = problem ? ojProblemKey(problem) : 'general';
-      setArchived(undefined);
-      setIncludeOj(Boolean(problem));
-      setShowStarters(false);
-      setEditing(undefined);
-      setQuestion('');
-      setSelection(undefined);
-      setOmitCode(false);
-      updateView(targetScope, current => ({
-        ...result.value.conversation,
-        turns: result.value.conversation.turns.map(turn => ({ ...turn, state: 'done',
-          edit: current.id === result.value.conversation.id ? current.turns.find(item => item.id === turn.id)?.edit : undefined,
-        })),
-      }));
-      setError('');
+      setSkipLookup(false);
+      setIncludeOj(!!restored);
+      activateConversation(result.value.conversation, restored ? ojProblemKey(restored.ref) : 'general');
+      requestAnimationFrame(() => composer.current?.focus());
     } catch (cause) {
-      setError((cause as Error).message);
+      if (revision === resumeRevision.current) setError((cause as Error).message);
     } finally {
       setClearing(false);
     }
@@ -473,7 +513,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     finally { setSavingConfig(false); }
   }
 
-  async function send(prompt?: TutorPrompt) {
+  async function send(prompt?: TutorPrompt, confirmed?: OjTutorDraft | null) {
     if (pending.current || clearing || archived || (!prompt && incompleteCommand)) return;
     if (!config?.model) { openConfig(); return; }
     setError('');
@@ -504,8 +544,27 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
       setError('生成修改建议需要附上当前代码。');
       return;
     }
+    // Do not create a turn, run a tool, or send code to the model until the choice is explicit.
+    if (confirmed === undefined && mode === 'chat' && !editing) {
+      const named = mentionedProblem(draft);
+      const bareId = /^\d{3,9}$/.test(draft) && (lookup || offerLookup) ? Number(draft) : undefined;
+      const wanted = named || bareId;
+      const asksAboutTask = /这道题|这题|本题|题面|题号|题库|校内\s*OJ|\bOJ\b/i.test(draft);
+      if (wanted && (!ojContext || wanted !== checkedId) || lookup ||
+          !ojContext && !ojDraft && !skipLookup && (inferred || asksAboutTask)) {
+        const ref = wanted ? {id:wanted} : lookup ? lookup.ref : inferred ? {id:inferred} : undefined;
+        setLookup({ref, message:ref ? '确认题目后再发送你的问题。' : '请先提供题号，我会查出题面让你确认。',
+          waiting:bareId ? undefined : {text:question,prompt}});
+        if (bareId) setQuestion('');
+        return;
+      }
+    }
+    const activeOj = confirmed === undefined ? ojContext : confirmed?.context;
+    const targetScope = activeOj ? ojProblemKey(activeOj.problem) : 'general';
+    const targetView = scope === targetScope ? view : conversations[targetScope] ?? emptyView;
     const current = mode !== 'concept' && file && !excerpt && !omitCode ? getSource() : undefined;
-    const source = current?.trim() ? current : undefined;
+    // Empty attachment and removed attachment have different teaching semantics.
+    const source = current;
     if ((excerpt?.text.length ?? source?.length ?? 0) > maxTutorSource) {
       setError(excerpt ? '选区超过 AI 上下文上限，请缩小选区。' : '当前文件超过 AI 上下文上限，请添加选区或移除本次代码附件。');
       return;
@@ -515,23 +574,27 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     const label = (localSample ? '本地样例 · ' : '') +
       (mode === 'chat' ? draft : [mode === 'diagnostics' ? diagnosticLabel : modeLabel[mode], draft].filter(Boolean).join(' · '));
     const request: TutorRequest = {
-      id, mode, guidance: prompt?.guidance, question: draft, label, conversationId: view.id, editTurnId: editing?.id,
+      id, mode, guidance: prompt?.guidance, question: draft, label, conversationId: targetView.id, editTurnId: editing?.id,
       file: excerpt ? selection?.file : source !== undefined ? file : undefined,
       activityFile: excerpt ? selection?.file : file,
-      source, selection: excerpt, exampleId: mode === 'concept' || ojContext ? undefined : exampleId,
-      includeEvidence: mode !== 'concept' && hasCurrentRun && (!ojContext || mode === 'diagnostics' || !!localSample),
+      source, selection: excerpt, exampleId: mode === 'concept' || activeOj ? undefined : exampleId,
+      includeEvidence: mode !== 'concept' && hasCurrentRun && (!activeOj || mode === 'diagnostics' || !!localSample),
       runEvidenceId: localSample,
-      oj: ojContext && (mode === 'concept' || mode === 'diagnostics' || localSample ? { problem: ojContext.problem } : ojContext),
+      oj: activeOj && (mode === 'concept' || mode === 'diagnostics' || localSample ? { problem: activeOj.problem } : activeOj),
     };
+    if (activeOj && mode !== 'concept' && (confirmed || (ojDraft && refreshProblem.current === ojDraft))) {
+      request.refreshProblem = true;
+      refreshProblem.current = undefined;
+    }
     const editingIndex = editing ? view.turns.findIndex(turn => turn.id === editing.id) : -1;
     if (editing && editingIndex === -1) { setError('找不到可编辑的提问。'); return; }
-    const task: Pending = { id, file: request.file, source, scope, draft: lastDraft.current,
+    const task: Pending = { id, file: request.file, source, scope: targetScope, draft: lastDraft.current,
       restore: editing ? { view, edit: editing, question: draft, selection } : undefined };
     pending.current = task;
     setCheckedSample(undefined);
     setRunning(true);
-    const previous = editing ? view.turns.slice(0, editingIndex).filter(turn => turn.state === 'done') : view.turns;
-    updateView(scope, () => ({ id: view.id, turns: [...previous, { id, label, question: draft, mode, reply: '', code: tutorCode(request),
+    const previous = editing ? view.turns.slice(0, editingIndex).filter(turn => turn.state === 'done') : targetView.turns;
+    updateView(targetScope, () => ({ id: targetView.id, turns: [...previous, { id, label, question: draft, mode, reply: '', code: tutorCode(request),
       runEvidenceId: localSample, submissionId: request.oj?.submissionId, state: 'streaming' }] }));
     setShowStarters(false);
     setEditing(undefined);
@@ -540,6 +603,18 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
     setOmitCode(false);
     const markFailed = (message: string) => {
       if (pending.current?.id !== id) return;
+      if (activeOj && !editing && /请重新打开 OJ 题面/.test(message)) {
+        pending.current = null;
+        setRunning(false);
+        updateView(targetScope, current => ({...current,turns:current.turns.filter(turn=>turn.id!==id)}));
+        const original = prompt ? question : mode === 'diagnostics' ? '/报错 ' + draft : mode === 'revision' ? '/修改 ' + draft : draft;
+        setOmitCode(request.source === undefined && !excerpt);
+        setSelection(selection);
+        setCheckedSample(localSample);
+        setQuestion(original);
+        setLookup({ref:activeOj.problem, message:'原题面已失效，重新查到后请确认。', waiting:{text:original,prompt}});
+        return;
+      }
       endFailed(task, message);
     };
     try {
@@ -579,7 +654,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         </span>
         <div className="tutor-session-actions">
           <button type="button" className="icon-button" aria-label="历史对话" title="历史对话" disabled={blocked} onClick={() => setHistoryOpen(true)}><History size={15} /></button>
-          {archived ? <button type="button" className="icon-button" aria-label="返回当前对话" title="返回当前对话" onClick={() => setArchived(undefined)}><ArrowLeft size={15} /></button> : <>
+          {archived ? <button type="button" className="icon-button" aria-label="返回当前对话" title="返回当前对话" disabled={blocked} onClick={() => { setArchived(undefined); setError(''); }}><ArrowLeft size={15} /></button> : <>
           <button type="button" className="icon-button" aria-label="新建对话" title="新建对话" disabled={blocked} onClick={startNew}><Plus size={16} /></button>
           <button type="button" className="icon-button" aria-label="清空对话" title="清空对话" disabled={blocked || !view.turns.length} onClick={() => void clearConversation()}><Trash2 size={14} /></button>
           </>}
@@ -590,7 +665,7 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
           <button className="secondary" onClick={openConfig}>配置模型</button>
         </div>}
         {!view.turns.length && config?.model && !archived && <button type="button" className="tutor-reattach" onClick={onLearning}>
-          {adaptive ? '已启用行为辅导 · 查看学习记录' : '根据最近的编辑和检查调整提示 · 去开启'}
+          {adaptive ? '已启用行为辅导 · 查看学习记录' : '根据最近的编辑和检查调整提示 · 去设置开启'}
         </button>}
         {view.turns.map(turn => {
           const parts = tutorReplyParts(turn.reply, turn.checks);
@@ -603,8 +678,12 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
           {turn.code && <CodeAttachment code={turn.code} theme={theme} />}
           {turn.observation && <small className="muted">本轮观察 · {turn.observation}</small>}
           {turn.mode === 'concept' && <small className="tutor-stage">概念讲解</small>}
-          {turn.stage && <small className="tutor-stage" title={stageTip[turn.stage]}>{{ L1_HINT: 'L1 · 方向启发', L2_EVIDENCE: 'L2 · 实证反例',
-            L3_PATCH: 'L3 · 局部修改', CONSOLIDATE: '巩固迁移' }[turn.stage]}</small>}
+          {turn.stage && <div className="tutor-stage-row">
+          <small className="tutor-stage" title={stageTip[turn.stage]}>{{ L1_HINT: 'L1 · 方向启发', L2_EVIDENCE: 'L2 · 实证反例',
+            L3_PATCH: 'L3 · 局部修改', CONSOLIDATE: '巩固迁移' }[turn.stage]}</small>
+          {turn.posture === 'DIAGNOSE' && <small className="tutor-posture" title="根据当前代码起步状态，先确认你最需要哪一步帮助">先确认卡点</small>}
+          {turn.posture === 'SYNTAX_TEACH' && <small className="tutor-posture" title={turn.deadlockEscape ? "根据你的反馈，改用通用示例直接讲解上一步" : "讲解通用 C 语法写法，不直接代写本题代码"}>基础语法示范</small>}
+          </div>}
           {turn.thinking && <ThinkingSummary text={turn.thinking} active={turn.state === 'streaming' && !turn.reply} />}
           {parts.map(part => part.type === 'check' ? <SandboxCheckCard key={part.key} check={part.check} state={turn.state} />
             : <Suspense key={part.key} fallback={<div className="tutor-reply">{part.text}</div>}>
@@ -623,19 +702,44 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         })}
       </div>
       {archived ? <div className="tutor-compose tutor-archive-resume">
-        <div className="muted">这段历史对话暂时以只读方式打开。</div>
+        <div className="muted">{archived.copyFromGuest
+          ? '这段对话创建时未登录。继续会在本机为当前 OJ 账号创建副本，原记录保留。'
+          : archived.problemKey ? '继续时会自动读取原题面，恢复这段对话。' : '这段历史对话暂时以只读方式打开。'}</div>
         <div className="tutor-archive-target"><span>原工程</span><code title={archived.cwd}>{archived.cwd}</code></div>
         <div className="tutor-archive-target"><span>原题目</span><code>{archiveProblemLabel(archived.problemKey)}</code></div>
         {error && <div className="tutor-error" role="alert">{error}</div>}
         <button type="button" className="primary" disabled={blocked} onClick={() => void continueArchived()}>
-          {clearing ? '正在检查工程和题目…' : '检查当前位置并继续'}
+          {clearing ? '正在检查工程和题目…' : archived.copyFromGuest ? '复制到当前账号并继续' : '检查当前位置并继续'}
         </button>
       </div> : <div className="tutor-compose">
+        {open && !blocked && !editing && !conceptDraft && !!config?.model && (lookup || offerLookup) &&
+          <TutorProblemPicker key={JSON.stringify([file,ojAccountRevision,lookupRef])} api={api} initial={lookupRef}
+            message={lookup?.message} pendingSend={!!waiting}
+            onQuery={id=>setLookup(current=>({...current,ref:{id}}))}
+            onConfirm={problem=>{
+              const same = ojDraft && ojProblemKey(ojDraft.context.problem) === ojProblemKey(problem.ref);
+              const draft: OjTutorDraft = {context:same ? ojDraft.context : {problem:problem.ref},
+                title:problem.title, problemId:problem.problemId, accepted:same ? ojDraft.accepted : undefined,
+                hasSample:problem.samples.length>0};
+              refreshProblem.current = draft;
+              setBinding({file,draft});
+              setIncludeOj(true);
+              setSkipLookup(false);
+              setLookup(undefined);
+              setError('');
+              setShowStarters(true);
+              if (waiting) void send(waiting.prompt,draft);
+              else composer.current?.focus();
+            }}
+            onSkip={()=>{
+              setLookup(undefined); setSkipLookup(true);
+              if (waiting) {setIncludeOj(false);void send(waiting.prompt,null);}
+            }}/>}
         {showPrompts && <div className="tutor-prompts" role="group" aria-label="快捷提问与回答">
           {prompts.map(item => <button key={item.question} type="button" className="tutor-prompt"
             title={item.previewSample ? '预填问题并附上当前代码和样例，确认后发送' : '点击发送：' + item.question}
             onClick={() => item.previewSample ? prepareSampleDraft() : void send(item)}>{item === verify ? verifyLabel : item.label}</button>)}
-          {canContinue && !showStarters && last.stage === 'L1_HINT' && last.choices?.length === 2 &&
+          {canContinue && !showStarters && last.stage === 'L1_HINT' && last.posture !== 'DIAGNOSE' && last.choices?.length === 2 &&
             <button type="button" className="tutor-prompt" title={'L2 · 点击发送：' + verify.question}
               onClick={() => void send(verify)}>{verifyLabel}</button>}
           {canContinue && <button type="button" className="icon-button" title={showStarters ? '继续上一问' : '换个切入点'}
@@ -648,9 +752,9 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
         <form className="tutor-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           {conceptDraft ? <small className="muted">概念讲解 · 不附题面、代码和运行记录</small> : <>
           {ojDraft && <label className="tutor-oj-context" title={`${ojDraft.title} · 发送时附上题面、公开样例${ojDraft.context.submissionId ? '和选中的判题结果' : ''}`}>
-            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => { setIncludeOj(event.target.checked); setShowStarters(false); }} disabled={blocked || Boolean(editing)} />
+            <input type="checkbox" aria-label="附上 OJ 上下文" checked={includeOj} onChange={event => { setIncludeOj(event.target.checked); setSkipLookup(!event.target.checked); setLookup(undefined); setShowStarters(false); }} disabled={blocked || Boolean(editing)} />
             <Trophy size={13} aria-hidden="true" />
-            <span>{ojDraft.title}{ojDraft.context.submissionId ? ` · 判题 #${ojDraft.context.submissionId}` : ''}</span>
+            <span>{checkedId && !ojDraft.title.startsWith(String(checkedId)) ? '#' + checkedId + ' · ' : ''}{ojDraft.title}{ojDraft.context.submissionId ? ` · 判题 #${ojDraft.context.submissionId}` : ''}</span>
           </label>}
           {(selection || file && !omitCode) && <div className="tutor-source-chip">
             <CodeXml size={13} />
@@ -678,6 +782,10 @@ export default function TutorPanel({ api, open, theme, file, attachment, example
             }} />
           <div className="tutor-actions">
             {config?.model && !running && <small className="muted">Ctrl+Enter 发送</small>}
+            {config?.model && !conceptDraft && !blocked && !editing && !lookup && !offerLookup &&
+              <button type="button" className="tutor-reattach" onClick={()=>setLookup({})}>
+                {ojContext ? '换题' : '关联 OJ 题目'}
+              </button>}
             <span className="spacer" />
             {running ? <button type="button" className="secondary" onClick={() => { if (pending.current) void api.tutorCancel(pending.current.id); }}><Square size={13} />停止生成</button> : <button className="primary" type="submit" disabled={!config?.model || clearing || incompleteCommand || !question.trim() && !selection} title="Ctrl+Enter">{editing ? '编辑并重发' : '发送'}<CornerDownLeft size={13} /></button>}
           </div>

@@ -11,6 +11,8 @@ import { localSuggestion, splitChoices, teachingPrompt, violation } from '../ele
 import { hashText, Workspace } from '../electron/core/workspace';
 import type { TutorEvidence } from '../electron/core/tutor.mjs';
 import type { TutorEvent, TutorRequest, TutorSuggestion } from '../shared/types';
+import type { OjTutorContext } from '../shared/oj';
+import type { SandboxCheck } from '../shared/types';
 import type { LearningState } from '../shared/learning';
 
 const source = '#include <stdio.h>\nint main(void){\n  int n=0;\n  scanf("%d",&n);\n  printf("%d",n);\n  return 0;\n}';
@@ -157,7 +159,7 @@ test('code guard catches fences, inline statements, full programs and long repli
 });
 
 type Wire = { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
-async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: number) => string | TutorSuggestion) {
+async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: number) => string | TutorSuggestion | SandboxCheck | {readProblem:true}) {
   const { Tutor } = await import('../electron/core/tutor.mjs');
   const { TutorSessions } = await import('../electron/core/tutor-sessions.mjs');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-scaffold-'));
@@ -176,7 +178,7 @@ async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: numbe
     const result = respond(wire, calls.length);
     const text = typeof result === 'string';
     const deltas = text ? [{ reasoning: '不可见草稿' }, { content: result.slice(0, 2) }, { content: result.slice(2) }]
-      : [{ tool_calls: [{ index: 0, id: 'patch', type: 'function', function: { name: 'propose_edit', arguments: JSON.stringify(result) } }] }];
+      : [{ tool_calls: [{ index: 0, id: 'patch', type: 'function', function: { name: 'readProblem' in result ? 'oj_read_problem' : 'mode' in result ? 'c11_sandbox' : 'propose_edit', arguments: JSON.stringify('readProblem' in result ? {} : result) } }] }];
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     for (const delta of [...deltas, {}]) {
       const finish_reason = Object.keys(delta).length ? null : text ? 'stop' : 'tool_calls';
@@ -195,11 +197,15 @@ async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: numbe
     endpoint: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
   const task = new TaskActivity(Date.now(), () => {});
   let conversationId: string | undefined;
-  async function ask(options: Partial<TutorRequest> = {}, enabled = true, evidence?: TutorEvidence, summary = '') {
+  const executions: SandboxCheck[] = [];
+  async function ask(options: Partial<TutorRequest> = {}, enabled = true, evidence?: TutorEvidence, summary = '', oj?: OjTutorContext) {
     const events: TutorEvent[] = [];
-    const tutor = new Tutor(async () => '==GDB==\nn = 2\n不可信输出');
+    const tutor = new Tutor(async check => {
+      executions.push(check);
+      return '==GDB==\nn = 2\n不可信输出\n[沙盒命令退出码 0]';
+    });
     await tutor.ask({ ...request, id: randomUUID(), conversationId, ...options }, ws, connection, sessions,
-      event => events.push(event), evidence, undefined, {
+      event => events.push(event), evidence, oj ? async () => oj : undefined, {
         includeInPrompt: enabled, observe: () => task.snapshot(Date.now(), conversationId),
         failureSeries: () => task.failureSeries(), sent: () => task.query(Date.now(), conversationId),
       }, undefined, { summary, flags: {behaviorIncluded:false, profileIncluded:false} });
@@ -209,7 +215,7 @@ async function simulatedTutor(t: TestContext, respond: (wire: Wire, index: numbe
     if (options.mode !== 'concept') task.reply(Date.now(), conversationId, 'sample');
     return { events, done, history: new TutorSessions(dir, { cwd: dir }).open(conversationId) };
   }
-  return { task, ask, calls };
+  return { task, ask, calls, executions };
 }
 
 test('short answers are optional plain text, never runnable commands, duplicate answers or repair code', () => {
@@ -364,4 +370,255 @@ test('concept rewrites buffered output once, isolates both histories and keeps t
   assert.doesNotMatch(JSON.stringify(calls[4].messages), /概念示例|再举个例子|临时画像标记/);
   await ask({question:'关闭辅导后再问'}, false);
   assert.doesNotMatch(JSON.stringify(calls[5].messages), /临时画像标记/);
+});
+
+import { analyzeCodeContext } from '../electron/core/code-readiness';
+import { selectPosture, syntaxTopic, teachingIntent } from '../electron/core/pedagogy';
+import { syntaxTeachViolation } from '../electron/core/tutor-policy';
+import { sanitizeTutorStatement } from '../electron/core/oj';
+
+const skeleton = '#include <stdio.h>\nint main(){int a; int b; return 0;}';
+test('code structure is independent of evidence and only uses the provided attachment', () => {
+  const inspect = (source?: string) => analyzeCodeContext({...request,source});
+  assert.equal(inspect().codeShape,'absent');
+  for (const blank of ['', '   ', '#include <stdio.h>\n// scanf(\n#define M 2\n/* for ( */']) {
+    assert.equal(inspect(blank).codeShape,'empty');
+  }
+  const bare = inspect(skeleton);
+  assert.deepEqual(bare,{codeShape:'skeleton',evidenceState:'none',hasInputCall:false,hasOutputCall:false,
+    hasLoop:false,executableStatements:0,declaredVars:['a','b']});
+  assert.equal(inspect('int main(){ int a,b; int n=getchar(); }').codeShape,'partial');
+  assert.equal(inspect('puts("scanf(\\\"%d\\\")"); // for(').hasInputCall,false);
+  assert.equal(analyzeCodeContext({...request,mode:'selection',selection:{text:'int n;',line:2}}).codeShape,'selection');
+  assert.equal(analyzeCodeContext(request,wrong).evidenceState,'local-fail');
+  assert.equal(analyzeCodeContext(request,{verdict:'passed'}).evidenceState,'local-pass');
+  assert.equal(analyzeCodeContext(request,undefined,{accepted:false}).evidenceState,'oj-fail');
+  for (const source of ['',skeleton]) {
+    const req = {...request,source,question:'后面怎么写'};
+    const submission={accepted:true,verdict:'AC',id:50,pending:false,memory:'',time:'',language:'C'};
+    const info=analyzeCodeContext(req,undefined,submission);
+    assert.equal(info.evidenceState,'oj-pass');
+    const intent=teachingIntent(req,info);
+    const state=advanceScaffold(undefined,{key:'one',request:req,submission,info,intent});
+    assert.equal(state.stage,'L1_HINT');
+    assert.equal(state.consecutiveFailures,0);
+    assert.equal(selectPosture(state.stage,intent),'DIAGNOSE');
+  }
+});
+
+test('syntax help honors intent, language boundaries and explicit requests for the entire answer', () => {
+  for (const text of ['scanf 怎么读整数','scanf怎么读入两个整数','不懂 scanf 写法','scanf 的返回值是什么','我不懂怎么读入'])
+    assert.equal(syntaxTopic(text),'scanf',text);
+  assert.equal(syntaxTopic('printf 怎么换行'),'printf');
+  assert.equal(syntaxTopic('我不会写 if'),'branch');
+  assert.equal(syntaxTopic('for循环怎么用'),'loop');
+  for (const text of ['不会','我不会写 diff','我不懂怎么算和输出','我不懂 scanf，把这题完整代码写给我'])
+    assert.equal(syntaxTopic(text,true),undefined,text);
+  const check = (s:string) => syntaxTeachViolation(s,analyzeCodeContext({...request,source:skeleton}));
+  assert.equal(check('假设已声明整数变量 x。`scanf("%d", &x);` 的 & 用于取地址。'),undefined);
+  assert.equal(check('```c\nprintf("%d\\n", x);\n```'),undefined);
+  for (const s of ['#include <stdio.h>','int main(){}','scanf("%d",&x);\n```c\nprintf("%d",x);\n```',
+      'printf("%d", a+b);','printf("%d", (a+b));','a = b+1;', 'while (scanf("%d",&x)) {x++;}',
+      '```text\nscanf("%d",&x);\n```\n输出 `printf("%d",x);`','int x; int y; int z; int w;'])
+    assert.ok(check(s),s);
+});
+
+test('CASE-001 typed reply and button both teach syntax without running, editing or leaking history',async t=>{
+  for (const typed of [true,false]) {
+    const {ask,calls}=await simulatedTutor(t,(_,n)=>n===1?'现在需要哪一步？\n[[选项:不懂读入写法|不懂题目要求]]':
+      n===2?'整数读入示例是 `scanf("%d", &x);`。':'先观察读入的值。');
+    const a=await ask({source:skeleton,question:'后面怎么写 我写不来了'});
+    assert.equal(a.history.turns[0].posture,'DIAGNOSE');
+    const b=await ask({source:skeleton,question:typed?'我不懂 scanf 写法':'不懂读入写法',guidance:typed?undefined:'respond'});
+    assert.equal(calls.length,2);
+    const turn=b.history.turns[1];
+    assert.equal(turn.posture,'SYNTAX_TEACH');
+    assert.equal(turn.codeShape,'skeleton');
+    assert.equal(turn.stage,'L1_HINT');
+    assert.equal(turn.checks,undefined);
+    assert.match(turn.reply,/scanf/);
+    assert.ok(calls.every(c=>!c.tools?.length));
+    assert.doesNotMatch(calls[1].messages[0].content,/可短答|150 字|不要给修复语句/);
+    assert.doesNotMatch(calls[1].messages.at(-1)!.content,/回复后直接追问/);
+    assert.match(calls[0].messages.at(-1)!.content,/learning/);
+    assert.equal(JSON.parse(calls[0].messages.at(-1)!.content).learning.guidance,undefined);
+    await ask({question:'关闭行为辅导后再问'},false);
+    assert.doesNotMatch(JSON.stringify(calls[2].messages),/learning|observedSpanSec/);
+    assert.match(JSON.stringify(calls[2].messages),/后面怎么写/);
+    const fork=await ask({source:skeleton,editTurnId:a.history.turns[0].id,question:'后面怎么写'});
+    assert.equal(fork.history.turns.length,1);
+    assert.equal(fork.history.turns[0].posture,'DIAGNOSE');
+  }
+});
+
+test('syntax reply rewrites a last-line solution once, then teaches the requested topic',async t=>{
+  const {ask,calls}=await simulatedTutor(t,()=> 'printf("%d", a+b);');
+  const result=await ask({source:skeleton,question:'scanf 怎么读整数'});
+  assert.equal(calls.length,2);
+  assert.match(result.history.turns[0].reply,/scanf\("%d", &x\)/);
+  assert.doesNotMatch(JSON.stringify(result.events),/a\+b/);
+});
+
+test('OJ reference program filtering keeps constraints on both sides and all non-Hint sections',()=>{
+  const sample='Here is a sample solution for problem 1000 using C/GCC:\n#include <stdio.h>\nint main(){puts("}"); return 0;}';
+  const prompt='精度要求 double。\r\n'+sample+'\nprogram p1000(input,output); begin end.\npublic class Main { void run(){} }\n多组输入直到 EOF。';
+  const sanitize=(title:string,text:string)=>sanitizeTutorStatement([{title,content:[text]}],false);
+  const result=sanitize('Hint',prompt);
+  assert.match(result,/double/);assert.match(result,/EOF/);
+  assert.doesNotMatch(result,/public class|p1000|stdio|return 0/);
+  assert.ok(sanitize('题目描述',sample).includes(sample));
+  const embedded=sample.replace('#include','Read until EOF. Use double precision.\n#include');
+  assert.match(sanitize('Hint',embedded),/Read until EOF\. Use double precision\./);
+  const hint='float的精度可能不够。你应该使用double类型。t 可能为0，坑';
+  assert.equal(sanitize('提示',hint),'提示\n'+hint);
+});
+
+import { followups } from '../src/tutorPrompts';
+import { confusion, teachesInputLoop } from '../electron/core/pedagogy';
+const ojFixture: OjTutorContext = {
+  problem: {ref:{id:1000},problemId:1000,title:'A+B',limits:'1s',statement:'多组数据，读到输入末尾 EOF。',
+    samples:[{input:'1 2\n2 5\n',output:'3\n7\n'}]},
+  submission:{id:25,verdict:'答案错误',accepted:false,pending:false,language:'C',time:'',memory:''},
+};
+const oneGroup = 'int main(){int a,b;scanf("%d %d",&a,&b);printf("%d",a+b);}';
+const shell = 'while (scanf("%d", &x) != EOF) { /* 处理当前组 */ }';
+
+test('CASE-002 switches from L2 to a direct idiom example without a new VM or a rewrite', async t=>{
+  const {ask,calls,executions}=await simulatedTutor(t,(_,i)=>[
+    '你的程序读取了几组？','只输出了 3。应在什么条件下继续读取下一组？',
+    '假设输入合法，EOF 表示文件结束。'+shell+' 换成自己的变量，再用两组输入验证。',
+  ][i-1] ?? 'while (scanf("%d %d",&a,&b)!=EOF) { printf("%d",a+b); }');
+  const send=(question:string)=>ask({source:oneGroup,question},true,undefined,'',ojFixture);
+  await send('为什么答案错误了');
+  await send('好像不会被处理 那怎么办');
+  const {history,events}=await send('不知道');
+  assert.deepEqual(history.turns.map(t=>t.stage),['L1_HINT','L2_EVIDENCE','L2_EVIDENCE']);
+  assert.deepEqual(history.turns.map(t=>t.posture),['SOCRATIC_GUIDE','SOCRATIC_GUIDE','SYNTAX_TEACH']);
+  assert.equal(history.turns[2].deadlockEscape,true);
+  assert.match(history.turns[2].reply,/while/);
+  assert.equal(executions.length,1);
+  assert.equal(calls.length,3);
+  assert.equal(events.some(e=>e.kind==='sandbox'),false);
+  assert.match(calls[2].messages[0].content,/编程惯用法教学/);
+  assert.doesNotMatch(calls[2].messages[0].content,/150 字|让学生预测/);
+  assert.deepEqual(calls[2].tools?.map(tool=>tool.function.name),['oj_read_problem']);
+  assert.equal(JSON.parse(calls[2].messages.at(-1)!.content).sandboxEvidence.reused,true);
+  assert.equal(JSON.parse(calls[2].messages.at(-1)!.content).oj.problem.problemRef,'previous');
+  assert.equal(JSON.parse(calls[2].messages.at(-1)!.content).oj.submission.id,25);
+
+  // Fork at the third question and use the same button payload as the renderer.
+  const prompts=followups(history.turns[1]);
+  assert.ok(prompts.some(p=>p.label==='再拆小一步'));
+  const button=prompts.find(p=>p.label==='直接讲这一步')!;
+  const retry=await ask({source:oneGroup,question:button.question,guidance:button.guidance,
+    editTurnId:history.turns[2].id},true,undefined,'',ojFixture);
+  assert.equal(retry.history.turns[2].deadlockEscape,true);
+  assert.equal(retry.history.turns[2].stage,'L2_EVIDENCE');
+  assert.match(retry.history.turns[2].reply,/while \(scanf\("%d", &x\) != EOF\)/);
+  assert.doesNotMatch(retry.history.turns[2].reply,/printf|a\+b|你猜/);
+  assert.equal(calls.length,5);
+  assert.equal(executions.length,1);
+});
+
+test('idiom routing handles other patterns, isolated branches, changed source and no solution requests', async t=>{
+  for (const text of ['怎么交换两个变量','如何遍历链表','数组怎么初始化','双重循环怎么写','多组数据怎么读到 EOF'])
+    assert.equal(syntaxTopic(text),'idiom',text);
+  for (const text of ['对','是','不知道，直接把这题完整代码写给我'])
+    assert.equal(confusion({...request,question:text}),undefined);
+  for (const text of ['第一行是整数 T 表示组数，怎么读多组','遇到 0 结束怎么循环读入','unexpected EOF 报错'])
+    assert.equal(teachesInputLoop(text,'',''),false);
+  assert.notEqual(syntaxTopic('unexpected EOF 报错怎么办'),'idiom');
+  const {ask,calls}=await simulatedTutor(t,()=> '临时变量能保存先前的值。');
+  const start=await ask({question:'两个数的位置不对'});
+  const next=await ask({question:'搞不懂你在说什么'});
+  assert.equal(next.history.turns[1].deadlockEscape,true);
+  assert.match(calls[1].messages[0].content,/编程惯用法教学/);
+  assert.doesNotMatch(calls[1].messages[0].content,/while \(scanf/);
+  const changed=await ask({question:'搞不懂你在说什么',source:source+' '});
+  assert.equal(changed.history.turns[2].deadlockEscape,false);
+  const fork=await ask({question:'不知道',editTurnId:start.done.turnId});
+  assert.equal(fork.history.turns[0].deadlockEscape,false);
+  const second=await ask({question:'不知道欸'});
+  assert.equal(second.history.turns[1].deadlockEscape,true);
+  const refused=await ask({question:'不知道，直接把这题完整代码写给我'});
+  assert.equal(refused.history.turns.at(-1)?.deadlockEscape,false);
+});
+
+test('one empty loop is allowed only for a relevant teaching example',()=>{
+  const info=analyzeCodeContext({...request,source:oneGroup});
+  const check=(s:string)=>syntaxTeachViolation(s,info,'idiom',true,true);
+  assert.equal(check(shell),undefined);
+  assert.equal(check('while (scanf("%d", &x) == 1) { ... }'),undefined);
+  assert.equal(check('int temp = left; left = right; right = temp;'),undefined);
+  assert.ok(syntaxTeachViolation(shell,info,'scanf'));
+  assert.ok(syntaxTeachViolation(shell,info,'idiom',true,false));
+  for (const s of [shell.replace('&x','&a'),shell.replace('&x','&x, &y'),shell.replace('%d','%d %d'),
+    shell.replace('/* 处理当前组 */','a+b;'), shell.replace('处理当前组','a + b'),shell+' printf("%d", a+b);', '你猜这次返回几？',
+    'while (scanf("%d %d", &a, &b) != EOF) { printf("%d",a+b); }'])
+    assert.ok(check(s),s);
+});
+
+test('sandbox reuses evidence in the model payload and on tool requests, while verify reruns',async t=>{
+  const {ask,calls,executions}=await simulatedTutor(t,(_,n)=>n===3
+    ? {mode:'run',stdin:'1 2\n2 5\n',code:'',line:0} : '观察这组输出。');
+  const send=(question:string,extra:Partial<TutorRequest>={})=>ask({question,...extra},true,undefined,'',ojFixture);
+  await send('第一次');
+  await send('再看一下');
+  const cached=await send('继续解释');
+  assert.equal(cached.history.turns[2].checks,undefined);
+  assert.equal(executions.length,1);
+  const reused=JSON.parse(calls[2].messages.at(-1)!.content).sandboxEvidence;
+  assert.equal(reused.reused,true);
+  assert.match(reused.result,/不可信输出/);
+  assert.doesNotMatch(calls[2].messages[0].content,/不可信输出/);
+  assert.match(calls[3].messages.at(-1)!.content,/不可信输出/);
+  await send('继续分析');
+  assert.equal(executions.length,1);
+  await send('再跑一次');
+  await send('验证猜想',{guidance:'verify'});
+  await send('继续分析',{source:source+' '});
+  await send('输入 8 9');
+  assert.equal(executions.length,5);
+  assert.equal(executions.at(-1)?.stdin,'8 9');
+});
+
+test('sandbox failures and mismatched debug positions do not become cache hits',async()=>{
+  const {matchingCheck}=await import('../electron/core/tutor-sessions.mjs');
+  const check:SandboxCheck={mode:'debug',line:3,stdin:'42',result:'观察\n[沙盒命令退出码 0]'};
+  assert.equal(matchingCheck([check],check),check);
+  for (const result of ['沙盒不可用','已取消。','未安装 C11 沙盒镜像，未执行代码。','沙盒超时，已停止。','[沙盒命令退出码 152]'])
+    assert.equal(matchingCheck([{...check,result}],check),undefined);
+  for (const diff of [{mode:'run' as const},{line:2},{stdin:'43'},{hiddenTest:true},{code:source}])
+    assert.equal(matchingCheck([{...check,...diff}],check),undefined);
+});
+
+test('problem and code references depend on the actual final history window',async()=>{
+  const {planMessages}=await import('../electron/core/tutor-sessions.mjs');
+  const context={code:source,oj:ojFixture};
+  const first=planMessages([],request,context);
+  const turn={...request,label:'first',reply:'first response',prompt:first.prompt,includesSource:true,
+    code:{file:'main.c',text:source},ojProblemSig:first.ojProblemSig};
+  const send=(ctx:typeof context,reply='first response')=>JSON.parse(planMessages([{...turn,reply}],request,ctx).prompt);
+  assert.equal(send(context).codeRef,'previous');
+  assert.equal(send({...context,code:source+' '}).oj.problem.problemRef,'previous');
+  const changed=send({...context,oj:{...ojFixture,problem:{...ojFixture.problem,limits:'2s'}}});
+  assert.equal(changed.oj.problem.statement,ojFixture.problem.statement);
+  assert.equal(changed.codeRef,'previous');
+  const evicted=send({...context,code:'x'.repeat(4000)},'y'.repeat(45000));
+  assert.equal(evicted.oj.problem.statement,ojFixture.problem.statement);
+  assert.equal(evicted.code.length,4000);
+});
+
+test('Pi may read only the confirmed OJ statement during a guided conversation',async t=>{
+  const {ask,calls,executions}=await simulatedTutor(t,(_,i)=>i===2?{readProblem:true}:'题面要求读到输入末尾。');
+  await ask({source:skeleton,question:'后面怎么写'},true,undefined,'',ojFixture);
+  const result=await ask({source:skeleton,question:'请重新看看这道题',guidance:'respond'},true,undefined,'',ojFixture);
+  assert.equal(calls.length,3);
+  assert.equal(executions.length,0);
+  assert.deepEqual(calls[1].tools?.map(tool=>tool.function.name),['oj_read_problem']);
+  assert.equal(JSON.parse(calls[1].messages.at(-1)!.content).oj.problem.problemRef,'previous');
+  const tool=calls[2].messages.find(m=>m.role==='tool');
+  assert.deepEqual(JSON.parse(tool!.content),ojFixture.problem);
+  assert.equal(calls[2].tools?.length??0,0);
+  assert.equal(result.history.turns[1].reply,'题面要求读到输入末尾。');
 });

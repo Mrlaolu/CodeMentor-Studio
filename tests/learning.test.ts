@@ -306,7 +306,10 @@ test('three attempts cost one deduction; three turns, undo and concept questions
     else {
       for(const id of ['L1','concept','L2','L3']) {
         time+=10000;
-        o.beginQuery('file', id==='concept'?'concept':'chat',id,false).emit({kind:'done',id,conversationId:'session',turnId:id,
+        const query=o.beginQuery('file', id==='concept'?'concept':'chat',id,false);
+        if (id!=='concept') query.emit({kind:'stage',id,stage:id==='L3'?'L3_PATCH':id==='L2'?'L2_EVIDENCE':'L1_HINT',
+          posture:id==='L3'?'PATCH_RECHECK':'SOCRATIC_GUIDE',codeShape:'partial'});
+        query.emit({kind:'done',id,conversationId:'session',turnId:id,
           suggestion:id==='L3'?{before:'a',replacement:'b',explanation:'c'}:undefined});
       }
       assert.equal(p.data.helpSeeking.recentOutcomes.length,2);
@@ -348,6 +351,8 @@ test('experiment log survives ordinary event rotation and produces the hand-calc
   const {total}=JSON.parse(stdout);
   assert.equal(total.firstWork,'3/4 (75.0%)');
   assert.equal(total.quickFollowup,'1/4 (25.0%)');
+  assert.equal(total.legacyUnmarkedTurns,4);
+  assert.equal(total.quickFollowupAdjusted,'暂无数据');
   assert.equal(total.patchRetry,'1/2 (50.0%)');
   assert.equal(total.patchPass,'0/1 (0.0%)');
   study.clear();
@@ -503,4 +508,82 @@ test('invalid sample JSON and invalid case shapes are archived before the next s
     store.access(scope,{scope,cases:[item]});
     assert.equal(store.access(scope).cases[0].input,'restored');
   }
+});
+
+test('foundation counts reflect distinct checks, ignore strings and survive profile migration and restart',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cms-foundation-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const old = new Profiles(dir).data;
+  delete old.level;
+  delete old.foundation;
+  old.concepts['io-format'].exposureCount=7;
+  await fs.writeFile(path.join(dir,'learner-profiles.json'),JSON.stringify({local:old}));
+  const p=new Profiles(dir);
+  assert.equal(p.data.level,'developing');
+  assert.equal(p.data.concepts['io-format'].exposureCount,7);
+  assert.match(p.summary(Date.now(),analyzeCodeContext({mode:'chat',id:'x',question:'',source:'int a;'})),/暂无基础输入输出/);
+  p.setLevel('beginner');
+  const sample='while(scanf("%d",&n)==1) printf("%d", n);';
+  p.observe('a','test',sample,{kind:'done',verdict:'built'});
+  p.observe('b','test','puts("scanf(for("); // scanf(); while(1)',{kind:'done',verdict:'passed'});
+  p.observe('a','test',sample,{kind:'done',verdict:'built'});
+  p.observe('c','test',sample,{kind:'done',verdict:'passed'});
+  p.observe('d','test',sample,{...formatFailure,verdict:'built'});
+  const restored=new Profiles(dir);
+  assert.equal(restored.data.level,'beginner');
+  assert.deepEqual(restored.data.foundation,{basicIoBuilt:1,basicIoPassed:1,basicLoopBuilt:1,basicLoopPassed:1});
+  restored.select('other');
+  assert.equal(restored.data.level,'developing');
+  restored.select(null);
+  restored.clear();
+  assert.equal(restored.data.foundation?.basicIoPassed,0);
+  assert.equal(restored.data.level,'developing');
+});
+
+import { analyzeCodeContext } from '../electron/core/code-readiness';
+test('research retains raw follow-ups while the adjusted denominator excludes dialogue and legacy rows',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cms-dialogue-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const study=new StudyLog(dir,'control');
+  let now=Date.now();
+  const o=new Observations(new Profiles(dir),study,()=>now);
+  for(const [i,posture] of (['DIAGNOSE','SYNTAX_TEACH','SOCRATIC_GUIDE','SOCRATIC_GUIDE'] as const).entries()){
+    const id=String(i);
+    const q=o.beginQuery('a','chat',id,false,{id,mode:'chat',question:i===1?'不懂读入写法':'再看一下',conversationId:'one'},'beginner');
+    q.emit({kind:'stage',id,stage:'L1_HINT',posture,codeShape:i?'partial':'skeleton',evidenceState:'none'});
+    q.emit({kind:'done',id,conversationId:'one',turnId:id});
+    now+=6000;
+  }
+  o.action('a','edit');
+  assert.equal(o.profiles.data.helpSeeking.quickFollowupCount,1);
+  assert.equal(o.profiles.data.helpSeeking.recentOutcomes.length,2);
+  const {stdout}=await promisify(execFile)(process.execPath,['scripts/eval-learning.mjs',study.file]);
+  const {total}=JSON.parse(stdout);
+  assert.equal(total.quickFollowup,'3/4 (75.0%)');
+  assert.equal(total.quickFollowupAdjusted,'1/2 (50.0%)');
+  assert.equal(total.legacyUnmarkedTurns,0);
+  // A reply outside graded tutoring (e.g. ordinary C++ chat) has no stage event.
+  o.beginQuery('a','chat','raw',false).emit({kind:'done',id:'raw',conversationId:'one',turnId:'raw'});
+  o.action('a','query');
+  assert.equal(o.profiles.data.helpSeeking.quickFollowupCount,1);
+  assert.equal(o.profiles.data.helpSeeking.recentOutcomes.length,2);
+});
+
+test('confusion is excluded before the guided turn is settled, with an explicit escape in the next query',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cms-idiom-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const study=new StudyLog(dir,'control');
+  const o=new Observations(new Profiles(dir),study);
+  for(const [id,question] of [['first','帮我看看'],['next','不知道']]){
+    const q=o.beginQuery('file','chat',id,false,{id,mode:'chat',question,conversationId:'chat'});
+    assert.equal(o.profiles.data.helpSeeking.quickFollowupCount,0);
+    q.emit({kind:'stage',id,stage:'L2_EVIDENCE',posture:id==='first'?'SOCRATIC_GUIDE':'SYNTAX_TEACH',
+      codeShape:'partial',deadlockEscape:id==='next'});
+    q.emit({kind:'done',id,conversationId:'chat',turnId:id});
+  }
+  const rows=(await fs.readFile(study.file,'utf8')).trim().split('\n').map(s=>JSON.parse(s));
+  assert.equal(rows[1].excludedFromDependency,true);
+  assert.equal(rows[1].quickFollowup,true);
+  assert.equal(rows[2].deadlockEscape,true);
+  assert.equal(o.profiles.data.helpSeeking.recentOutcomes.length,0);
 });

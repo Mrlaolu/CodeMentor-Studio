@@ -56,7 +56,7 @@ export default function TutorHistory({ api, problem, selected, onOpen, onClose }
       <button type="button" title={item.title} disabled={opening !== undefined} aria-current={selected === item.id}
         onClick={() => void open(item)}>
         <MessageSquare size={15} aria-hidden="true" />
-        <span><strong>{item.title}</strong><time dateTime={item.updatedAt}>{item.context} · {date.format(new Date(item.updatedAt))}</time></span>
+        <span><strong>{item.title}</strong><time dateTime={item.updatedAt}>{item.context}{item.copyFromGuest && ' · 未登录时'} · {date.format(new Date(item.updatedAt))}</time></span>
       </button>
     </li>)}</ul> : null}
   </section>;

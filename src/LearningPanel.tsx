@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
-import { conceptNames, conceptIds, rules, effectiveMastery, type LearnerProfile } from '../shared/profile';
+import { learnerLevels, type LearnerLevel, conceptNames, conceptIds, rules, effectiveMastery, type LearnerProfile } from '../shared/profile';
 import type { DesktopAPI, LearningEvent, LearningSyncStatus } from '../shared/types';
 
 interface Props {
   api: DesktopAPI;
-  enabled: boolean;
-  onToggle: (enabled: boolean) => void;
   syncing: boolean;
-  onSync: (enabled: boolean) => void;
+  condition: string;
   notify: (message: string, error?: boolean) => void;
   revision: number;
   accountRevision: number;
@@ -56,10 +54,9 @@ function EventItem({ event }: { event: LearningEvent }) {
 }
 
 
-export default function LearningPanel({ api, enabled, onToggle, syncing, onSync, notify, revision, accountRevision }: Props) {
+export default function LearningPanel({ api, syncing, condition, notify, revision, accountRevision }: Props) {
   const [showProfile, setShowProfile] = useState(false);
   const [profile, setProfile] = useState<LearnerProfile>();
-  const [condition, setCondition] = useState('');
   const [events, setEvents] = useState<LearningEvent[]>([]);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -67,7 +64,6 @@ export default function LearningPanel({ api, enabled, onToggle, syncing, onSync,
   useEffect(() => {
     let version = 0;
     setProfile(undefined);
-    void api.study().then(result => { if (result.ok) setCondition(result.value); });
     const refresh = async () => {
       const request = ++version;
       const [result, data] = await Promise.all([api.events(), api.profile()]);
@@ -112,24 +108,20 @@ export default function LearningPanel({ api, enabled, onToggle, syncing, onSync,
       <button aria-pressed={showProfile} onClick={() => setShowProfile(true)}>学习画像</button>
       <button aria-pressed={!showProfile} onClick={() => setShowProfile(false)}>活动轨迹</button>
     </div>
-    <label className="learning-toggle"><input type="checkbox" checked={enabled}
-      onChange={e => onToggle(e.target.checked)} />启用行为辅导</label>
-    <p className="empty-note">画像持续保存在本机，未登录时共用访客空间。开启辅导后会向所选模型发送行为与画像摘要，AI 可在沙盒验证所附的 C 代码。</p>
-    <label className="learning-toggle"><input type="checkbox" disabled={!!condition} checked={syncing && !condition}
-      onChange={e => onSync(e.target.checked)} />参与课堂行为同步</label>
-    <p className="empty-note">{condition ? '本地实验组 ' + condition + ' · 课堂上传已暂停' : syncing ? '登录后按 OJ 账号同步行为统计，含普通工程，不含画像、源码、样例和对话。' :
-      '已暂停收集新上传记录及重试。恢复时会继续发送原队列。'}</p>
     {showProfile ? <>
       {profile && <ProfileView profile={profile} api={api} />}
       <div className="event-actions">
         <button onClick={resetProfile}>重置本机画像</button>
       </div>
     </> : <>
-    {condition && <div className="event-actions">{(['export','clear'] as const).map(action =>
-      <button key={action} onClick={async () => {
-        const result = await api.study(action);
-        if (!result.ok) notify(result.error,true);
-      }}>{action === 'export' ? '导出研究日志' : '清除研究日志'}</button>)}</div>}
+    {condition && <>
+      <p className="empty-note">本地实验组 {condition} · 课堂上传已暂停</p>
+      <div className="event-actions">{(['export','clear'] as const).map(action =>
+        <button key={action} onClick={async () => {
+          const result = await api.study(action);
+          if (!result.ok) notify(result.error,true);
+        }}>{action === 'export' ? '导出研究日志' : '清除研究日志'}</button>)}</div>
+    </>}
     {!condition && syncing && status && <p className="empty-note">{status}</p>}
     <div className="event-actions">
       <button className="secondary" onClick={exportEvents}>导出 JSON</button>
@@ -142,9 +134,27 @@ export default function LearningPanel({ api, enabled, onToggle, syncing, onSync,
 }
 
 function ProfileView({profile,api}: {profile:LearnerProfile;api:DesktopAPI}) {
+  const [error, setError] = useState('');
+  const changeLevel = async (level: LearnerLevel) => {
+    const result = await api.setLearnerLevel(level);
+    setError(result.ok ? '' : result.error);
+  };
   const recent = profile.helpSeeking.recentOutcomes;
   const records = conceptIds.map(id => profile.concepts[id]).filter(r => r.exposureCount);
   return <div className="learner-profile">
+    <strong>学习阶段偏好</strong>
+    <div className="profile-level" role="group" aria-label="学习阶段偏好">
+      {(Object.keys(learnerLevels) as LearnerLevel[]).map(level =>
+        <button key={level} aria-pressed={profile.level === level} onClick={() => void changeLevel(level)}>{learnerLevels[level]}</button>)}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <p>{profile.level === 'beginner' ? '优先讲解基础写法，小步练习。' :
+      profile.level === 'independent' ? '直接关注关键逻辑与边界。' : '结合当前进度，按需提示语法。'}</p>
+    {profile.foundation && <div className="foundation-records">
+      <strong>基础练习记录</strong>
+      <p>输入输出 · 编译通过 {profile.foundation.basicIoBuilt} 次 · 样例通过 {profile.foundation.basicIoPassed} 次</p>
+      <p>循环 · 编译通过 {profile.foundation.basicLoopBuilt} 次 · 样例通过 {profile.foundation.basicLoopPassed} 次</p>
+    </div>}
     <strong>求助后的第一个动作</strong>
     <p>{recent.length < rules.minOutcomes ? '暂无足够记录' :
       `最近 ${recent.length} 次中，先编辑或检查 ${recent.filter(r => r.action !== 'query').length} 次，30 秒内直接追问 ${recent.filter(r => r.quickFollowup).length} 次。`}</p>

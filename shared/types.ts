@@ -58,7 +58,11 @@ export interface TutorConfig { endpoint: string; model: string; protocol: TutorP
 export interface TutorConfigUpdate { endpoint: string; model: string; protocol?: TutorProtocol; key?: string; clearKey?: boolean }
 export interface TutorMessage { role: 'user' | 'assistant'; text: string }
 export interface TutorConversationInfo { id: string; title: string; updatedAt: string }
-export interface TutorArchiveItem extends TutorConversationInfo { scopeKey: string; context: string; cwd: string; problemKey?: string }
+export interface TutorArchiveItem extends TutorConversationInfo { scopeKey: string; context: string; cwd: string; problemKey?: string; copyFromGuest?: boolean }
+export interface TutorResume {
+  conversation: TutorConversation;
+  problem?: { ref: OjProblemRef; problemId: number | null; title: string; hasSample: boolean };
+}
 export interface TutorCodeAttachment { file: string; text: string; line?: number }
 export interface SandboxCheck {
   mode: 'compile' | 'run' | 'debug';
@@ -76,7 +80,16 @@ export interface TutorUsage {
   reasoning?: number;
   tokensPerSecond?: number;
 }
-export interface TutorTurn {
+export type CodeShape = 'absent' | 'selection' | 'empty' | 'skeleton' | 'partial';
+export type EvidenceState = 'none' | 'local-fail' | 'local-pass' | 'oj-fail' | 'oj-pass';
+export type TeacherPosture = 'DIAGNOSE' | 'SYNTAX_TEACH' | 'SOCRATIC_GUIDE' | 'PATCH_RECHECK' | 'CONSOLIDATE';
+export interface TeachingContext {
+  deadlockEscape?: boolean;
+  posture?: TeacherPosture;
+  codeShape?: CodeShape;
+  evidenceState?: EvidenceState;
+}
+export interface TutorTurn extends TeachingContext {
   id: string;
   label: string;
   question: string;
@@ -96,6 +109,7 @@ export interface TutorTurn {
 }
 export interface TutorConversation { id: string; turns: TutorTurn[] }
 export interface TutorRequest {
+  refreshProblem?: boolean;
   guidance?: TutorGuidance;
   activityFile?: string;
   id: string;
@@ -115,7 +129,7 @@ export interface TutorRequest {
 }
 export interface TutorSuggestion { before: string; replacement: string; explanation: string }
 export type TutorEvent =
-  | { id: string; kind: 'stage'; stage: TutorStage; observation?: string }
+  | ({ id: string; kind: 'stage'; stage: TutorStage; observation?: string } & TeachingContext)
   | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
   | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }
@@ -124,6 +138,7 @@ export type TutorEvent =
   | { id: string; kind: 'cancelled' };
 export interface DesktopAPI {
   profile(action?: 'dismiss'|'restore'|'clear', id?: import('./profile').ConceptId): Promise<Result<import('./profile').LearnerProfile & { cleared?: boolean }>>;
+  setLearnerLevel(level: import('./profile').LearnerLevel): Promise<Result<void>>;
   trackTask(file: string): void;
   patch(queryId: string, undo: boolean): void;
   cases(file: string, save?: { scope: string; cases: import('./sample').SampleCase[] }): Promise<Result<{scope:string; cases:import('./sample').SampleCase[]; recovered?:boolean}>>;
@@ -154,6 +169,7 @@ export interface DesktopAPI {
   tutorOpen(id: string, problem?: OjProblemRef): Promise<Result<TutorConversation>>;
   tutorArchive(problem?: OjProblemRef): Promise<Result<TutorArchiveItem[]>>;
   tutorArchiveOpen(item: Pick<TutorArchiveItem, 'id' | 'scopeKey'>, problem?: OjProblemRef): Promise<Result<{ conversation: TutorConversation; active: boolean }>>;
+  tutorArchiveResume(item: Pick<TutorArchiveItem, 'id' | 'scopeKey' | 'copyFromGuest'>, problem?: OjProblemRef, fileId?: number): Promise<Result<TutorResume>>;
   tutorClear(id: string, problem?: OjProblemRef): Promise<Result<boolean>>;
   onTutor(listener: (event: TutorEvent) => void): () => void;
   browseCompiler(kind: 'cpp' | 'c'): Promise<Result<string | null>>;

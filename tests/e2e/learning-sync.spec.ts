@@ -118,8 +118,11 @@ test('OJ account activity is captured by default, survives offline restart and i
     await page.getByRole('button', { name:'样例测试', exact:true }).click();
     const sampleInput = page.getByLabel('标准输入', {exact:true});
     await sampleInput.fill('private case A');
-    await page.getByRole('button', { name: '学习记录' }).click();
-    await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).not.toBeChecked();
+    await page.getByRole('button', { name: '打开设置', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: '参与课堂行为同步' })).toBeChecked();
+    await page.getByRole('checkbox', { name: '启用行为辅导' }).uncheck();
+    await page.getByRole('button', { name: '完成', exact: true }).click();
     await edit();
     const build = await page.evaluate(file => window.desktop.run({
       file, mode: 'file', action: 'build', stdin: '', execution: 'capture',

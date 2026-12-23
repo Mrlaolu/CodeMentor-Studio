@@ -153,6 +153,8 @@
 .tutor-source-chip button { width: 22px; height: 22px; }
 .tutor-reattach { justify-self: start; padding: 2px 5px; color: var(--accent); font-size: .92em; }
 .tutor-turn small { color: var(--muted); }
+.tutor-stage-row { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.tutor-turn .tutor-posture { color:var(--muted); align-self:flex-start; cursor:help; }
 .tutor-turn .tutor-stage { align-self: flex-start; color: var(--accent); font-weight: 600; cursor: help; }
 .tutor-edit-card { padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tutor-edit-card p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -227,3 +229,14 @@
   .tutor-compose { padding: 6px 8px; gap: 5px; }
   .tutor-form textarea { height: 45px; min-height: 45px; }
 }
+
+.tutor-lookup { display: grid; gap: 6px; min-width: 0; padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.tutor-lookup form, .lookup-confirm > div { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.tutor-lookup form > svg { color: var(--accent); flex: none; }
+.tutor-lookup input { flex: 1; width: 0; min-width: 0; padding: 4px; }
+.tutor-lookup small, .lookup-skip { color: var(--muted); font-size: .93em; }
+.lookup-skip { flex: none; padding: 4px; }
+.lookup-confirm { display: grid; min-width: 0; gap: 5px; overflow-wrap: anywhere; }
+.lookup-confirm strong { color: var(--accent); font-size: .95em; }
+.lookup-confirm p { margin: 0; color: var(--muted); font-size: .93em; line-height: 1.45; max-height: 4.35em; overflow: auto; }
+.lookup-confirm .primary { padding: 5px 10px; }

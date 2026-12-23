@@ -39,8 +39,6 @@ test('C tutor checks replies before display, then runs the attachment on a quick
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('打开工程').click();
     await expect(page.getByRole('tab', { name: 'main.c' })).toBeVisible();
-    await button('学习记录').click();
-    await page.getByRole('checkbox', { name: '启用行为辅导' }).check();
     await button('教学 AI').click();
     await page.getByLabel('向教学 AI 提问').fill('看看变量');
     await button('发送').click();
@@ -125,6 +123,13 @@ test('local sample is opt-in, survives enabling guidance, and drives L2 replay',
     await button('打开工程').click();
     await expect(page.getByRole('tab', { name: 'main.c' })).toBeVisible();
     await expect(page.locator('.compiler-state')).toHaveText('GCC (C11)');
+    await button('打开设置').click();
+    await expect(page.getByText(/登录后按 OJ 账号同步行为统计/)).toBeVisible();
+    await expect(page.getByText(/新行为记录会随账号自动上传/)).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: '参与课堂行为同步' })).toBeChecked();
+    await page.getByRole('checkbox', { name: '启用行为辅导' }).uncheck();
+    await button('完成').click();
     await button('样例测试').click();
     await page.getByLabel('标准输入', { exact: true }).fill('1789\n');
     await page.getByLabel('比较预期输出').check();
@@ -141,9 +146,9 @@ test('local sample is opt-in, survives enabling guidance, and drives L2 replay',
     await expect(page.locator('.sample-verdict')).toHaveText('输出不符', { timeout: 30000 });
     await button('学习记录').click();
     await expect(page.locator('.event-item').getByText('样例输出不符')).toBeVisible();
-    await expect(page.getByText(/登录后按 OJ 账号同步行为统计/)).toBeVisible();
-    await expect(page.getByText(/新行为记录会随账号自动上传/)).toHaveCount(0);
-    await page.getByLabel('启用行为辅导').check();
+    await button('打开设置').click();
+    await page.getByRole('checkbox', { name: '启用行为辅导' }).check();
+    await button('完成').click();
     const input = page.getByLabel('向教学 AI 提问');
     const chip = page.getByLabel(/附上本地样例/);
     await button('与 AI 讨论样例').click();
@@ -285,5 +290,72 @@ test('Pi runs GCC in a disposable VM and returns evidence to chat and history', 
     server.closeAllConnections();
     server.close();
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('CASE-002 a confused learner gets a direct idiom example after one real L2 check', async () => {
+  test.setTimeout(100000);
+  const executablePath = process.env.CODEMENTOR_TEST_EXECUTABLE;
+  test.skip(!executablePath && !existsSync('vendor/sandbox/root.cpio'), 'Run npm run setup:sandbox');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(),'codementor-idiom-'));
+  const project = path.join(dir,'project');
+  await fs.mkdir(project);
+  await fs.writeFile(path.join(project,'main.c'),
+    '#include <stdio.h>\nint main(void){int a,b; scanf("%d %d",&a,&b); printf("%d",a+b);return 0;}');
+  const requests: {messages: {content:string}[];tools?:unknown[]}[]=[];
+  const server=createServer(async(req,res)=>{
+    let raw='';
+    for await (const part of req.setEncoding('utf8')) raw+=part;
+    requests.push(JSON.parse(raw));
+    const content=[
+      '第二组数据也会被处理吗？',
+      '只看到了第一组的结果。读到输入末尾 EOF 前，什么时候继续读取下一组？',
+      '假设输入合法，EOF 表示文件结束。用整数 x 示范一次读入循环。while (scanf("%d", &x) != EOF) { /* 处理当前组 */ } 换成自己的变量试试。',
+    ][requests.length-1] ?? '这条回复不应出现。';
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    for (const choice of [{delta:{content},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      res.write('data: '+JSON.stringify({id:'idiom',model:'test',choices:[{index:0,...choice}]})+'\n\n');
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const endpoint='http://127.0.0.1:'+(server.address() as {port:number}).port+'/v1';
+  const env=Object.fromEntries(Object.entries(process.env).filter((entry):entry is [string,string]=>
+    entry[0]!=='ELECTRON_RUN_AS_NODE' && entry[1]!==undefined));
+  let app: Awaited<ReturnType<typeof _electron.launch>>|undefined;
+  try {
+    app=await _electron.launch({executablePath,args:[...(executablePath?[]:[path.resolve('.')]),'--user-data-dir='+dir],env});
+    const page=await app.firstWindow();
+    await app.evaluate(({dialog},directory)=>{
+      dialog.showOpenDialog=(async()=>({canceled:false,filePaths:[directory]})) as typeof dialog.showOpenDialog;
+    },project);
+    await page.evaluate(endpoint=>window.desktop.tutorConfig({model:'test',endpoint,key:'test-key'}),endpoint);
+    const button=(name:string)=>page.getByRole('button',{name,exact:true});
+    const ask=async(question:string)=>{
+      await page.getByLabel('向教学 AI 提问').fill(question);
+      await button('发送').click();
+    };
+    await button('打开工程').click();
+    await expect(page.getByRole('tab',{name:'main.c'})).toBeVisible();
+    await button('教学 AI').click();
+    await ask('题目要求读到输入末尾，为什么答案错误了');
+    await expect(page.getByText('第二组数据也会被处理吗？')).toBeVisible();
+    await ask('好像不会被处理 那怎么办，输入 "1 2\\n2 5\\n"');
+    await expect(page.getByText(/只看到了第一组的结果/)).toBeVisible({timeout:55000});
+    await expect(button('直接讲这一步')).toBeVisible();
+    await expect(page.locator('.tutor-check')).toHaveCount(1);
+    await ask('不知道');
+    await expect(page.locator('.tutor-posture').last()).toHaveText('基础语法示范');
+    await expect(page.locator('.tutor-transcript')).toContainText('while (scanf("%d", &x) != EOF)');
+    await expect(page.locator('.tutor-stage')).toHaveText(['L1 · 方向启发','L2 · 实证反例','L2 · 实证反例']);
+    await expect(page.locator('.tutor-check')).toHaveCount(1);
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[1].messages.at(-1))).toContain('沙盒命令退出码');
+    expect(requests[2].tools?.length ?? 0).toBe(0);
+    expect(JSON.stringify(requests[2].messages.at(-1))).not.toContain('回复后直接追问');
+  } finally {
+    await app?.close().catch(()=>{});
+    server.closeAllConnections();
+    server.close();
+    await fs.rm(dir,{recursive:true,force:true,maxRetries:5});
   }
 });

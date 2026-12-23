@@ -117,15 +117,17 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await expect(page.getByRole('tab', { name: 'main.cpp' })).toBeVisible();
     await page.getByRole('button', { name: '学习记录', exact: true }).click();
-    const tracking = page.getByRole('checkbox', { name: '启用行为辅导' });
     const emptyStudy = path.join(temp,'empty-study.jsonl');
     await app.evaluate(({dialog},filePath)=>{
       dialog.showSaveDialog = (async()=>({canceled:false,filePath})) as typeof dialog.showSaveDialog;
     },emptyStudy);
     await page.getByRole('button',{name:'导出研究日志'}).click();
     await expect.poll(()=>fs.readFile(emptyStudy,'utf8').catch(()=>null)).toBe('');
-    await expect(tracking).not.toBeChecked();
-    await tracking.check();
+    await page.getByRole('button', { name: '打开设置', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: '启用行为辅导' })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: '参与课堂行为同步' })).toBeDisabled();
+    await expect(page.getByRole('checkbox', { name: '参与课堂行为同步' })).not.toBeChecked();
+    await page.getByRole('button', { name: '完成', exact: true }).click();
     await page.getByRole('button', { name: '教学 AI', exact: true }).click();
     await page.getByRole('button', { name: '配置模型', exact: true }).click();
     await page.getByLabel('API 基础地址').fill(endpoint);
@@ -214,7 +216,9 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     const exported = JSON.parse(await fs.readFile(exportPath, 'utf8'));
     expect(exported).toContainEqual(expect.objectContaining({ learning: expect.objectContaining({ nextAction: 'query' }) }));
     expect(JSON.stringify(exported)).not.toContain('// try again');
-    await tracking.uncheck();
+    await page.getByRole('button', { name: '打开设置', exact: true }).click();
+    await page.getByRole('checkbox', { name: '启用行为辅导' }).uncheck();
+    await page.getByRole('button', { name: '完成', exact: true }).click();
     await page.getByRole('button', { name: '清除', exact: true }).click();
     await expect(page.getByText('尚无学习记录')).toBeVisible();
     await page.locator('.monaco-editor').first().click({ position: { x: 155, y: 33 } });
@@ -232,7 +236,9 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
     const preview = page.getByRole('button', { name: '预览修改' });
     await expect(preview).toBeVisible();
     expect(requests.at(-1)!.body.tools?.map(tool => tool.function.name)).toEqual(['propose_edit']);
-    expect(JSON.parse(requests.at(-1)!.body.messages.at(-1)!.content)).not.toHaveProperty('learning');
+    for (const message of requests.at(-1)!.body.messages.filter(m => m.role === 'user')) {
+      expect(JSON.parse(message.content)).not.toHaveProperty('learning');
+    }
     await preview.click();
     await expect(page.locator('.monaco-diff-editor')).toBeVisible();
     await page.screenshot({ path: 'artifacts/tutor-preview.png' });
@@ -466,8 +472,9 @@ test('Pi history survives restart, edits fork earlier turns and confirmed clear 
     await expect(turn('基础问题')).toBeVisible();
     await expect(turn('旧的追问')).toHaveCount(0);
     await expect(turn('旧分支后续')).toHaveCount(0);
+    expect(JSON.parse(modelRequests[0][1].content)).toMatchObject({ question: '基础问题', learning: expect.any(Object) });
     expect(modelRequests.at(-1)!.slice(1, -1)).toEqual([
-      { role: 'user', content: JSON.stringify({ question: '基础问题' }) }, { role: 'assistant', content: '回答 基础问题' },
+      modelRequests[0][1], { role: 'assistant', content: '回答 基础问题' },
     ]);
     await send('新分支后续');
     expect(JSON.stringify(modelRequests.at(-1))).toContain('修改后的追问');

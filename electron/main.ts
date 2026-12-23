@@ -275,6 +275,36 @@ function setupIPC() {
     if (account !== oj.account() || opened !== workspace) throw new Error('会话已切换，请重新打开历史。');
     return result;
   });
+  handle('tutor:archive-resume', async (item: Pick<TutorArchiveItem, 'id' | 'scopeKey' | 'copyFromGuest'>, ref?: OjProblemRef, fileId?: number) => {
+    const opened = workspace;
+    const cwd = opened?.root ?? store.root;
+    const revision = accountRevision;
+    const account = oj.account();
+    const checkCurrent = () => {
+      if (revision !== accountRevision || opened !== workspace || account !== oj.account()) throw new Error('会话已切换，请重新打开历史。');
+    };
+    const TutorSessions = await loadSessions();
+    checkCurrent();
+    const copy = item.copyFromGuest === true;
+    if (copy && (!account || !ref)) throw new Error('请登录 OJ 后再复制未登录对话。');
+    // Match the exact archive owner and task before loading anything from the OJ.
+    const source = new TutorSessions(store.root, {
+      cwd, ...(ref ? { oj: { problem: ojProblemKey(ref), account: copy ? null : account } } : {}),
+    });
+    if (source.key !== item.scopeKey) throw new Error('请切换到上方的原工程，并确认 OJ 登录状态与原对话一致。');
+    if (!ref) return { conversation: source.open(item.id) };
+    const problem = await oj.restoreTutorProblem(ref);
+    checkCurrent();
+    if (ojProblemKey(problem.ref) !== ojProblemKey(ref)) throw new Error('原题编号与返回的题面不符。');
+    if (fileId && problem.problemId && fileId !== problem.problemId) {
+      throw new Error(`当前文件是 #${fileId}，请切换到原题 #${problem.problemId} 的解题文件后继续。`);
+    }
+    const destination = copy ? new TutorSessions(store.root, sessionScope(problem.ref)) : source;
+    const conversation = copy ? destination.copyGuestConversation(item.id, source) : source.open(item.id);
+    if (copy) await destination.remember();
+    checkCurrent();
+    return { conversation, problem: { ref: problem.ref, problemId: problem.problemId, title: problem.title, hasSample: !!problem.samples.length } };
+  });
   handle('tutor:clear', async (id: string, problem?: OjProblemRef) => {
     const scope = JSON.stringify(sessionScope(problem));
     const sessions = await getSessions(problem);
@@ -313,8 +343,9 @@ function setupIPC() {
     }
     const queryId = randomUUID();
     const trace = request.mode === 'concept' || request.editTurnId ? undefined : learning.tutor(key, request.conversationId,queryId);
-    const query = observations.beginQuery(key, request.mode, queryId, !!request.runEvidenceId);
-    const summary = store.value.adaptiveTutor && request.mode !== 'concept' ? observations.profiles.summary() : '';
+    const adaptive = store.value.adaptiveTutor !== false && request.mode !== 'concept';
+    const level = adaptive ? observations.profiles.data.level : undefined;
+    const query = observations.beginQuery(key, request.mode, queryId, !!request.runEvidenceId, request, level);
     const evidence = request.runEvidenceId && opened && request.file
       ? samples.find(caseScope(account,opened.root,request.file), request.runEvidenceId, store.value) : latestEvidence;
     try {
@@ -328,7 +359,11 @@ function setupIPC() {
       if (!window.isDestroyed()) window.webContents.send('tutor:event', event);
     }, request?.includeEvidence === true ? evidence : undefined,
     request?.oj === undefined ? undefined : () => oj.tutorContext(request.oj!), trace,
-    hashText(JSON.stringify([account, key, !!store.value.adaptiveTutor])), { summary, flags: query.flags });
+    hashText(JSON.stringify([account, key, store.value.adaptiveTutor !== false])), {
+      adaptive, level, flags: query.flags,
+      summary: info => adaptive && revision === accountRevision && store.value.adaptiveTutor !== false
+        ? observations.profiles.summary(Date.now(), info) : '',
+    });
     } catch (error) {
       query.emit({ kind: 'error', message: '提问未完成', id: request.id });
       throw error;
@@ -428,6 +463,7 @@ function setupIPC() {
     void store.event('debug.locate-crash', `${frame.file}:${frame.line}`, frame.file).catch(() => {});
     return { frame, failure };
   });
+  handle('learning:level', level => observations.profiles.setLevel(level));
   handle('learning:profile', async (action, id) => {
     const revision = accountRevision;
     if (action === 'clear') {

@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { LearnerLevel } from '../../shared/profile';
+import type { TeachingContext, TutorRequest } from '../../shared/types';
+import { isDialogueResponse } from './pedagogy';
 import { hashText } from './workspace';
 import { rules, type ConceptId } from '../../shared/profile';
 import type { RunEvent, TutorEvent, TutorMode, TutorStage } from '../../shared/types';
@@ -12,7 +15,7 @@ type Episode = {
   id: string; key: string; fingerprint: string; lastAt: number; charged: Set<ConceptId>;
   guided: boolean; patches: Patch[]; caseId?: string;
 };
-type Turn = { key: string; queryId: string; episodeId?: string; at: number };
+type Turn = TeachingContext & { conversationId?: string; key: string; queryId: string; episodeId?: string; at: number };
 type Suggestion = Turn & { conversationId: string; turnId: string };
 const turnMs = 5 * 60_000;
 
@@ -50,41 +53,59 @@ export class Observations {
     if (this.episode) this.episode.lastAt = this.now();
     this.finishTurn(action, action === 'query' ? 'next-query' : 'action');
   }
-  private finishTurn(action: 'edit' | 'query' | 'check' | 'none', endReason: 'reset'|'timeout'|'action'|'next-query') {
+  private finishTurn(action: 'edit' | 'query' | 'check' | 'none', endReason: 'reset'|'timeout'|'action'|'next-query', request?: TutorRequest) {
     const turn = this.turn;
     if (!turn) return;
     this.turn = undefined;
     const delay = Math.max(0, this.now() - turn.at);
     const quickFollowup = action === 'query' && delay <= 30000;
+    const eligible = turn.codeShape === 'partial' && (turn.posture === 'SOCRATIC_GUIDE' ||
+      turn.posture === 'PATCH_RECHECK' || turn.posture === 'CONSOLIDATE');
+    const excludedFromDependency = !eligible ||
+      !!request && (request.conversationId !== turn.conversationId || !!request.editTurnId || isDialogueResponse(request, turn.posture));
     if (action !== 'none') {
       const h = this.profiles.data.helpSeeking;
       h[action === 'edit' ? 'editFirstOutcomes' : action === 'check' ? 'checkFirstOutcomes' : 'queryFirstOutcomes']++;
-      if (quickFollowup) h.quickFollowupCount++;
-      h.recentOutcomes.push({ queryId: turn.queryId, action, quickFollowup, at: new Date(this.now()).toISOString() });
-      if (h.recentOutcomes.length > rules.window) h.recentOutcomes.shift();
+      if (!excludedFromDependency) {
+        if (quickFollowup) h.quickFollowupCount++;
+        h.recentOutcomes.push({ queryId: turn.queryId, action, quickFollowup, at: new Date(this.now()).toISOString() });
+        if (h.recentOutcomes.length > rules.window) h.recentOutcomes.shift();
+      }
       this.profiles.save();
     }
     this.study.append({ type:'study.turn_end', queryId: turn.queryId, episodeId: turn.episodeId, firstAction: action,
-      firstActionDelayMs: action === 'none' ? null : delay, manualEdit: action === 'edit', quickFollowup, endReason });
+      firstActionDelayMs: action === 'none' ? null : delay, manualEdit: action === 'edit', quickFollowup, excludedFromDependency, endReason });
   }
-  beginQuery(key: string, mode: TutorMode, queryId: string, hasLocalSample: boolean) {
+  beginQuery(key: string, mode: TutorMode, queryId: string, hasLocalSample: boolean, request?: TutorRequest, learnerLevel?: LearnerLevel) {
     const generation = this.generation;
     const sentAt = new Date(this.now()).toISOString();
     const concept = mode === 'concept';
-    if (!concept) this.action(key, 'query');
+    if (!concept) {
+      this.switchTask(key);
+      if (this.episode) this.episode.lastAt = this.now();
+      this.finishTurn('query', 'next-query', request);
+    }
+    const context: TeachingContext = {};
     const episode = concept ? undefined : this.episode;
     const episodeId = episode?.id;
     let stage: TutorStage | undefined, finished = false;
     const flags = { behaviorIncluded: false, profileIncluded: false };
     const emit = (event: TutorEvent) => {
       if (finished || generation !== this.generation) return;
-      if (event.kind === 'stage') stage = event.stage;
+      if (event.kind === 'stage') {
+        stage = event.stage;
+        context.posture = event.posture;
+        context.deadlockEscape = event.deadlockEscape;
+        context.codeShape = event.codeShape;
+        context.evidenceState = event.evidenceState;
+      }
       if (event.kind !== 'done' && event.kind !== 'cancelled' && event.kind !== 'error') return;
       finished = true;
       this.pending.delete(cancel);
       const at = this.now();
       const saved = event.kind === 'done' ? { conversationId: event.conversationId, turnId: event.turnId } : undefined;
       this.study.append({ type:'study.query', queryId, episodeId, sentAt, tutorMode: mode, ...flags, stage, hasLocalSample,
+        teacherPosture: context.posture, deadlockEscape: context.deadlockEscape, codeShape: context.codeShape, evidenceState: context.evidenceState, learnerLevel,
         profileRuleVersion: rules.version, replyStatus: event.kind, repliedAt: new Date(at).toISOString(), ...saved });
       if (event.kind !== 'done') return;
       const h = this.profiles.data.helpSeeking;
@@ -92,7 +113,7 @@ export class Observations {
       else {
         h.totalQueries++;
         if (episode && this.episode === episode) { episode.guided = true; episode.lastAt = at; }
-        this.turn = { key, queryId, episodeId, at };
+        this.turn = { key, queryId, episodeId, at, ...context, conversationId: saved?.conversationId };
         if (event.suggestion) this.suggestions.set(queryId, { ...this.turn, ...saved! });
       }
       this.profiles.save();

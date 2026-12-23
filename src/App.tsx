@@ -18,7 +18,7 @@ import type { CompilerInfo, CompletionStatus, DesktopAPI, Diagnostic, FileData, 
 
 const api: DesktopAPI = window.desktop;
 const unwrap = <T,>(r: Result<T>): T => { if (!r.ok) throw new Error(r.error); return r.value; };
-const initialSettings: Settings = { autoSave: true, compilerCpp: '', compilerC: '', gdbPath: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
+const initialSettings: Settings = { adaptiveTutor: true, classroomSync: true, autoSave: true, compilerCpp: '', compilerC: '', gdbPath: '', fontSize: 14,uiZoom:100,uiFontSize:13,completionEnabled:true,clangdPath:'', theme: 'light', timeoutMs: 10000, standard: 'c++17', recentWorkspaces: [] };
 type Tab = FileData & { saved: string; blocked?: boolean };
 const isDirty = (tab: Tab) => tab.content !== tab.saved;
 type CompilerTab = 'log' | 'input' | 'diagnostics' | 'live' | 'runtime';
@@ -108,6 +108,7 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [modalError, setModalError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [studyCondition, setStudyCondition] = useState('');
   const [compilers, setCompilers] = useState<CompilerInfo | null>(null);
   const [debuggerInfo, setDebuggerInfo] = useState<ToolInfo | null>(null);
   const [compilerChecking, setCompilerChecking] = useState(false);
@@ -210,6 +211,7 @@ export default function App() {
   useEffect(() => {
     if (!api) { notify('请通过桌面应用启动 CodeMentor Studio（npm start）。', true); return; }
     void attempt(async () => { const data = unwrap(await api.bootstrap()); setSettings(data.settings); setVersion(data.version); await detect(); });
+    void api.study().then(result => { if (result.ok) setStudyCondition(result.value); });
     return api.onRun(event => {
       if (event.kind === 'output') {
         setOutput(previous => previous + (event.text ?? ''));
@@ -608,10 +610,8 @@ export default function App() {
           </div>}
         </>}
         {sidebar === 'history' && <div className="sidebar-scroll"><p className="empty-note">{activePath || '先打开一个文件'}<br />每个文件保留最近 30 个保存版本。</p>{history.length ? history.map((s,i) => <button key={s.id} className={`history-item ${snapshot?.id === s.id ? 'selected' : ''}`} onClick={() => setSnapshot(s)}><History size={14} /><span>{new Date(s.time).toLocaleString('zh-CN')}<small>{s.hash.slice(0,8)} {i === 0 ? '· 最近保存' : ''}</small></span></button>) : <div className="empty-note">保存代码修改后，可在此对比历史版本。</div>}</div>}
-        {sidebar === 'events' && <LearningPanel api={api} enabled={Boolean(settings.adaptiveTutor)}
-          syncing={settings.classroomSync !== false} onSync={classroomSync => void attempt(() => updateSettings({ classroomSync }))}
-          onToggle={adaptiveTutor => void attempt(() => updateSettings({ adaptiveTutor }))} notify={notify}
-          revision={eventRevision} accountRevision={ojAccountRevision} />}
+        {sidebar === 'events' && <LearningPanel api={api} syncing={settings.classroomSync !== false} condition={studyCondition}
+          notify={notify} revision={eventRevision} accountRevision={ojAccountRevision} />}
       </aside>
       {divider('explorerWidth', '调整左侧栏宽度', 'workbench-explorer')}
       <main className="main-workbench">
@@ -749,7 +749,8 @@ export default function App() {
           attachment={codeDraft && codeDraft.root === workspace?.root ? codeDraft.code : undefined}
           exampleId={sample?.id} hasCurrentRun={!busy && !evidenceStale && (result !== null || runtimeFailure !== null)}
           runEvidenceId={evidenceId} sampleDraft={sampleDraft} sampleMismatch={sampleMismatch}
-          adaptive={!!settings.adaptiveTutor} onLearning={() => setSidebar('events')}
+          adaptive={settings.adaptiveTutor !== false}
+          onLearning={() => { if (settings.adaptiveTutor !== false) setSidebar('events'); else commandRef.current('settings'); }}
           canExplain={!busy && !evidenceStale && (diagnostics.length > 0 || runtimeFailure !== null || sampleMismatch)}
           diagnosticLabel={sampleMismatch ? '解释样例不符' : runtimeFailure?.kind === 'signal' ? '解释崩溃' : runtimeFailure ? '解释运行异常' : '解释报错'}
           getSource={() => sourceFile ? editor.current?.text() ?? active?.content : undefined}
@@ -814,6 +815,16 @@ export default function App() {
         <label>界面字号<select aria-label="界面字号" value={settings.uiFontSize} onChange={e=>void attempt(()=>updateSettings({uiFontSize:Number(e.target.value)}))}>{[11,12,13,14,15,16,17,18].map(v=><option key={v}>{v}</option>)}</select></label>
       </div>
       <section className="completion-settings"><div className="completion-heading"><strong>代码补全模块</strong><span className={`plugin-state ${completionInfo.state}`} data-testid="completion-status">{completionInfo.state==='ready'?'就绪':completionInfo.state==='disabled'?'已关闭':completionInfo.state==='missing'?'缺少程序':completionInfo.state==='error'?'异常':'按需启动'}</span></div><label className="checkbox-setting"><input type="checkbox" aria-label="启用代码补全" checked={settings.completionEnabled} onChange={e=>void attempt(()=>updateSettings({completionEnabled:e.target.checked}))}/><span title="Ctrl+Space">启用 clangd 补全</span></label>{(completionInfo.state === 'error' || completionInfo.state === 'missing') && <p>{completionInfo.message}</p>}<code title={completionInfo.path}>{completionInfo.path}</code><div className="completion-actions"><button className="secondary" onClick={()=>void attempt(async()=>{unwrap(await api.browseClangd());setSettings(unwrap(await api.settings()));await refreshCompletion();})}>选择 clangd…</button><button onClick={()=>void attempt(async()=>{await updateSettings({clangdPath:''});await refreshCompletion();})}>使用内置版本</button></div></section>
+      <section className="learning-settings">
+        <div className="completion-heading"><strong>教学辅导与课堂同步</strong></div>
+        <label className="checkbox-setting"><input type="checkbox" checked={settings.adaptiveTutor !== false}
+          onChange={e => void attempt(() => updateSettings({ adaptiveTutor: e.target.checked }))} /><span>启用行为辅导</span></label>
+        <p className="setting-note">画像持续保存在本机，未登录时共用访客空间。开启辅导后会向所选模型发送行为与画像摘要，AI 可在沙盒验证所附的 C 代码。</p>
+        <label className="checkbox-setting"><input type="checkbox" disabled={!!studyCondition} checked={settings.classroomSync !== false && !studyCondition}
+          onChange={e => void attempt(() => updateSettings({ classroomSync: e.target.checked }))} /><span>参与课堂行为同步</span></label>
+        <p className="setting-note">{studyCondition ? '本地实验组 ' + studyCondition + ' · 课堂上传已暂停' : settings.classroomSync !== false ? '登录后按 OJ 账号同步行为统计，含普通工程，不含画像、源码、样例和对话。' :
+          '已暂停收集新上传记录及重试。恢复时会继续发送原队列。'}</p>
+      </section>
       <label className="checkbox-setting"><input type="checkbox" aria-label="自动保存" checked={settings.autoSave} onChange={e => void attempt(() => updateSettings({ autoSave: e.target.checked }))} /><span>自动保存</span></label>
       <div className="modal-actions"><button className="primary" onClick={() => setSettingsOpen(false)}>完成</button></div>
     </div></div>}

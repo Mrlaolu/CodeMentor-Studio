@@ -253,7 +253,7 @@ export default function OjPanel({ api, visible, panelVisible, view, onView, navi
   function askAbout(problem: OjProblem, row?: OjSubmission) {
     onAsk({
       context: { problem: problem.ref, submissionId: row?.id },
-      title: problem.title,
+      title: problem.title, problemId: problem.problemId,
       accepted: row?.accepted,
       hasSample: problem.samples.length > 0,
     });
