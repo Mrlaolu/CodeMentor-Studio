@@ -153,7 +153,10 @@ export class Observations {
     const episodeId = episode?.id;
     let stage: TutorStage | undefined;
     let finished = false;
-    const flags = { behaviorIncluded: false, profileIncluded: false };
+    const flags: Partial<Extract<StudyEvent, { type: 'study.query' }>> & {
+      behaviorIncluded: boolean;
+      profileIncluded: boolean;
+    } = { behaviorIncluded: false, profileIncluded: false };
 
     const emit = (event: TutorEvent) => {
       if (finished || generation !== this.generation) return;

@@ -64,12 +64,12 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       return;
     }
     const wire = JSON.parse(raw) as Omit<ModelRequest, 'messages'> & {
-      messages: { role: string; content: string | { type: string; text?: string }[] }[];
+      messages: { role: string; content: string | { type: string; text?: string }[] | null }[];
     };
     const body: ModelRequest = {
       ...wire,
       messages: wire.messages.map(({ role, content }) => ({
-        role, content: typeof content === 'string' ? content : content.map(part => part.text ?? '').join(''),
+        role, content: typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => part.text ?? '').join('') : '',
       })),
     };
     requests.push({ body, auth: req.headers.authorization, url: req.url });

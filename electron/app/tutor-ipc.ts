@@ -171,6 +171,7 @@ export function registerTutorIPC(ctx: AppContext): void {
         {
           adaptive,
           level,
+          semanticGuardrail: ctx.store.value.semanticGuardrail === true,
           flags: query.flags,
           summary: info =>
             adaptive && guard.revision === ctx.accountRevision && ctx.store.value.adaptiveTutor !== false

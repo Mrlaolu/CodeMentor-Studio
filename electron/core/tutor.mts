@@ -4,7 +4,7 @@ import { stream as streamCompletions } from '@earendil-works/pi-ai/api/openai-co
 import { stream as streamResponses } from '@earendil-works/pi-ai/api/openai-responses';
 import { examples } from '../../shared/examples.js';
 import { isCodeFile, isCppOrHeader } from '../../shared/files.js';
-import { learningStates, type LearningSample } from '../../shared/learning.js';
+import { learningStates, type LearningSample, type LearningState } from '../../shared/learning.js';
 import type { OjTutorContext } from '../../shared/oj.js';
 import type { LearnerLevel } from '../../shared/profile.js';
 import { maxTutorSource, normalizeLines, uniqueEdit } from '../../shared/tutor.js';
@@ -23,11 +23,21 @@ import type {
   TutorSuggestion,
 } from '../../shared/types.js';
 import { analyzeCodeContext, type CodeInfo } from './code-readiness.js';
+import {
+  allowSamplingParams,
+  isGpt6Family,
+  resolveTutorReasoningEffort,
+} from './gpt6-responses.js';
 import { activityKey } from './learning.js';
 import { selectPosture, teachesInputLoop, teachingIntent } from './pedagogy.js';
 import { evidenceMatches } from './runtime.js';
 import { runSandbox } from './sandbox.js';
 import { advanceScaffold, allowSandboxTool, evidenceCheck, sourceHash, type FailureSeries } from './scaffolding.js';
+import {
+  checkSemanticGuardrail,
+  shouldRunSemanticGuardrail,
+  type GuardrailViolationType,
+} from './tutor-guardrail.js';
 import {
   conceptViolation,
   localSuggestion,
@@ -37,6 +47,7 @@ import {
   syntaxTeachViolation,
   teachingPrompt,
   violation,
+  type PolicyTemplateOverride,
 } from './tutor-policy.js';
 import { matchingCheck, tutorUsage, type TutorSessions } from './tutor-sessions.mjs';
 import { hashText, type Workspace } from './workspace.js';
@@ -74,9 +85,19 @@ export interface TutorPersonalization {
   summary: string | ((info: CodeInfo) => string);
   adaptive?: boolean;
   level?: LearnerLevel;
+  semanticGuardrail?: boolean;
+  policyOverride?: PolicyTemplateOverride;
   flags: {
     behaviorIncluded: boolean;
     profileIncluded: boolean;
+    learningState?: LearningState;
+    lexicalBlocked?: boolean;
+    semanticChecked?: boolean;
+    semanticBlocked?: boolean;
+    semanticViolationType?: GuardrailViolationType;
+    semanticDegraded?: boolean;
+    rewritePassed?: boolean;
+    fallbackUsed?: boolean;
     rewriteCount?: number;
     rewriteReason?: string;
     sandboxReused?: boolean;
@@ -343,7 +364,10 @@ function buildFallbackReply(
 export class Tutor {
   private active?: { id: string; controller: AbortController };
 
-  constructor(private readonly executeSandbox = runSandbox) {}
+  constructor(
+    private readonly executeSandbox = runSandbox,
+    private readonly executeGuardrail = checkSemanticGuardrail,
+  ) {}
 
   get busy(): boolean {
     return Boolean(this.active);
@@ -547,9 +571,25 @@ export class Tutor {
       const systemPrompt = concept
         ? MODE_INSTRUCTIONS.concept
         : isStarter
-          ? starterPrompt(basePrompt + reuseNotice, posture, intent.previous, intent.topic, intent.deadlockEscape, inputLoop)
+          ? starterPrompt(
+              basePrompt + reuseNotice,
+              posture,
+              intent.previous,
+              intent.topic,
+              intent.deadlockEscape,
+              inputLoop,
+              personalization?.policyOverride,
+            )
           : stage
-            ? teachingPrompt(basePrompt + reuseNotice, stage, style, topic, labPrompt, initialCheck)
+            ? teachingPrompt(
+                basePrompt + reuseNotice,
+                stage,
+                style,
+                topic,
+                labPrompt,
+                initialCheck,
+                personalization?.policyOverride,
+              )
             : sandbox
               ? `${basePrompt}\n${labPrompt}`
               : basePrompt;
@@ -691,12 +731,33 @@ export class Tutor {
           return { action: 'end' };
         },
         streamFn: (_model, agentContext, options) => {
+          const gpt6Effort =
+            model.api === 'openai-responses' && isGpt6Family(model.id)
+              ? resolveTutorReasoningEffort(model.id, stage, request.mode)
+              : undefined;
           const streamOptions: StreamOptions = {
             ...options,
             apiKey: connection.key,
             maxTokens: undefined,
             maxRetries: 0,
             cacheRetention: model.api === 'openai-responses' ? 'short' : 'none',
+            ...(gpt6Effort
+              ? {
+                  onPayload: payload => {
+                    if (!payload || typeof payload !== 'object') return payload;
+                    const body = { ...(payload as Record<string, unknown>) };
+                    body.reasoning = { effort: gpt6Effort };
+                    body.store = false;
+                    delete body.persistent;
+                    if (!allowSamplingParams(model.id, gpt6Effort)) {
+                      delete body.temperature;
+                      delete body.top_p;
+                      delete body.top_logprobs;
+                    }
+                    return body;
+                  },
+                }
+              : {}),
             onResponse: response => {
               status = response.status;
             },
@@ -780,6 +841,12 @@ export class Tutor {
         if (personalization) {
           personalization.flags.profileIncluded = Boolean(profile);
           personalization.flags.behaviorIncluded = Boolean(promptSample);
+          personalization.flags.learningState = sample?.state;
+          personalization.flags.lexicalBlocked = false;
+          personalization.flags.semanticChecked = false;
+          personalization.flags.semanticBlocked = false;
+          personalization.flags.semanticDegraded = false;
+          personalization.flags.fallbackUsed = false;
           personalization.flags.rewriteCount = 0;
           personalization.flags.sandboxReused = Boolean(cached);
         }
@@ -793,7 +860,7 @@ export class Tutor {
         extractChoices();
 
         const citedSource = context.code ?? context.selection?.text;
-        const review = () =>
+        const lexicalReview = () =>
           guard === 'concept'
             ? toolCalled
               ? '不得调用工具'
@@ -804,7 +871,46 @@ export class Tutor {
                 : syntaxTeachViolation(reply, info, intent.topic, intent.deadlockEscape, inputLoop)
               : guard && violation(reply, guard, quick, posture === 'DIAGNOSE' ? undefined : citedSource);
 
-        const violationReason = review();
+        const semanticEligible = shouldRunSemanticGuardrail(
+          personalization?.semanticGuardrail,
+          stage,
+          request.mode,
+        );
+        const runSemanticCheck = async () => {
+          if (!semanticEligible || !stage || !reply.trim() || failed || controller.signal.aborted) return;
+          if (personalization) personalization.flags.semanticChecked = true;
+          const result = await this.executeGuardrail(
+            {
+              stage,
+              posture,
+              question: request.question,
+              source: citedSource,
+              sandboxEvidence: evidenceForModel ?? (checks.length ? checks : undefined),
+              problemStatement: context.oj?.problem.statement ?? context.exercise?.statement,
+              draftReply: reply,
+            },
+            { endpoint: connection.endpoint, key: connection.key },
+          );
+          if (result.degraded) {
+            if (personalization) personalization.flags.semanticDegraded = true;
+            return;
+          }
+          if (!result.verdict.pass) {
+            if (personalization) {
+              personalization.flags.semanticBlocked = true;
+              personalization.flags.semanticViolationType = result.verdict.violationType;
+            }
+            return `语义门控拦截（${result.verdict.violationType}）：${result.verdict.fixHint}`;
+          }
+        };
+
+        let violationReason = lexicalReview();
+        if (violationReason) {
+          if (personalization) personalization.flags.lexicalBlocked = true;
+        } else if (guard && !failed && !controller.signal.aborted) {
+          violationReason = await runSemanticCheck();
+        }
+
         if (guard && violationReason && !failed && !controller.signal.aborted) {
           rewriting = true;
           if (personalization) {
@@ -818,7 +924,16 @@ export class Tutor {
           await agent.prompt(JSON.stringify({ question: `只改写上一条答复，禁止调用工具。${violationReason}` }));
           extractChoices();
 
-          if (!controller.signal.aborted && (failed || !reply.trim() || toolCalled || review())) {
+          let recheckFailure: string | undefined;
+          if (!controller.signal.aborted) {
+            if (failed || !reply.trim() || toolCalled) {
+              recheckFailure = 'rewrite-invalid';
+            } else {
+              recheckFailure = lexicalReview() ?? (await runSemanticCheck());
+            }
+          }
+
+          if (!controller.signal.aborted && recheckFailure) {
             choices = suggestedInput = undefined;
             reply = isStarter
               ? starterFallback(
@@ -832,7 +947,13 @@ export class Tutor {
                 )
               : buildFallbackReply(concept, stage, context.latestRun);
             failed = false;
+            if (personalization) {
+              personalization.flags.fallbackUsed = true;
+              personalization.flags.rewritePassed = false;
+            }
             if (answer) answer = { ...answer, stopReason: 'stop', errorMessage: undefined };
+          } else if (!controller.signal.aborted && personalization) {
+            personalization.flags.rewritePassed = true;
           }
         }
       } finally {

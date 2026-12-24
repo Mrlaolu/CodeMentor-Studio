@@ -10,6 +10,7 @@ import { assertBoolean, assertBoundedString, assertIntRange, assertOneOf } from 
 export const defaults: Settings = {
   adaptiveTutor: true,
   classroomSync: true,
+  semanticGuardrail: false,
   compilerCpp: '',
   compilerC: '',
   gdbPath: '',
@@ -103,6 +104,9 @@ export class Store {
     }
     if (input.adaptiveTutor !== undefined) {
       output.adaptiveTutor = assertBoolean(input.adaptiveTutor, '行为辅导开关无效。');
+    }
+    if (input.semanticGuardrail !== undefined) {
+      output.semanticGuardrail = assertBoolean(input.semanticGuardrail, '二级语义门控开关无效。');
     }
     if (input.completionEnabled !== undefined) {
       output.completionEnabled = assertBoolean(input.completionEnabled, '补全开关必须为布尔值。');

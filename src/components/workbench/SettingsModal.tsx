@@ -236,6 +236,17 @@ export default function SettingsModal({
               ? '登录后按 OJ 账号同步行为统计，含普通工程，不含画像、源码、样例和对话。'
               : '已暂停收集新上传记录及重试。恢复时会继续发送原队列。'}
         </p>
+        <label className="checkbox-setting">
+          <input
+            type="checkbox"
+            checked={settings.semanticGuardrail === true}
+            onChange={event => onUpdateSettings({ semanticGuardrail: event.target.checked })}
+          />
+          <span>启用二级语义门控</span>
+        </label>
+        <p className="setting-note">
+          在 L1/L2 通过词法检查后追加轻量语义复核（4 秒超时自动放行），拦截自然语言隐性剧透与实证虚构。
+        </p>
       </section>
 
       <label className="checkbox-setting">

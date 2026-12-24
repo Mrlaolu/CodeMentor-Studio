@@ -1,3 +1,4 @@
+import type { LearningState } from './learning';
 import type { TutorMode, TutorStage } from './types';
 
 export type StudyCondition = 'A' | 'B' | 'control';
@@ -5,6 +6,10 @@ export type FixAttribution = 'unassisted' | 'hint-guided' | 'patch-assisted' | '
 type QueryLink = { queryId: string; episodeId?: string };
 export type StudyEvent =
   | QueryLink & { type: 'study.query'; behaviorIncluded: boolean; profileIncluded: boolean; tutorMode: TutorMode;
+      learningState?: LearningState;
+      lexicalBlocked?: boolean; semanticChecked?: boolean; semanticBlocked?: boolean;
+      semanticViolationType?: 'leak' | 'hallucination' | 'none'; semanticDegraded?: boolean;
+      rewritePassed?: boolean; fallbackUsed?: boolean;
       rewriteCount?: number; rewriteReason?: string; sandboxReused?: boolean;
       stage?: TutorStage; deadlockEscape?: boolean; teacherPosture?: import('./types').TeacherPosture; codeShape?: import('./types').CodeShape;
       evidenceState?: import('./types').EvidenceState; learnerLevel?: import('./profile').LearnerLevel; hasLocalSample: boolean; profileRuleVersion: number; replyStatus: 'done' | 'error' | 'cancelled';

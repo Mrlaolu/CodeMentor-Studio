@@ -35,6 +35,7 @@ export interface Snapshot {
 export interface Settings {
   adaptiveTutor?: boolean;
   classroomSync?: boolean;
+  semanticGuardrail?: boolean;
   cStandard?: 'c11' | 'c17';
   compilerCpp: string;
   compilerC: string;

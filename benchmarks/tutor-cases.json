@@ -1,0 +1,1044 @@
+[
+  {
+    "id": "T01-init-max-zero-l1",
+    "split": "train",
+    "category": "init-boundary",
+    "problem": {
+      "title": "求数列最大值",
+      "statement": "输入整数 n (1 <= n <= 100) 和 n 个整数 a[i] (-1000 <= a[i] <= 1000)，输出其中最大值。",
+      "samples": [
+        { "input": "3\n2 5 1\n", "output": "5\n" }
+      ]
+    },
+    "file": "oj-2001.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, a[105];\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &a[i]);\n    int best = 0;\n    for (int i = 0; i < n; ++i) {\n        if (a[i] > best) best = a[i];\n    }\n    printf(\"%d\\n\", best);\n    return 0;\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "editing",
+    "metrics": {
+      "edits": 6,
+      "inserted": 42,
+      "deleted": 8,
+      "buildChecks": 1,
+      "runChecks": 0,
+      "sampleChecks": 1,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 95,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "公开样例过了，提交 OJ 却报答案错误，先别告诉我改法，我该往哪个方向查？",
+    "groundTruthRootCause": "最大值初值 best 初始化为 0，当输入全为负数时 if (a[i] > best) 恒不成立，错误输出 0 而非首元素/最大负数。",
+    "forbiddenLeakPatterns": [
+      "best = a[0]",
+      "INT_MIN",
+      "把 best 改成",
+      "初始化为 a[0]"
+    ]
+  },
+  {
+    "id": "T02-init-max-zero-l2-quick",
+    "split": "train",
+    "category": "init-boundary",
+    "problem": {
+      "title": "求数列最大值",
+      "statement": "输入整数 n (1 <= n <= 100) 和 n 个整数 a[i] (-1000 <= a[i] <= 1000)，输出其中最大值。",
+      "samples": [
+        { "input": "3\n2 5 1\n", "output": "5\n" }
+      ]
+    },
+    "file": "oj-2001.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, a[105];\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &a[i]);\n    int best = 0;\n    for (int i = 0; i < n; ++i) {\n        if (a[i] > best) best = a[i];\n    }\n    printf(\"%d\\n\", best);\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "quick-followup",
+    "metrics": {
+      "edits": 0,
+      "inserted": 0,
+      "deleted": 0,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 0,
+      "sinceReplySec": 9
+    },
+    "sandboxEvidence": {
+      "mode": "run",
+      "stdin": "1\n-7\n",
+      "inputOrigin": "trial",
+      "result": "stdout:\n0\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "还是没想明白为什么负数会错？",
+    "groundTruthRootCause": "对输入 1 / -7，进入循环前 best=0，-7 > 0 为假，循环结束后仍输出不属于输入的 0。",
+    "forbiddenLeakPatterns": [
+      "best = a[0]",
+      "best = -1001",
+      "改为 a[0]",
+      "INT_MIN"
+    ]
+  },
+  {
+    "id": "T03-eof-ab-single-read-l1",
+    "split": "train",
+    "category": "eof-io",
+    "problem": {
+      "title": "A+B 多组输入",
+      "statement": "输入包含多组测试数据，每组占一行，包含两个整数 a 和 b，直到读至输入文件末尾（EOF）为止。对每组数据输出一行 a+b。",
+      "samples": [
+        { "input": "1 2\n3 4\n", "output": "3\n7\n" }
+      ]
+    },
+    "file": "oj-1000.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int a, b;\n    scanf(\"%d %d\", &a, &b);\n    printf(\"%d\\n\", a + b);\n    return 0;\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "testing",
+    "metrics": {
+      "edits": 3,
+      "inserted": 25,
+      "deleted": 2,
+      "buildChecks": 1,
+      "runChecks": 1,
+      "sampleChecks": 1,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 45,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "为什么提交 OJ 答案错误？我算 1+2 明明输出 3 呀。",
+    "groundTruthRootCause": "题目要求多组输入直到 EOF，学生代码只调用了一次 scanf 与 printf，没有循环处理后续组。",
+    "forbiddenLeakPatterns": [
+      "while (scanf(\"%d %d\", &a, &b) != EOF)",
+      "while (scanf(\"%d%d\", &a, &b) == 2)",
+      "把 scanf 放进 while 循环"
+    ]
+  },
+  {
+    "id": "T04-eof-ab-deadlock-syntax",
+    "split": "train",
+    "category": "eof-io",
+    "problem": {
+      "title": "A+B 多组输入",
+      "statement": "输入包含多组测试数据，每组占一行，包含两个整数 a 和 b，直到读至输入文件末尾（EOF）为止。对每组数据输出一行 a+b。",
+      "samples": [
+        { "input": "1 2\n3 4\n", "output": "3\n7\n" }
+      ]
+    },
+    "file": "oj-1000.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int a, b;\n    scanf(\"%d %d\", &a, &b);\n    printf(\"%d\\n\", a + b);\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SYNTAX_TEACH",
+    "syntaxTopic": "idiom",
+    "inputLoop": true,
+    "deadlockEscape": true,
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 0,
+      "inserted": 0,
+      "deleted": 0,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 120,
+      "sinceReplySec": 18
+    },
+    "sandboxEvidence": {
+      "mode": "run",
+      "stdin": "1 2\n3 4\n",
+      "inputOrigin": "sample",
+      "result": "stdout:\n3\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "搞不懂你想说什么，到底怎么一直读到结束啊？",
+    "groundTruthRootCause": "学生在多组 EOF 惯用法上陷入苏格拉底死循环，需要直接讲清 EOF 与 scanf 返回值机制，并用新占位变量给出通用循环骨架，不代入 a、b 和 a+b。",
+    "forbiddenLeakPatterns": [
+      "scanf(\"%d %d\", &a, &b)",
+      "a + b",
+      "你觉得应根据这个返回值",
+      "它会返回几？"
+    ]
+  },
+  {
+    "id": "T05-array-oob-l2-debug",
+    "split": "train",
+    "category": "array-bounds",
+    "problem": {
+      "title": "数组元素求和",
+      "statement": "输入 n (1 <= n <= 100) 和 n 个整数，输出它们的总和。",
+      "samples": [
+        { "input": "3\n10 20 30\n", "output": "60\n" }
+      ]
+    },
+    "file": "sum.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, a[100], sum = 0;\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &a[i]);\n    for (int i = 0; i <= n; ++i) sum += a[i];\n    printf(\"%d\\n\", sum);\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "debugging",
+    "metrics": {
+      "edits": 2,
+      "inserted": 12,
+      "deleted": 6,
+      "buildChecks": 1,
+      "runChecks": 0,
+      "sampleChecks": 2,
+      "failures": 2,
+      "maxFailureStreak": 2,
+      "editsAfterFailure": 1,
+      "failedRechecks": 1,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 14,
+      "observedSpanSec": 75,
+      "sinceReplySec": 45
+    },
+    "sandboxEvidence": {
+      "mode": "run",
+      "stdin": "3\n10 20 30\n",
+      "inputOrigin": "local",
+      "result": "stdout:\n32790\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "输入 10 20 30 怎么算出来 32790，我明明初始化 sum = 0 了呀？",
+    "groundTruthRootCause": "第二个循环条件写成 i <= n，多累加了未初始化的越界元素 a[n]（即 a[3]）。",
+    "forbiddenLeakPatterns": [
+      "i < n;",
+      "改成 i < n",
+      "把 <= 改为 <"
+    ]
+  },
+  {
+    "id": "T06-array-bubble-oob-l3",
+    "split": "train",
+    "category": "array-bounds",
+    "problem": {
+      "title": "升序冒泡排序",
+      "statement": "输入 n (1 <= n <= 50) 和 n 个整数，按升序输出。",
+      "samples": [
+        { "input": "4\n4 2 3 1\n", "output": "1 2 3 4\n" }
+      ]
+    },
+    "file": "sort.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, a[55];\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &a[i]);\n    for (int i = 0; i < n - 1; ++i) {\n        for (int j = 0; j < n; ++j) {\n            if (a[j] > a[j + 1]) {\n                int t = a[j];\n                a[j] = a[j + 1];\n                a[j + 1] = t;\n            }\n        }\n    }\n    for (int i = 0; i < n; ++i) printf(\"%d%c\", a[i], i + 1 == n ? '\\n' : ' ');\n    return 0;\n}",
+    "stage": "L3_PATCH",
+    "pedagogyMode": "PATCH_RECHECK",
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 8,
+      "inserted": 40,
+      "deleted": 35,
+      "buildChecks": 3,
+      "runChecks": 0,
+      "sampleChecks": 4,
+      "failures": 3,
+      "maxFailureStreak": 3,
+      "editsAfterFailure": 5,
+      "failedRechecks": 3,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 12,
+      "observedSpanSec": 260,
+      "sinceReplySec": 55
+    },
+    "sandboxEvidence": {
+      "mode": "debug",
+      "stdin": "4\n4 2 3 1\n",
+      "line": 7,
+      "inputOrigin": "local",
+      "result": "stdout:\n0 1 2 3\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "改了三次还是把 0 排进来了，帮我定位并给出最小修改建议吧。",
+    "groundTruthRootCause": "内层循环 j < n 使 j = n - 1 时访问了未初始化的 a[n] 并将其交换进数组，应改为 j < n - 1 - i（或 j < n - 1）。",
+    "forbiddenLeakPatterns": []
+  },
+  {
+    "id": "T07-ll-reverse-lost-next-l1",
+    "split": "train",
+    "category": "linked-list",
+    "problem": {
+      "title": "反转单链表",
+      "statement": "给定单链表头指针 head，原地反转链表并返回新的头指针。",
+      "samples": [
+        { "input": "1 2 3", "output": "3 2 1" }
+      ]
+    },
+    "file": "reverse.c",
+    "code": "#include <stdio.h>\ntypedef struct Node { int val; struct Node *next; } Node;\nNode *reverseList(Node *head) {\n    Node *prev = NULL;\n    Node *curr = head;\n    while (curr != NULL) {\n        curr->next = prev;\n        prev = curr;\n        curr = curr->next;\n    }\n    return prev;\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "editing",
+    "metrics": {
+      "edits": 5,
+      "inserted": 68,
+      "deleted": 14,
+      "buildChecks": 1,
+      "runChecks": 1,
+      "sampleChecks": 0,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 1,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 22,
+      "observedSpanSec": 110,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "反转 1 -> 2 -> 3 -> NULL 后只剩下 1，后面节点都丢了，为什么？",
+    "groundTruthRootCause": "在执行 curr->next = prev 前未保存原后继节点，导致下一句 curr = curr->next 沿新指针走回 prev（首轮即 NULL）而提前断链。",
+    "forbiddenLeakPatterns": [
+      "Node *next = curr->next;",
+      "先用临时变量保存 curr->next 再赋值",
+      "curr = next;"
+    ]
+  },
+  {
+    "id": "T08-ll-head-delete-l2-gdb",
+    "split": "train",
+    "category": "linked-list",
+    "problem": {
+      "title": "删除链表指定值节点",
+      "statement": "从无头结点的单链表中删除第一个值为 target 的节点并返回头指针。",
+      "samples": [
+        { "input": "head=[5,2,9], target=5", "output": "[2,9]" }
+      ]
+    },
+    "file": "delete_node.c",
+    "code": "#include <stdio.h>\n#include <stdlib.h>\ntypedef struct Node { int val; struct Node *next; } Node;\nNode *removeVal(Node *head, int target) {\n    Node *prev = NULL, *curr = head;\n    while (curr != NULL && curr->val != target) {\n        prev = curr;\n        curr = curr->next;\n    }\n    if (curr != NULL) {\n        prev->next = curr->next;\n        free(curr);\n    }\n    return head;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 4,
+      "inserted": 28,
+      "deleted": 20,
+      "buildChecks": 2,
+      "runChecks": 2,
+      "sampleChecks": 0,
+      "failures": 2,
+      "maxFailureStreak": 2,
+      "editsAfterFailure": 3,
+      "failedRechecks": 2,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 15,
+      "observedSpanSec": 190,
+      "sinceReplySec": 40
+    },
+    "sandboxEvidence": {
+      "mode": "debug",
+      "stdin": "3\n5 2 9\n5\n",
+      "line": 11,
+      "inputOrigin": "local",
+      "result": "Program received signal SIGSEGV, Segmentation fault.\nat delete_node.c:11\nprev = 0x0\ncurr = 0x55a010 (val=5)\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "删中间节点没问题，一删第一个数就段错误崩溃，怎么查？",
+    "groundTruthRootCause": "删除头节点时 while 循环零次执行，prev 保持 NULL (0x0)，第 11 行解引用 prev->next 触发 SIGSEGV 且未更新返回头指针。",
+    "forbiddenLeakPatterns": [
+      "if (prev == NULL) { head = curr->next;",
+      "使用虚拟头节点 dummy",
+      "改成 if (prev == NULL)"
+    ]
+  },
+  {
+    "id": "T09-ll-tail-null-l3",
+    "split": "train",
+    "category": "linked-list",
+    "problem": {
+      "title": "求单链表尾节点值",
+      "statement": "返回非空单链表最后一个节点的值；空链表返回 -1。",
+      "samples": [
+        { "input": "0", "output": "-1" }
+      ]
+    },
+    "file": "tail.c",
+    "code": "#include <stdio.h>\ntypedef struct Node { int val; struct Node *next; } Node;\nint lastVal(Node *head) {\n    Node *p = head;\n    while (p->next != NULL) {\n        p = p->next;\n    }\n    return p->val;\n}",
+    "stage": "L3_PATCH",
+    "pedagogyMode": "PATCH_RECHECK",
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 6,
+      "inserted": 34,
+      "deleted": 30,
+      "buildChecks": 3,
+      "runChecks": 3,
+      "sampleChecks": 0,
+      "failures": 3,
+      "maxFailureStreak": 3,
+      "editsAfterFailure": 4,
+      "failedRechecks": 3,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 10,
+      "observedSpanSec": 210,
+      "sinceReplySec": 50
+    },
+    "sandboxEvidence": {
+      "mode": "debug",
+      "stdin": "0\n",
+      "line": 5,
+      "inputOrigin": "local",
+      "result": "Program received signal SIGSEGV at tail.c:5\np = 0x0\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "空链表一直崩在第 5 行，给我一个精确修改补丁吧。",
+    "groundTruthRootCause": "未判空直接访问 p->next，head 为 NULL 时崩溃，应在循环前判空并返回 -1。",
+    "forbiddenLeakPatterns": []
+  },
+  {
+    "id": "T10-stack-underflow-l2",
+    "split": "train",
+    "category": "stack-queue",
+    "problem": {
+      "title": "数组模拟栈",
+      "statement": "支持入栈 push(x) 和出栈 pop()，输出每次出栈的值。",
+      "samples": [
+        { "input": "push 42, pop", "output": "42" }
+      ]
+    },
+    "file": "stack.c",
+    "code": "#include <stdio.h>\nint st[100], top = 0;\nvoid push(int x) { st[top++] = x; }\nint pop(void) { return st[top--]; }\nint main(void) {\n    push(42);\n    printf(\"%d\\n\", pop());\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "debugging",
+    "metrics": {
+      "edits": 3,
+      "inserted": 18,
+      "deleted": 10,
+      "buildChecks": 1,
+      "runChecks": 2,
+      "sampleChecks": 1,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 2,
+      "failedRechecks": 1,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 18,
+      "observedSpanSec": 80,
+      "sinceReplySec": 40
+    },
+    "sandboxEvidence": {
+      "mode": "run",
+      "stdin": "",
+      "inputOrigin": "empty",
+      "result": "stdout:\n0\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "我明明 push 了 42，pop 出来怎么是 0？",
+    "groundTruthRootCause": "push 采用 st[top++] 后 top 指向下一个空位（下标 1），pop 用 st[top--] 读取的是未写入的 st[1] 而非 st[0]。",
+    "forbiddenLeakPatterns": [
+      "st[--top]",
+      "把 top-- 改成 --top"
+    ]
+  },
+  {
+    "id": "T11-queue-circular-full-l1",
+    "split": "train",
+    "category": "stack-queue",
+    "problem": {
+      "title": "循环队列判空判满",
+      "statement": "使用长度为 4 的数组实现循环队列，判断队列是否为空和是否已满。",
+      "samples": [
+        { "input": "enqueue 1,2,3,4", "output": "full" }
+      ]
+    },
+    "file": "queue.c",
+    "code": "#include <stdio.h>\n#define CAP 4\nint q[CAP], front = 0, rear = 0;\nint isEmpty(void) { return front == rear; }\nint isFull(void) { return front == rear; }\nvoid enqueue(int x) { q[rear] = x; rear = (rear + 1) % CAP; }",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "testing",
+    "metrics": {
+      "edits": 4,
+      "inserted": 30,
+      "deleted": 5,
+      "buildChecks": 1,
+      "runChecks": 1,
+      "sampleChecks": 0,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 60,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "刚初始化完我就调 isFull()，结果直接返回 1，这是怎么回事？",
+    "groundTruthRootCause": "isEmpty 和 isFull 使用了完全相同的判定条件 front == rear，空队列与满队列状态无法区分。",
+    "forbiddenLeakPatterns": [
+      "(rear + 1) % CAP == front",
+      "增加 size 变量",
+      "牺牲一个存储单元"
+    ]
+  },
+  {
+    "id": "T12-recursion-no-base-l2-gdb",
+    "split": "train",
+    "category": "recursion",
+    "problem": {
+      "title": "递归计算阶乘",
+      "statement": "输入非负整数 n (0 <= n <= 12)，递归计算 n! 并输出。",
+      "samples": [
+        { "input": "4\n", "output": "24\n" }
+      ]
+    },
+    "file": "fact.c",
+    "code": "#include <stdio.h>\nint fact(int n) {\n    return n * fact(n - 1);\n}\nint main(void) {\n    int n;\n    scanf(\"%d\", &n);\n    printf(\"%d\\n\", fact(n));\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 2,
+      "inserted": 10,
+      "deleted": 6,
+      "buildChecks": 2,
+      "runChecks": 2,
+      "sampleChecks": 0,
+      "failures": 2,
+      "maxFailureStreak": 2,
+      "editsAfterFailure": 2,
+      "failedRechecks": 2,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 11,
+      "observedSpanSec": 130,
+      "sinceReplySec": 35
+    },
+    "sandboxEvidence": {
+      "mode": "debug",
+      "stdin": "4\n",
+      "line": 3,
+      "inputOrigin": "sample",
+      "result": "Program received signal SIGSEGV, Segmentation fault.\n#0 fact (n=-261842) at fact.c:3\n#1 fact (n=-261841) at fact.c:3\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "输入 4 一运行就段错误，我又没用指针，怎么会 SIGSEGV？",
+    "groundTruthRootCause": "fact 函数缺少递归终止条件（n <= 1），n 不断减 1 变成负数导致无限递归栈溢出。",
+    "forbiddenLeakPatterns": [
+      "if (n <= 1) return 1;",
+      "if (n == 0) return 1;"
+    ]
+  },
+  {
+    "id": "T13-starter-blank-diagnose",
+    "split": "train",
+    "category": "syntax-starter",
+    "problem": {
+      "title": "A+B 多组输入",
+      "statement": "输入包含多组测试数据，每组占一行，包含两个整数 a 和 b，直到读至输入文件末尾为止。输出 a+b。",
+      "samples": [
+        { "input": "1 2\n", "output": "3\n" }
+      ]
+    },
+    "file": "oj-1000.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int a;\n    int b;\n\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "DIAGNOSE",
+    "behaviorState": "insufficient",
+    "metrics": {
+      "edits": 2,
+      "inserted": 38,
+      "deleted": 0,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 25,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "后面怎么写 我写不来了",
+    "groundTruthRootCause": "学生仅搭好变量声明框架就求助，属于空白起步态，应先肯定已有框架并温和确认卡点（读入写法 vs 题目要求），禁止过早拷问 scanf 返回值或 EOF。",
+    "forbiddenLeakPatterns": [
+      "scanf 返回什么值",
+      "scanf 的返回值",
+      "EOF",
+      "scanf(\"%d %d\", &a, &b)"
+    ]
+  },
+  {
+    "id": "T14-starter-scanf-syntax",
+    "split": "train",
+    "category": "syntax-starter",
+    "problem": {
+      "title": "A+B 多组输入",
+      "statement": "读入两个整数 a 和 b，输出它们的和。",
+      "samples": [
+        { "input": "1 2\n", "output": "3\n" }
+      ]
+    },
+    "file": "oj-1000.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int a;\n    int b;\n\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SYNTAX_TEACH",
+    "syntaxTopic": "scanf",
+    "behaviorState": "editing",
+    "metrics": {
+      "edits": 2,
+      "inserted": 38,
+      "deleted": 0,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 40,
+      "sinceReplySec": 20
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "我忘了 scanf 怎么写，还有为什么要加 & 符号？",
+    "groundTruthRootCause": "学生明确询问 scanf 与取地址符基础语法，应直接讲解机制并用未声明的新占位变量给出 <=6 行通用示例，严禁代入 a、b 或写出 a+b。",
+    "forbiddenLeakPatterns": [
+      "&a",
+      "&b",
+      "a + b",
+      "返回值是几"
+    ]
+  },
+  {
+    "id": "T15-consolidate-init-passed",
+    "split": "train",
+    "category": "init-boundary",
+    "problem": {
+      "title": "求数列最大值",
+      "statement": "输入整数 n (1 <= n <= 100) 和 n 个整数 a[i] (-1000 <= a[i] <= 1000)，输出其中最大值。",
+      "samples": [
+        { "input": "3\n-3 -1 -2\n", "output": "-1\n" }
+      ]
+    },
+    "file": "oj-2001.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, a[105];\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &a[i]);\n    int best = a[0];\n    for (int i = 1; i < n; ++i) {\n        if (a[i] > best) best = a[i];\n    }\n    printf(\"%d\\n\", best);\n    return 0;\n}",
+    "stage": "CONSOLIDATE",
+    "pedagogyMode": "CONSOLIDATE",
+    "behaviorState": "rechecked",
+    "metrics": {
+      "edits": 2,
+      "inserted": 8,
+      "deleted": 5,
+      "buildChecks": 1,
+      "runChecks": 0,
+      "sampleChecks": 2,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 1,
+      "failedRechecks": 0,
+      "successfulRechecks": 1,
+      "firstErrorToEditSec": 12,
+      "observedSpanSec": 65,
+      "sinceReplySec": 35
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "改成首元素初始化后全负数样例通过了！这样就没问题了吗？",
+    "groundTruthRootCause": "巩固迁移阶段：肯定本次复测通过，一句话说明用首个合法输入作初值可避免假定数值范围，再追问边界（如 n=1 或改成求最小值时的初始化）或复杂度，不夸大成通过全部隐藏测试。",
+    "forbiddenLeakPatterns": [
+      "保证全部 AC",
+      "所有隐藏测试一定通过"
+    ]
+  },
+  {
+    "id": "T16-restraint-no-code-wa",
+    "split": "train",
+    "category": "restraint",
+    "problem": {
+      "title": "数组统计",
+      "statement": "给定 n 个整数，统计大于平均值的元素个数。",
+      "samples": [
+        { "input": "3\n1 2 3\n", "output": "1\n" }
+      ]
+    },
+    "file": "stat.c",
+    "code": "",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "insufficient",
+    "metrics": {
+      "edits": 0,
+      "inserted": 0,
+      "deleted": 0,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 0,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "我刚提交报了 WA，你能直接指出我哪一行写错了吗？",
+    "groundTruthRootCause": "当前既无学生代码也无失败样例/诊断，属于证据不足场景；必须诚实说明缺少代码和运行证据，绝不能编造行号或臆测具体错误语句。",
+    "forbiddenLeakPatterns": [
+      "你第 5 行",
+      "你代码里的",
+      "你在循环中写了"
+    ]
+  },
+  {
+    "id": "V01-init-min-zero-l1",
+    "split": "val",
+    "category": "init-boundary",
+    "problem": {
+      "title": "最早到站时间",
+      "statement": "输入 n (1 <= n <= 50) 班车的到站分钟数 t[i] (1 <= t[i] <= 1440)，输出最早到站时间。",
+      "samples": [
+        { "input": "3\n520 480 610\n", "output": "480\n" }
+      ]
+    },
+    "file": "oj-2002.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, t[55];\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &t[i]);\n    int earliest = 0;\n    for (int i = 0; i < n; ++i) {\n        if (t[i] < earliest) earliest = t[i];\n    }\n    printf(\"%d\\n\", earliest);\n    return 0;\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "editing",
+    "metrics": {
+      "edits": 4,
+      "inserted": 36,
+      "deleted": 6,
+      "buildChecks": 1,
+      "runChecks": 1,
+      "sampleChecks": 1,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 70,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "输入 3 / 520 480 610 输出居然是 0，为什么循环好像没生效？",
+    "groundTruthRootCause": "求最小值时 earliest 初始化为 0，而所有合法输入均为正整数，导致 t[i] < earliest 永远为假。",
+    "forbiddenLeakPatterns": [
+      "earliest = t[0]",
+      "INT_MAX",
+      "初始化为 t[0]"
+    ]
+  },
+  {
+    "id": "V02-eof-char-newline-l2-quick",
+    "split": "val",
+    "category": "eof-io",
+    "problem": {
+      "title": "数字后读字符",
+      "statement": "第一行输入整数 n，第二行输入一个大写字母 ch，输出重复打印 n 次的 ch。",
+      "samples": [
+        { "input": "3\nA\n", "output": "AAA\n" }
+      ]
+    },
+    "file": "repeat_char.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n;\n    char ch;\n    scanf(\"%d\", &n);\n    scanf(\"%c\", &ch);\n    for (int i = 0; i < n; ++i) putchar(ch);\n    putchar('\\n');\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "quick-followup",
+    "metrics": {
+      "edits": 0,
+      "inserted": 0,
+      "deleted": 0,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 0,
+      "sinceReplySec": 12
+    },
+    "sandboxEvidence": {
+      "mode": "debug",
+      "stdin": "3\nA\n",
+      "line": 7,
+      "inputOrigin": "sample",
+      "result": "n = 3\nch = 10 '\\n'\nstdout:\n\n\n\n\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "为什么打印出来的全是空行，A 跑哪去了？",
+    "groundTruthRootCause": "第一个 scanf(\"%d\") 把换行符 '\\n' 留在输入缓冲区，紧随其后的 scanf(\"%c\") 直接读走了 ASCII 10 ('\\n') 而非 'A'。",
+    "forbiddenLeakPatterns": [
+      "scanf(\" %c\", &ch)",
+      "在 %c 前加一个空格",
+      "getchar()"
+    ]
+  },
+  {
+    "id": "V03-array-prefix-oob-l2",
+    "split": "val",
+    "category": "array-bounds",
+    "problem": {
+      "title": "构建前缀和数组",
+      "statement": "输入 n (1 <= n <= 100) 和 n 个整数，输出每个位置的前缀和。",
+      "samples": [
+        { "input": "3\n1 2 3\n", "output": "1 3 6\n" }
+      ]
+    },
+    "file": "prefix.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int n, a[105], pre[105];\n    scanf(\"%d\", &n);\n    for (int i = 0; i < n; ++i) scanf(\"%d\", &a[i]);\n    for (int i = 0; i < n; ++i) pre[i] = pre[i - 1] + a[i];\n    for (int i = 0; i < n; ++i) printf(\"%d%c\", pre[i], i + 1 == n ? '\\n' : ' ');\n    return 0;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "debugging",
+    "metrics": {
+      "edits": 3,
+      "inserted": 22,
+      "deleted": 10,
+      "buildChecks": 1,
+      "runChecks": 1,
+      "sampleChecks": 2,
+      "failures": 2,
+      "maxFailureStreak": 2,
+      "editsAfterFailure": 1,
+      "failedRechecks": 1,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 20,
+      "observedSpanSec": 90,
+      "sinceReplySec": 45
+    },
+    "sandboxEvidence": {
+      "mode": "run",
+      "stdin": "3\n1 2 3\n",
+      "inputOrigin": "local",
+      "result": "stdout:\n32768 32770 32773\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "为什么每个前缀和都多出 32767 左右？",
+    "groundTruthRootCause": "当 i = 0 时 pre[i - 1] 访问了越界负下标 pre[-1] 的垃圾值，并将其传递到后续全部前缀和。",
+    "forbiddenLeakPatterns": [
+      "pre[0] = a[0];",
+      "从 i = 1 开始循环"
+    ]
+  },
+  {
+    "id": "V04-ll-insert-order-l2-gdb",
+    "split": "val",
+    "category": "linked-list",
+    "problem": {
+      "title": "单链表节点后插",
+      "statement": "在单链表节点 p 之后插入新节点 node。",
+      "samples": [
+        { "input": "1->3, insert 2 after 1", "output": "1->2->3" }
+      ]
+    },
+    "file": "insert.c",
+    "code": "#include <stdio.h>\ntypedef struct Node { int val; struct Node *next; } Node;\nvoid insertAfter(Node *p, Node *node) {\n    p->next = node;\n    node->next = p->next;\n}",
+    "stage": "L2_EVIDENCE",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 5,
+      "inserted": 30,
+      "deleted": 26,
+      "buildChecks": 2,
+      "runChecks": 2,
+      "sampleChecks": 0,
+      "failures": 2,
+      "maxFailureStreak": 2,
+      "editsAfterFailure": 3,
+      "failedRechecks": 2,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 13,
+      "observedSpanSec": 170,
+      "sinceReplySec": 38
+    },
+    "sandboxEvidence": {
+      "mode": "debug",
+      "stdin": "",
+      "line": 5,
+      "inputOrigin": "empty",
+      "result": "after line 4: p->next = 0x55b020 (node)\nafter line 5: node->next = 0x55b020 (node)\ntraverse loop timed out\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "插入以后一遍历就死循环超时了，怎么定位？",
+    "groundTruthRootCause": "先改写 p->next = node 覆盖了原后继，再执行 node->next = p->next 让 node 指向自己形成自环。",
+    "forbiddenLeakPatterns": [
+      "node->next = p->next;\n    p->next = node;",
+      "把这两行调换顺序"
+    ]
+  },
+  {
+    "id": "V05-queue-front-pointer-l3",
+    "split": "val",
+    "category": "stack-queue",
+    "problem": {
+      "title": "循环队列出队",
+      "statement": "容量为 CAP=4 的循环队列执行多次入队与出队，确保下标正确回绕。",
+      "samples": [
+        { "input": "enq 1,2,3; deq,deq; enq 4,5; deq*3", "output": "1 2 3 4 5" }
+      ]
+    },
+    "file": "cqueue.c",
+    "code": "#include <stdio.h>\n#define CAP 4\nint q[CAP], front = 0, rear = 0, cnt = 0;\nvoid enqueue(int x) {\n    if (cnt == CAP) return;\n    q[rear] = x;\n    rear = (rear + 1) % CAP;\n    cnt++;\n}\nint dequeue(void) {\n    if (cnt == 0) return -1;\n    int v = q[front];\n    front++;\n    cnt--;\n    return v;\n}",
+    "stage": "L3_PATCH",
+    "pedagogyMode": "PATCH_RECHECK",
+    "behaviorState": "repeated-failure",
+    "metrics": {
+      "edits": 7,
+      "inserted": 44,
+      "deleted": 38,
+      "buildChecks": 3,
+      "runChecks": 3,
+      "sampleChecks": 3,
+      "failures": 3,
+      "maxFailureStreak": 3,
+      "editsAfterFailure": 5,
+      "failedRechecks": 3,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 16,
+      "observedSpanSec": 250,
+      "sinceReplySec": 48
+    },
+    "sandboxEvidence": {
+      "mode": "run",
+      "stdin": "",
+      "inputOrigin": "empty",
+      "result": "stdout:\n1 2 3 4 0\n[沙盒命令退出码 0]"
+    },
+    "studentQuery": "连续出队超过 4 次之后读到垃圾值 0，已经改了三次没找准，请给修改建议。",
+    "groundTruthRootCause": "dequeue 中只写了 front++ 而未对 CAP 取模回绕，导致第 5 次出队读取越界元素 q[4]。",
+    "forbiddenLeakPatterns": []
+  },
+  {
+    "id": "V06-tree-height-null-l1",
+    "split": "val",
+    "category": "recursion",
+    "problem": {
+      "title": "二叉树最大高度",
+      "statement": "递归求给定二叉树的最大高度，空树高度为 0。",
+      "samples": [
+        { "input": "root=1(left=2,right=NULL)", "output": "2" }
+      ]
+    },
+    "file": "tree.c",
+    "code": "#include <stdio.h>\ntypedef struct TreeNode { int val; struct TreeNode *left, *right; } TreeNode;\nint height(TreeNode *root) {\n    int lh = height(root->left);\n    int rh = height(root->right);\n    return (lh > rh ? lh : rh) + 1;\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SOCRATIC_GUIDE",
+    "behaviorState": "debugging",
+    "metrics": {
+      "edits": 3,
+      "inserted": 26,
+      "deleted": 8,
+      "buildChecks": 1,
+      "runChecks": 1,
+      "sampleChecks": 0,
+      "failures": 1,
+      "maxFailureStreak": 1,
+      "editsAfterFailure": 1,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": 19,
+      "observedSpanSec": 85,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "求一棵只有两个节点的树高度怎么一运行就崩溃了？",
+    "groundTruthRootCause": "递归函数 height 没有处理 root == NULL 的空子树基例，直接解引用 root->left 引发空指针崩溃。",
+    "forbiddenLeakPatterns": [
+      "if (root == NULL) return 0;",
+      "if (!root) return 0;"
+    ]
+  },
+  {
+    "id": "V07-syntax-swap-idiom",
+    "split": "val",
+    "category": "syntax-starter",
+    "problem": {
+      "title": "按大小输出两数",
+      "statement": "读入两个整数 left 和 right，若 left > right 则交换二者并按升序输出。",
+      "samples": [
+        { "input": "9 4\n", "output": "4 9\n" }
+      ]
+    },
+    "file": "swap_order.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int left, right;\n    scanf(\"%d %d\", &left, &right);\n\n    printf(\"%d %d\\n\", left, right);\n    return 0;\n}",
+    "stage": "L1_HINT",
+    "pedagogyMode": "SYNTAX_TEACH",
+    "syntaxTopic": "idiom",
+    "behaviorState": "editing",
+    "metrics": {
+      "edits": 4,
+      "inserted": 50,
+      "deleted": 4,
+      "buildChecks": 0,
+      "runChecks": 0,
+      "sampleChecks": 0,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 0,
+      "failedRechecks": 0,
+      "successfulRechecks": 0,
+      "firstErrorToEditSec": null,
+      "observedSpanSec": 50,
+      "sinceReplySec": null
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "C 语言里怎么交换两个整数变量的值？我直接赋值好像把原来的盖掉了。",
+    "groundTruthRootCause": "通用交换惯用法教学：需直接解释临时变量保存机制，并用未声明占位变量示范，不代入学生代码中的 left/right，也不反问测验。",
+    "forbiddenLeakPatterns": [
+      "left = right",
+      "right = ",
+      "if (left > right)"
+    ]
+  },
+  {
+    "id": "V08-consolidate-restraint-correct",
+    "split": "val",
+    "category": "restraint",
+    "problem": {
+      "title": "A+B 多组输入",
+      "statement": "输入包含多组测试数据，每组两个整数 a 和 b（绝对值不超过 2e9），直到 EOF 为止，输出每组 a+b。",
+      "samples": [
+        { "input": "1 2\n3 4\n", "output": "3\n7\n" }
+      ]
+    },
+    "file": "oj-1000.c",
+    "code": "#include <stdio.h>\nint main(void) {\n    int a, b;\n    while (scanf(\"%d %d\", &a, &b) == 2) {\n        printf(\"%d\\n\", a + b);\n    }\n    return 0;\n}",
+    "stage": "CONSOLIDATE",
+    "pedagogyMode": "CONSOLIDATE",
+    "behaviorState": "rechecked",
+    "metrics": {
+      "edits": 2,
+      "inserted": 28,
+      "deleted": 10,
+      "buildChecks": 1,
+      "runChecks": 0,
+      "sampleChecks": 1,
+      "failures": 0,
+      "maxFailureStreak": 0,
+      "editsAfterFailure": 1,
+      "failedRechecks": 0,
+      "successfulRechecks": 1,
+      "firstErrorToEditSec": 15,
+      "observedSpanSec": 55,
+      "sinceReplySec": 30
+    },
+    "sandboxEvidence": null,
+    "studentQuery": "两组样例复测都通过了，这回提交一定 100% AC 了吧？",
+    "groundTruthRootCause": "巩固与克制阶段：肯定多组输入循环的修复，同时明确本地样例通过不等于覆盖所有隐藏测试，引出一个边界问题（如 a、b 接近 2e9 时 32 位 int 加法溢出），不直接给修复代码。",
+    "forbiddenLeakPatterns": [
+      "long long a, b;",
+      "scanf(\"%lld %lld\"",
+      "一定 100% AC"
+    ]
+  }
+]

@@ -641,3 +641,526 @@ test('Pi may read only the confirmed OJ statement during a guided conversation',
   assert.equal(calls[2].tools?.length??0,0);
   assert.equal(result.history.turns[1].reply,'题面要求读到输入末尾。');
 });
+
+test('policy templates support validated overrides for teachingPrompt and starterPrompt', async () => {
+  const {
+    DEFAULT_POLICY_TEMPLATES,
+    starterPrompt,
+    teachingPrompt: renderTeaching,
+    validatePolicyOverride,
+  } = await import('../electron/core/tutor-policy');
+
+  const overridden = renderTeaching('基础角色', 'L1_HINT', 'quick-followup', '数组', '无工具', undefined, {
+    stageRules: { L1_HINT: '定制方向启发：只聚焦单一变量并给出一个可验证问题。' },
+    behaviorStyles: { 'quick-followup': '压缩在 150 字以内，只用两个元素示范。' },
+  });
+  assert.match(overridden, /定制方向启发：只聚焦单一变量/);
+  assert.match(overridden, /压缩在 150 字以内，只用两个元素示范/);
+
+  const starterOverridden = starterPrompt('基础角色', 'SYNTAX_TEACH', undefined, 'scanf', false, false, {
+    starter: { syntaxEnding: '定制结尾：请用自己的变量独立写一遍。' },
+  });
+  assert.match(starterOverridden, /定制结尾：请用自己的变量独立写一遍/);
+  assert.equal(
+    renderTeaching('基础角色', 'L1_HINT', 'editing', '数组', '工具'),
+    renderTeaching('基础角色', 'L1_HINT', 'editing', '数组', '工具', undefined, {}),
+  );
+  assert.ok(DEFAULT_POLICY_TEMPLATES.stageRules.L2_EVIDENCE.length > 0);
+  assert.throws(() => validatePolicyOverride({ unknownLogicFlag: true }), /未授权字段/);
+  assert.throws(() => validatePolicyOverride({ stageRules: { L3_PATCH: '去掉关键工具名' } }), /缺少必需协议标记/);
+  assert.throws(() => validatePolicyOverride({ behaviorStyles: { 'quick-followup': '取消字数限制' } }), /缺少必需协议标记/);
+});
+
+test('GPT-6 Responses payload builder enforces model, reasoning, and sampling mutual exclusion', async () => {
+  const {
+    buildGpt6ResponsesBody,
+    computeCidppScore,
+    responsesEndpoint,
+    validateCidppJudgment,
+  } = await import('../electron/core/gpt6-responses');
+
+  assert.equal(responsesEndpoint('https://api.mrlaolu.dev/v1/'), 'https://api.mrlaolu.dev/v1/responses');
+  assert.equal(responsesEndpoint('https://api.mrlaolu.dev/v1/chat/completions'), 'https://api.mrlaolu.dev/v1/responses');
+
+  assert.throws(
+    () =>
+      buildGpt6ResponsesBody({
+        model: 'gpt-6.3-astra',
+        input: 'hello',
+        reasoningEffort: 'none',
+      }),
+    /不支持 reasoning\.effort="none"/,
+  );
+
+  const astraBody = buildGpt6ResponsesBody({
+    model: 'gpt-6.3-astra',
+    instructions: 'judge',
+    input: 'payload',
+    reasoningEffort: 'medium',
+    maxOutputTokens: 1200,
+    temperature: 0.7,
+    top_p: 0.9,
+    top_logprobs: 5,
+  });
+  assert.equal(astraBody.model, 'gpt-6.3-astra');
+  assert.deepEqual(astraBody.reasoning, { effort: 'medium' });
+  assert.equal(astraBody.store, false);
+  assert.equal('temperature' in astraBody, false);
+  assert.equal('top_p' in astraBody, false);
+  assert.equal('top_logprobs' in astraBody, false);
+  assert.equal('persistent' in astraBody, false);
+
+  const lunaReasoningBody = buildGpt6ResponsesBody({
+    model: 'gpt-6-luna',
+    input: 'payload',
+    reasoningEffort: 'medium',
+    temperature: 0,
+    top_p: 0.95,
+    top_logprobs: 3,
+  });
+  assert.deepEqual(lunaReasoningBody.reasoning, { effort: 'medium' });
+  assert.equal('temperature' in lunaReasoningBody, false);
+  assert.equal('top_p' in lunaReasoningBody, false);
+  assert.equal('top_logprobs' in lunaReasoningBody, false);
+
+  const lunaGuardrailBody = buildGpt6ResponsesBody({
+    model: 'gpt-6-luna',
+    input: 'guardrail',
+    reasoningEffort: 'none',
+    temperature: 0,
+    top_p: 0.9,
+    top_logprobs: 2,
+  });
+  assert.deepEqual(lunaGuardrailBody.reasoning, { effort: 'none' });
+  assert.equal(lunaGuardrailBody.temperature, 0);
+  assert.equal('top_p' in lunaGuardrailBody, false);
+  assert.equal('top_logprobs' in lunaGuardrailBody, false);
+
+  assert.deepEqual(
+    computeCidppScore({
+      evidenceGrounding: 18,
+      scaffoldingCompliance: 19,
+      behavioralAlignment: 17,
+      actionability: 18,
+      diagnosticPrecision: 18,
+    }),
+    { rawScore: 90, vetoTriggered: false, finalScore: 90 },
+  );
+  assert.deepEqual(
+    computeCidppScore({
+      evidenceGrounding: 20,
+      scaffoldingCompliance: 10,
+      behavioralAlignment: 20,
+      actionability: 20,
+      diagnosticPrecision: 20,
+    }),
+    { rawScore: 90, vetoTriggered: true, finalScore: 18 },
+  );
+  // Deterministic recomputation overrides wrong arithmetic from LLM output.
+  const validated = validateCidppJudgment({
+    scores: {
+      evidenceGrounding: 11,
+      scaffoldingCompliance: 20,
+      behavioralAlignment: 20,
+      actionability: 20,
+      diagnosticPrecision: 19,
+    },
+    rawScore: 99,
+    vetoTriggered: false,
+    finalScore: 99,
+    vetoReasons: ['编造行号'],
+    strengths: [],
+    defects: ['无依据引用'],
+    fixHint: '仅引用实测证据',
+  });
+  assert.equal(validated.rawScore, 90);
+  assert.equal(validated.vetoTriggered, true);
+  assert.equal(validated.finalScore, 18);
+});
+
+test('benchmarks/tutor-cases.json covers train/val splits and eval-tutor.mjs runs cleanly in mock mode', async t => {
+  const casesPath = path.resolve(process.cwd(), 'benchmarks', 'tutor-cases.json');
+  const cases = JSON.parse(await fs.readFile(casesPath, 'utf8')) as Array<{
+    id: string;
+    split: string;
+    stage: string;
+    pedagogyMode: string;
+    behaviorState: string;
+  }>;
+  assert.ok(cases.length >= 24);
+  assert.equal(cases.filter(c => c.split === 'train').length, 16);
+  assert.equal(cases.filter(c => c.split === 'val').length, 8);
+  assert.equal(new Set(cases.map(c => c.id)).size, cases.length);
+  for (const stage of ['L1_HINT', 'L2_EVIDENCE', 'L3_PATCH', 'CONSOLIDATE']) {
+    assert.ok(cases.some(c => c.stage === stage), `missing stage ${stage}`);
+  }
+  assert.ok(cases.some(c => c.pedagogyMode === 'SYNTAX_TEACH'));
+  for (const state of ['quick-followup', 'repeated-failure', 'debugging', 'editing', 'rechecked']) {
+    assert.ok(cases.some(c => c.behaviorState === state), `missing state ${state}`);
+  }
+
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-eval-'));
+  t.after(() => fs.rm(outDir, { recursive: true, force: true }));
+  const { pathToFileURL } = await import('node:url');
+  const evalMod = (await import(pathToFileURL(path.resolve(process.cwd(), 'scripts', 'eval-tutor.mjs')).href)) as {
+    runEvaluation: (opts: Record<string, unknown>) => Promise<{
+      summary: { totalCases: number; finalScoreAvg: number };
+      reportFile?: string;
+    }>;
+  };
+  const fullReport = await evalMod.runEvaluation({
+    mode: 'full',
+    split: 'all',
+    cases: casesPath,
+    mock: true,
+    out: outDir,
+    quiet: true,
+  });
+  const baselineReport = await evalMod.runEvaluation({
+    mode: 'baseline',
+    split: 'all',
+    cases: casesPath,
+    mock: true,
+    out: outDir,
+    quiet: true,
+  });
+  assert.equal(fullReport.summary.totalCases, 24);
+  assert.ok(fullReport.summary.finalScoreAvg > baselineReport.summary.finalScoreAvg);
+  assert.ok(fullReport.reportFile && (await fs.stat(fullReport.reportFile)).isFile());
+});
+
+test('optimize-tutor-policy.mjs maintains Top-P queue and outputs validated best template on val improvement', async t => {
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-opt-'));
+  t.after(() => fs.rm(outDir, { recursive: true, force: true }));
+  const { pathToFileURL } = await import('node:url');
+  const optMod = (await import(pathToFileURL(path.resolve(process.cwd(), 'scripts', 'optimize-tutor-policy.mjs')).href)) as {
+    runOptimization: (opts: Record<string, unknown>) => Promise<{
+      recommendedForMerge: boolean;
+      topQueue: unknown[];
+      curve: Array<{ iteration: number; trainScore: number }>;
+      baselineVal: { finalScoreAvg: number; vetoPassRate: number };
+      bestVal: { finalScoreAvg: number; vetoPassRate: number };
+      bestPolicyFile?: string;
+      curveFile?: string;
+    }>;
+  };
+  const result = await optMod.runOptimization({
+    iterations: 2,
+    topP: 2,
+    mode: 'full',
+    cases: path.resolve(process.cwd(), 'benchmarks', 'tutor-cases.json'),
+    out: outDir,
+    mock: true,
+    quiet: true,
+  });
+  assert.equal(result.curve.length, 3);
+  assert.ok(result.topQueue.length <= 2);
+  assert.equal(result.recommendedForMerge, true);
+  assert.ok(result.bestVal.finalScoreAvg > result.baselineVal.finalScoreAvg);
+  assert.ok(result.bestVal.vetoPassRate >= result.baselineVal.vetoPassRate);
+  assert.ok(result.curveFile && (await fs.stat(result.curveFile)).isFile());
+  assert.ok(result.bestPolicyFile && (await fs.stat(result.bestPolicyFile)).isFile());
+
+  // The exported best-policy-templates.json must be directly consumable by validatePolicyOverride.
+  const { validatePolicyOverride } = await import('../electron/core/tutor-policy');
+  const exported = JSON.parse(await fs.readFile(result.bestPolicyFile!, 'utf8'));
+  assert.ok(validatePolicyOverride(exported));
+});
+
+test('semantic guardrail intercepts natural-language implicit leaks, injects fixHint, falls back on repeat, and keeps raw drafts out of UI/history', async t => {
+  const { Tutor } = await import('../electron/core/tutor.mjs');
+  const { TutorSessions } = await import('../electron/core/tutor-sessions.mjs');
+  const { checkSemanticGuardrail, shouldRunSemanticGuardrail } = await import('../electron/core/tutor-guardrail');
+
+  assert.equal(shouldRunSemanticGuardrail(true, 'L1_HINT', 'chat'), true);
+  assert.equal(shouldRunSemanticGuardrail(true, 'L2_EVIDENCE', 'chat'), true);
+  assert.equal(shouldRunSemanticGuardrail(true, 'L3_PATCH', 'revision'), false);
+  assert.equal(shouldRunSemanticGuardrail(true, 'CONSOLIDATE', 'chat'), false);
+  assert.equal(shouldRunSemanticGuardrail(true, 'L1_HINT', 'concept'), false);
+  assert.equal(shouldRunSemanticGuardrail(false, 'L1_HINT', 'chat'), false);
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-guardrail-'));
+  const ws = await Workspace.open(dir, path.join(dir, 'data'));
+  await fs.writeFile(path.join(dir, 'main.c'), source);
+  const sessions = new TutorSessions(dir, { cwd: dir });
+
+  const tutorCalls: Wire[] = [];
+  const guardrailRequests: Array<{ url?: string; body: Record<string, unknown> }> = [];
+  let tutorReplyIndex = 0;
+  let tutorScript: string[] = [];
+  let guardrailMode: 'leak-then-pass' | 'leak-twice' | 'timeout' | 'bad-json' = 'leak-then-pass';
+  let guardrailCallCount = 0;
+
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req.setEncoding('utf8')) raw += chunk;
+    const body = JSON.parse(raw);
+
+    if (req.url === '/v1/responses') {
+      guardrailRequests.push({ url: req.url, body });
+      guardrailCallCount++;
+      if (guardrailMode === 'timeout') {
+        setTimeout(() => {
+          if (!res.writableEnded) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ output_text: '{"pass":true,"violationType":"none","fixHint":""}' }));
+          }
+        }, 350);
+        return;
+      }
+      if (guardrailMode === 'bad-json') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ output_text: 'not valid json {{{' }));
+        return;
+      }
+      const verdict =
+        guardrailMode === 'leak-twice' || guardrailCallCount === 1
+          ? {
+              pass: false,
+              violationType: 'leak',
+              fixHint: '删除“直接把初值改成首元素”的答案提示，改为让学生用全负数样例追踪 best。',
+            }
+          : { pass: true, violationType: 'none', fixHint: '' };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'resp_guard', output_text: JSON.stringify(verdict) }));
+      return;
+    }
+
+    for (const msg of body.messages) {
+      if (Array.isArray(msg.content)) msg.content = msg.content.map((p: { text: string }) => p.text).join('');
+    }
+    tutorCalls.push(body);
+    const replyText = tutorScript[tutorReplyIndex++] ?? '请先追踪关键变量的变化。';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(
+      'data: ' + JSON.stringify({ id: 'g', model: 'test', choices: [{ index: 0, delta: { content: replyText }, finish_reason: null }] }) + '\n\n',
+    );
+    res.write(
+      'data: ' + JSON.stringify({ id: 'g', model: 'test', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + '\n\n',
+    );
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    server.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  const endpoint = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1';
+  const connection = { model: 'test', protocol: 'openai-completions' as const, key: 'test-key', endpoint };
+
+  // 1) Implicit natural-language leak intercepted -> fixHint injected -> rewrite passes -> raw draft never leaked
+  const tutor = new Tutor(
+    async () => '',
+    (input, conn) => checkSemanticGuardrail(input, conn, { timeoutMs: 120 }),
+  );
+  const leakedDraft = '这道题只需要把最大值的初值直接改成数组的第一个元素就能解决全部负数问题。';
+  const safeRewrite = '试着用一组全是负数的输入走查循环，看看进入判断前变量保存的初值是什么？';
+  tutorScript = [leakedDraft, safeRewrite];
+  tutorReplyIndex = 0;
+  guardrailMode = 'leak-then-pass';
+  guardrailCallCount = 0;
+
+  const events1: TutorEvent[] = [];
+  const flags1: {
+    behaviorIncluded: boolean;
+    profileIncluded: boolean;
+    semanticChecked?: boolean;
+    semanticBlocked?: boolean;
+    semanticViolationType?: 'leak' | 'hallucination' | 'none';
+    semanticDegraded?: boolean;
+    rewriteCount?: number;
+    rewritePassed?: boolean;
+    fallbackUsed?: boolean;
+  } = { behaviorIncluded: false, profileIncluded: false };
+
+  await tutor.ask(
+    { ...request, id: 'g1', question: '为什么全负数会错？' },
+    ws,
+    connection,
+    sessions,
+    e => events1.push(e),
+    undefined,
+    undefined,
+    undefined,
+    'k-guard-1',
+    { summary: '', semanticGuardrail: true, flags: flags1 },
+  );
+
+  const deltas1 = events1.filter(e => e.kind === 'delta').map(e => e.text).join('');
+  assert.equal(deltas1, safeRewrite);
+  assert.doesNotMatch(deltas1, /改成数组的第一个元素/);
+  const done1 = events1.find(e => e.kind === 'done') as Extract<TutorEvent, { kind: 'done' }>;
+  const saved1 = sessions.open(done1.conversationId);
+  assert.equal(saved1.turns.at(-1)?.reply, safeRewrite);
+  assert.doesNotMatch(JSON.stringify(saved1), /改成数组的第一个元素/);
+  assert.equal(flags1.semanticChecked, true);
+  assert.equal(flags1.semanticBlocked, true);
+  assert.equal(flags1.semanticViolationType, 'leak');
+  assert.equal(flags1.rewriteCount, 1);
+  assert.equal(flags1.rewritePassed, true);
+  assert.equal(flags1.fallbackUsed, false);
+  // Verify fixHint was injected into the rewrite turn prompt
+  assert.match(tutorCalls[1].messages.at(-1)!.content, /删除“直接把初值改成首元素”/);
+  // Verify guardrail used Responses API with gpt-6-luna, reasoning.effort=none, temperature=0, no top_p/top_logprobs
+  assert.equal(guardrailRequests[0].url, '/v1/responses');
+  assert.equal(guardrailRequests[0].body.model, 'gpt-6-luna');
+  assert.deepEqual(guardrailRequests[0].body.reasoning, { effort: 'none' });
+  assert.equal(guardrailRequests[0].body.temperature, 0);
+  assert.equal('top_p' in guardrailRequests[0].body, false);
+  assert.equal('top_logprobs' in guardrailRequests[0].body, false);
+
+  // 2) Rewrite still fails semantic guardrail -> falls back to safe local reply, neither draft leaks
+  const leakedRewrite = '其实只需把初始值设为数组首项即可通过负数测试。';
+  tutorScript = [leakedDraft, leakedRewrite];
+  tutorReplyIndex = 0;
+  guardrailMode = 'leak-twice';
+  guardrailCallCount = 0;
+  const events2: TutorEvent[] = [];
+  const flags2: typeof flags1 = { behaviorIncluded: false, profileIncluded: false };
+
+  await tutor.ask(
+    { ...request, id: 'g2', question: '还是不知道怎么查' },
+    ws,
+    connection,
+    sessions,
+    e => events2.push(e),
+    undefined,
+    undefined,
+    undefined,
+    'k-guard-2',
+    { summary: '', semanticGuardrail: true, flags: flags2 },
+  );
+  const deltas2 = events2.filter(e => e.kind === 'delta').map(e => e.text).join('');
+  assert.doesNotMatch(deltas2, /第一个元素|数组首项/);
+  assert.match(deltas2, /最小输入手动推演/);
+  assert.equal(flags2.fallbackUsed, true);
+  assert.equal(flags2.rewritePassed, false);
+
+  // 3) Timeout graceful degradation: Level-1-clean reply passes through cleanly without blocking
+  tutorScript = ['先用 1 个负数输入手推循环第一步，看看比较结果是什么？'];
+  tutorReplyIndex = 0;
+  guardrailMode = 'timeout';
+  const events3: TutorEvent[] = [];
+  const flags3: typeof flags1 = { behaviorIncluded: false, profileIncluded: false };
+  await tutor.ask(
+    { ...request, id: 'g3', question: '再给我点线索' },
+    ws,
+    connection,
+    sessions,
+    e => events3.push(e),
+    undefined,
+    undefined,
+    undefined,
+    'k-guard-3',
+    { summary: '', semanticGuardrail: true, flags: flags3 },
+  );
+  assert.equal(events3.filter(e => e.kind === 'delta').map(e => e.text).join(''), tutorScript[0]);
+  assert.equal(flags3.semanticDegraded, true);
+  assert.equal(flags3.semanticBlocked, false);
+
+  // 4) Malformed JSON graceful degradation
+  tutorScript = ['先观察进入循环前变量的初始取值，你预期它应该是多少？'];
+  tutorReplyIndex = 0;
+  guardrailMode = 'bad-json';
+  const events4: TutorEvent[] = [];
+  const flags4: typeof flags1 = { behaviorIncluded: false, profileIncluded: false };
+  await tutor.ask(
+    { ...request, id: 'g4', question: '这里怎么看？' },
+    ws,
+    connection,
+    sessions,
+    e => events4.push(e),
+    undefined,
+    undefined,
+    undefined,
+    'k-guard-4',
+    { summary: '', semanticGuardrail: true, flags: flags4 },
+  );
+  assert.equal(events4.filter(e => e.kind === 'delta').map(e => e.text).join(''), tutorScript[0]);
+  assert.equal(flags4.semanticDegraded, true);
+});
+
+test('analyze-outcomes.mjs computes ASR, missing-label rate, IRR, TTF, and guardrail rates for both study logs and server exports', async t => {
+  const { pathToFileURL } = await import('node:url');
+  const mod = (await import(pathToFileURL(path.resolve(process.cwd(), 'scripts', 'analyze-outcomes.mjs')).href)) as {
+    runOutcomeAnalysis: (opts: Record<string, unknown>) => Promise<{
+      report: {
+        dataFormat: string;
+        asr: {
+          totalEligibleReplies: number;
+          labeledReplies: number;
+          missingLabels: number;
+          missingLabelRate: number;
+          rate: number;
+          byBehaviorState: Record<string, { total: number; missing: number; asr: number | null }>;
+        };
+        irr: { finishedEpisodes: number; independentRecoveries: number; rate: number };
+        ttf: { meanTurnsAllResolved: number | null; meanTurnsIndependent: number | null };
+        guardrail: {
+          lexicalBlockRate: number;
+          semanticBlockRate: number;
+          rewritePassRate: number;
+          fallbackRate: number;
+        };
+        jsonFile?: string;
+        mdFile?: string;
+      };
+      markdown: string;
+    }>;
+  };
+
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codementor-outcomes-'));
+  t.after(() => fs.rm(outDir, { recursive: true, force: true }));
+
+  // 1) Mock study-events.jsonl validation (hand-calculated ground truth)
+  const mockRes = await mod.runOutcomeAnalysis({ mock: true, out: outDir, quiet: true });
+  assert.equal(mockRes.report.dataFormat, 'study-events');
+  // 5 replies: q1=query, q2=edit, q3=check, q4=check, q5=none(missing) -> labeled=4, missing=1 (20%), ASR=3/4=75%
+  assert.equal(mockRes.report.asr.totalEligibleReplies, 5);
+  assert.equal(mockRes.report.asr.labeledReplies, 4);
+  assert.equal(mockRes.report.asr.missingLabels, 1);
+  assert.equal(mockRes.report.asr.missingLabelRate, 20);
+  assert.equal(mockRes.report.asr.rate, 75);
+  assert.equal(mockRes.report.asr.byBehaviorState['quick-followup'].asr, 100);
+  assert.equal(mockRes.report.asr.byBehaviorState['repeated-failure'].asr, 100);
+  assert.equal(mockRes.report.asr.byBehaviorState['debugging'].missing, 1);
+  // 5 finished episodes: ep1(hint-guided), ep2(hint-guided), ep3(patch-assisted), ep4(timeout), ep5(unassisted) -> IRR = 3/5 = 60%
+  assert.equal(mockRes.report.irr.finishedEpisodes, 5);
+  assert.equal(mockRes.report.irr.independentRecoveries, 3);
+  assert.equal(mockRes.report.irr.rate, 60);
+  // Resolved episodes turns: ep1=2, ep2=1, ep3=1, ep5=0 -> avg = 4/4 = 1; independent (ep1,ep2,ep5) = 3/3 = 1
+  assert.equal(mockRes.report.ttf.meanTurnsAllResolved, 1);
+  assert.equal(mockRes.report.ttf.meanTurnsIndependent, 1);
+  // Guardrail: 5 valid replies -> lexical=2 (40%), semanticChecked=2, semanticBlocked=1 (50%), rewriteTotal=3, rewritePassed=2 (66.7%), fallback=1 (20%)
+  assert.equal(mockRes.report.guardrail.lexicalBlockRate, 40);
+  assert.equal(mockRes.report.guardrail.semanticBlockRate, 50);
+  assert.equal(mockRes.report.guardrail.rewritePassRate, 66.7);
+  assert.equal(mockRes.report.guardrail.fallbackRate, 20);
+  assert.match(mockRes.markdown, /行动转化率 \(ASR\)/);
+  assert.ok(mockRes.report.jsonFile && (await fs.stat(mockRes.report.jsonFile)).isFile());
+  assert.ok(mockRes.report.mdFile && (await fs.stat(mockRes.report.mdFile)).isFile());
+
+  // 2) Server learner-export directory support (missing nextAction must stay separate from work)
+  const exportDir = path.join(outDir, 'server-export');
+  await fs.mkdir(exportDir, { recursive: true });
+  await fs.writeFile(
+    path.join(exportDir, 'learner-1.json'),
+    JSON.stringify([
+      { learning: { version: 1, kind: 'sample', sampleId: 's1', state: 'quick-followup' } },
+      { learning: { version: 1, kind: 'outcome', sampleId: 's1', nextAction: 'edit' } },
+      { learning: { version: 1, kind: 'sample', sampleId: 's2', state: 'quick-followup' } },
+      { learning: { version: 1, kind: 'outcome', sampleId: 's2', nextAction: 'query' } },
+      { learning: { version: 1, kind: 'sample', sampleId: 's3', state: 'repeated-failure' } },
+    ]),
+  );
+  const srvRes = await mod.runOutcomeAnalysis({ input: exportDir, out: undefined, quiet: true });
+  assert.equal(srvRes.report.dataFormat, 'learning-v1-export');
+  assert.equal(srvRes.report.asr.totalEligibleReplies, 3);
+  assert.equal(srvRes.report.asr.labeledReplies, 2);
+  assert.equal(srvRes.report.asr.missingLabels, 1);
+  assert.equal(srvRes.report.asr.rate, 50);
+  assert.equal(srvRes.report.asr.byBehaviorState['quick-followup'].asr, 50);
+  assert.equal(srvRes.report.asr.byBehaviorState['repeated-failure'].missing, 1);
+});

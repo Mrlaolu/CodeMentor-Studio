@@ -24,3 +24,4 @@ vendor/
 /codementor-events*.json
 /study-events*.jsonl
 /sample-cases/
+/eval-results/
