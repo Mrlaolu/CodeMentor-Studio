@@ -95,7 +95,7 @@ export default function SidebarPane({
           title="工程文件"
           onClick={() => onSelectSidebar('files')}
         >
-          <Files size={21} />
+          <Files size={18} strokeWidth={1.85} />
         </button>
         <button
           type="button"
@@ -104,7 +104,7 @@ export default function SidebarPane({
           title="校内 OJ"
           onClick={() => onSelectSidebar('oj')}
         >
-          <Trophy size={21} />
+          <Trophy size={18} strokeWidth={1.85} />
         </button>
         <button
           type="button"
@@ -113,7 +113,7 @@ export default function SidebarPane({
           title="版本历史"
           onClick={() => onSelectSidebar('history')}
         >
-          <History size={21} />
+          <History size={18} strokeWidth={1.85} />
         </button>
         <button
           type="button"
@@ -122,7 +122,7 @@ export default function SidebarPane({
           title="学习记录"
           onClick={() => onSelectSidebar('events')}
         >
-          <ListChecks size={21} />
+          <ListChecks size={18} strokeWidth={1.85} />
         </button>
       </nav>
 

@@ -179,49 +179,58 @@ export default function BottomPanel({
             )}
           </div>
           <div className="diagnostic-list">
-            <table className="diagnostic-table">
-              <colgroup>
-                <col style={{ width: '22%' }} />
-                <col style={{ width: 46 }} />
-                <col style={{ width: 46 }} />
-                <col style={{ width: 66 }} />
-                <col />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>文件</th>
-                  <th>行</th>
-                  <th>列</th>
-                  <th>类型</th>
-                  <th>信息</th>
-                </tr>
-              </thead>
-              <tbody>
-                {listedDiagnostics.map((item, index) => (
-                  <tr
-                    key={index}
-                    className={`diagnostic ${item.severity}`}
-                    tabIndex={0}
-                    onClick={() => onJump(item)}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter') onJump(item);
-                    }}
-                  >
-                    <td title={item.file}>{item.file || '编译器 / 链接器'}</td>
-                    <td>{item.line || '—'}</td>
-                    <td>{item.column || '—'}</td>
-                    <td>
-                      <span className={`severity-badge ${item.severity}`}>
-                        {item.severity === 'error' ? '错误' : item.severity === 'warning' ? '警告' : '提示'}
-                      </span>
-                    </td>
-                    <td>{item.message}</td>
+            {listedDiagnostics.length > 0 ? (
+              <table className="diagnostic-table">
+                <colgroup>
+                  <col style={{ width: '22%' }} />
+                  <col style={{ width: 46 }} />
+                  <col style={{ width: 46 }} />
+                  <col style={{ width: 66 }} />
+                  <col />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>文件</th>
+                    <th>行</th>
+                    <th>列</th>
+                    <th>类型</th>
+                    <th>信息</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {tab === 'diagnostics' && !diagnostics.length && !busy && result?.verdict === 'compile-error' && (
+                </thead>
+                <tbody>
+                  {listedDiagnostics.map((item, index) => (
+                    <tr
+                      key={index}
+                      className={`diagnostic ${item.severity}`}
+                      tabIndex={0}
+                      onClick={() => onJump(item)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') onJump(item);
+                      }}
+                    >
+                      <td title={item.file}>{item.file || '编译器 / 链接器'}</td>
+                      <td>{item.line || '—'}</td>
+                      <td>{item.column || '—'}</td>
+                      <td>
+                        <span className={`severity-badge ${item.severity}`}>
+                          {item.severity === 'error' ? '错误' : item.severity === 'warning' ? '警告' : '提示'}
+                        </span>
+                      </td>
+                      <td>{item.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : tab === 'diagnostics' && !busy && result?.verdict === 'compile-error' ? (
               <div className="empty-diagnostics">请查看编译日志。</div>
+            ) : (
+              <div className="empty-diagnostics">
+                {tab === 'live'
+                  ? completionEnabled
+                    ? '当前代码未发现实时诊断问题。'
+                    : '实时诊断已关闭，可在设置中启用 clangd 补全模块。'
+                  : '暂无编译错误或警告。按 F7 编译或按 F5 启动崩溃调试。'}
+              </div>
             )}
           </div>
         </>

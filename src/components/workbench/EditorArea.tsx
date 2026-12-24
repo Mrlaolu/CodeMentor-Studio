@@ -189,20 +189,29 @@ export default function EditorArea({
         <div className="welcome">
           <div className="welcome-action">
             <div className="welcome-icon" aria-hidden="true">
-              <Code2 size={38} strokeWidth={1.4} />
+              <Code2 size={28} strokeWidth={1.8} />
+            </div>
+            <div className="welcome-copy">
+              <h1>CodeMentor Studio</h1>
+              <p>{workspace ? '当前工程尚未打开文件，新建一个 C/C++ 源文件开始编写' : '面向 C/C++ 编程学习的本地集成开发环境'}</p>
             </div>
             {workspace ? (
               <button type="button" className="primary" onClick={onNewFile}>
-                <Plus size={17} />
+                <Plus size={16} />
                 新建文件
               </button>
             ) : (
               <button type="button" className="primary" title="Ctrl+O" onClick={onOpenWorkspace}>
-                <FolderOpen size={17} />
+                <FolderOpen size={16} />
                 打开本地工程
               </button>
             )}
-            <kbd>{workspace ? 'Ctrl+N' : 'Ctrl+O'}</kbd>
+            <div className="welcome-hints" aria-hidden="true">
+              <span><kbd>{workspace ? 'Ctrl+N' : 'Ctrl+O'}</kbd>{workspace ? '新建文件' : '打开工程'}</span>
+              <span><kbd>F7</kbd>编译</span>
+              <span><kbd>F5</kbd>崩溃调试</span>
+              <span><kbd>Ctrl+,</kbd>设置</span>
+            </div>
           </div>
         </div>
       )}

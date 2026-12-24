@@ -10,7 +10,7 @@ export function panelLayout(
   requestedRight?: number,
 ) {
   const editorMin = Math.max(180, Math.min(320, Math.round(width * 0.29)));
-  const dividerTotal = showStudy ? 10 : 5;
+  const dividerTotal = showStudy ? 2 : 1;
   const minRight = showStudy ? panelMin.studyWidth : 0;
   const budget = Math.max(panelMin.explorerWidth + minRight, width - 44 - dividerTotal - editorMin);
 

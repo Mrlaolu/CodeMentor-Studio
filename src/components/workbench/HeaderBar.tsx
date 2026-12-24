@@ -1,4 +1,4 @@
-import { Bot, Bug, Code2, FolderOpen, Play, Save, Settings2, Square } from 'lucide-react';
+import { Bot, Bug, Code2, FolderOpen, Hammer, Play, Save, Settings2, Square } from 'lucide-react';
 import type { RunRequest, WorkspaceInfo } from '../../../shared/types';
 
 const MENU_LABELS = ['文件', '编辑', '视图', '运行', '学习'] as const;
@@ -42,7 +42,7 @@ export default function HeaderBar({
     <header className="app-header">
       <div className="header-brand" title="CodeMentor Studio">
         <span className="brand-mark" aria-hidden="true">
-          <Code2 size={16} strokeWidth={2.25} />
+          <Code2 size={14} strokeWidth={2.2} />
         </span>
         <span className="brand">CodeMentor Studio</span>
       </div>
@@ -115,7 +115,7 @@ export default function HeaderBar({
           disabled={!hasActiveTab || busy}
           onClick={() => onRun('build')}
         >
-          <Code2 size={16} />
+          <Hammer size={15} />
           <span>编译</span>
         </button>
         <button
@@ -126,7 +126,7 @@ export default function HeaderBar({
           disabled={!hasActiveTab || busy}
           onClick={() => onRun('run')}
         >
-          <Play size={16} />
+          <Play size={14} fill="currentColor" />
         </button>
         <button
           type="button"
@@ -136,7 +136,7 @@ export default function HeaderBar({
           disabled={!hasActiveTab || busy}
           onClick={() => onRun('debug')}
         >
-          <Bug size={15} />
+          <Bug size={14} />
           <span>崩溃调试</span>
           <kbd>F5</kbd>
         </button>
