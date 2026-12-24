@@ -322,6 +322,7 @@ export interface TutorSuggestion {
 
 export type TutorEvent =
   | ({ id: string; kind: 'stage'; stage: TutorStage; observation?: string } & TeachingContext)
+  | { id: string; kind: 'status'; phase: 'sandbox' | 'generating' | 'checking' | 'rewriting'; text: string }
   | { id: string; kind: 'sandbox'; checks: SandboxCheck[] }
   | { id: string; kind: 'thinking'; text: string }
   | { id: string; kind: 'delta'; text: string }

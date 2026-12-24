@@ -1001,6 +1001,10 @@ test('semantic guardrail intercepts natural-language implicit leaks, injects fix
   assert.equal(flags1.rewriteCount, 1);
   assert.equal(flags1.rewritePassed, true);
   assert.equal(flags1.fallbackUsed, false);
+  const statusPhases1 = events1
+    .filter((e): e is Extract<TutorEvent, { kind: 'status' }> => e.kind === 'status')
+    .map(e => e.phase);
+  assert.deepEqual(statusPhases1.slice(0, 3), ['generating', 'checking', 'rewriting']);
   // Verify fixHint was injected into the rewrite turn prompt
   assert.match(tutorCalls[1].messages.at(-1)!.content, /删除“直接把初值改成首元素”/);
   // Verify guardrail used Responses API with gpt-6-luna, reasoning.effort=none, temperature=0, no top_p/top_logprobs
@@ -1163,4 +1167,21 @@ test('analyze-outcomes.mjs computes ASR, missing-label rate, IRR, TTF, and guard
   assert.equal(srvRes.report.asr.rate, 50);
   assert.equal(srvRes.report.asr.byBehaviorState['quick-followup'].asr, 50);
   assert.equal(srvRes.report.asr.byBehaviorState['repeated-failure'].missing, 1);
+});
+
+test('panelLayout never overflows viewport on 900x600 or 130%-150% UI zoom and Tutor emits phased status events', async () => {
+  const { panelLayout } = await import('../shared/panels');
+  for (const width of [900, 760, 692, 600, 480]) {
+    const rail = width <= 760 ? 38 : 44;
+    const layout = panelLayout(width, true, 320, 460);
+    assert.ok(layout.explorerWidth >= 0 && layout.studyWidth >= 0);
+    assert.ok(
+      rail + layout.explorerWidth + layout.studyWidth + 2 < width,
+      `overflow at width=${width}: explorer=${layout.explorerWidth}, study=${layout.studyWidth}`,
+    );
+  }
+  const { explainExitCode } = await import('../src/utils/verdicts');
+  assert.match(explainExitCode(3221225477)?.detail ?? '', /0xC0000005/);
+  assert.match(explainExitCode(-1073741571)?.detail ?? '', /栈溢出/);
+  assert.equal(explainExitCode(0), undefined);
 });

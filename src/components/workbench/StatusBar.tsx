@@ -1,7 +1,7 @@
 import { isCodeFile, isCSource, isSuccessVerdict } from '../../../shared/files';
 import { ojVerdict, type OjSubmission } from '../../../shared/oj';
 import type { CompilerInfo, RunEvent, Settings, WorkspaceInfo } from '../../../shared/types';
-import { VERDICT_TEXT } from '../../utils/verdicts';
+import { VERDICT_TEXT, explainExitCode } from '../../utils/verdicts';
 import type { Tab } from './workbenchTypes';
 
 interface StatusBarProps {
@@ -42,10 +42,13 @@ export default function StatusBar({
   onCommand,
 }: StatusBarProps) {
   const verdict = result?.verdict;
+  const exitHint = verdict === 'runtime-error' ? explainExitCode(result?.exitCode) : undefined;
   const runStatus = busy ? phase : verdict ? VERDICT_TEXT[verdict] : '就绪';
-  const runMetrics = result ? `${result.durationMs ?? '—'} ms · 退出码 ${result.exitCode ?? '—'}` : '';
+  const runMetrics = result
+    ? `${result.durationMs ?? '—'} ms · 退出码 ${result.exitCode ?? '—'}${exitHint ? ` (${exitHint.label})` : ''}`
+    : '';
   const staleRun = Boolean(result && evidenceStale);
-  const runStatusDetails = [runStatus, runMetrics, staleRun && '代码已修改，请重新运行', '点击查看详情']
+  const runStatusDetails = [runStatus, exitHint?.detail, runMetrics, staleRun && '代码已修改，请重新运行', '点击查看详情']
     .filter(Boolean)
     .join(' · ');
   const runStatusColor =

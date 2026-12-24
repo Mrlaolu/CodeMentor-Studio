@@ -143,7 +143,11 @@ export default function TutorComposer({
               key={item.question}
               type="button"
               className="tutor-prompt"
-              title={item.previewSample ? '预填问题并附上当前代码和样例，确认后发送' : `点击发送：${item.question}`}
+              title={
+                item.previewSample
+                  ? '预填问题并附上当前代码和样例，确认后发送'
+                  : `点击发送：${item.display ?? item.question}`
+              }
               onClick={() => (item.previewSample ? onPrepareSampleDraft() : onSend(item))}
             >
               {item === verify ? verifyLabel : item.label}
@@ -153,7 +157,7 @@ export default function TutorComposer({
             <button
               type="button"
               className="tutor-prompt"
-              title={`L2 · 点击发送：${verify.question}`}
+              title={`L2 · 点击发送：${verify.display ?? verify.question}`}
               onClick={() => onSend(verify)}
             >
               {verifyLabel}

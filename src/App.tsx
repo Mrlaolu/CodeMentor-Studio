@@ -8,7 +8,7 @@ import {
   isCppSource,
   isFailureVerdict,
 } from '../shared/files';
-import type { OjSubmission } from '../shared/oj';
+import type { OjProblem, OjSubmission } from '../shared/oj';
 import { compilerMinHeight, panelMin, type PanelName } from '../shared/panels';
 import { errorMessage, unwrap } from '../shared/result';
 import type { SampleCase } from '../shared/sample';
@@ -491,7 +491,7 @@ function Workbench({ api }: { api: DesktopAPI }) {
     await activateWorkspace(unwrap(await api.openWorkspace(recent)));
   }
 
-  async function openOjSource(problemId: number, kind: 'c' | 'cpp') {
+  async function openOjSource(problemId: number, kind: 'c' | 'cpp', problem?: OjProblem) {
     if (!workspaceRef.current) {
       await activateWorkspace(unwrap(await api.openOjWorkspace()));
       setSidebar('oj');
@@ -503,6 +503,14 @@ function Workbench({ api }: { api: DesktopAPI }) {
     }
     await openFile(name);
     await refreshTree();
+    if (problem) {
+      setOjDraft({
+        context: { problem: problem.ref },
+        title: problem.title,
+        problemId: problem.problemId,
+        hasSample: problem.samples.length > 0,
+      });
+    }
   }
 
   function loadOjSample(sampleInput: string, sampleOutput: string | undefined, problemId: number | null, sampleIndex: number) {
@@ -657,8 +665,16 @@ function Workbench({ api }: { api: DesktopAPI }) {
       throw new Error('请先将当前修改另存为或关闭标签，再重新打开，避免丢失内容。');
     }
     const file = unwrap(await api.readFile(active.path));
-    setTabs(previous => previous.map(tab => (tab.path === file.path ? { ...file, saved: file.content } : tab)));
+    setTabs(previous => previous.map(tab => (tab.path === file.path ? { ...file, saved: file.content, blocked: false } : tab)));
     notify('已从磁盘重新载入');
+  }
+
+  async function forceReloadActive() {
+    if (!active) return;
+    const file = unwrap(await api.readFile(active.path));
+    setTabs(previous => previous.map(tab => (tab.path === file.path ? { ...file, saved: file.content, blocked: false } : tab)));
+    setEvidenceStale(true);
+    notify('已重新载入磁盘最新版本');
   }
 
   async function runCode(
@@ -966,6 +982,7 @@ function Workbench({ api }: { api: DesktopAPI }) {
             }}
             onCloseTab={closeTab}
             onReload={() => void attempt(reloadActive)}
+            onForceReload={() => void attempt(forceReloadActive)}
             onSaveAs={() => openPathModal('save-as')}
             onRestoreSnapshot={content => setModal({ type: 'restore', content })}
             onDismissSnapshot={() => setSnapshot(null)}
@@ -1101,6 +1118,7 @@ function Workbench({ api }: { api: DesktopAPI }) {
                     : '解释报错'
             }
             getSource={() => (sourceFile ? editor.current?.text() ?? active?.content : undefined)}
+            onSwitchFile={filePath => void attempt(() => openFile(filePath))}
             onAddInput={value => {
               if (busy) return notify('请等待当前运行结束。', true);
               cases.insert(value, undefined, { kind: 'ai' });

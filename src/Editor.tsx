@@ -121,6 +121,7 @@ interface EditorProps {
   liveDiagnostics: LiveDiagnostic[];
   original?: string;
   proposal?: string;
+  renderSideBySide?: boolean;
   onChange: (value: string) => void;
   onPosition: (line: number, column: number) => void;
   handle: React.RefObject<EditorHandle | null>;
@@ -145,6 +146,7 @@ export default function Editor({
   liveDiagnostics,
   original,
   proposal,
+  renderSideBySide = true,
   onChange,
   onEdit,
   onPatchUndo,
@@ -209,19 +211,24 @@ export default function Editor({
         ...diffOptions,
         readOnly: proposal !== undefined,
         originalEditable: false,
-        renderSideBySide: true,
+        renderSideBySide,
+        useInlineViewWhenSpaceIsLimited: false,
         renderSideBySideInlineBreakpoint: 0,
       });
       diffModel = diff.current.createViewModel({ original: originalModel, modified: proposalModel ?? model });
       diff.current.setModel(diffModel);
       editor.current = diff.current.getModifiedEditor();
+      requestAnimationFrame(() => {
+        diff.current?.getOriginalEditor().setScrollLeft(0);
+        diff.current?.getModifiedEditor().setScrollLeft(0);
+      });
     } else {
       editor.current = monaco.editor.create(container.current, options);
     }
 
     const active = editor.current;
     const previousState = viewStates.get(id);
-    if (previousState) active.restoreViewState(previousState);
+    if (previousState && !diff.current) active.restoreViewState(previousState);
 
     const fileModel = model;
     let applyingSuggestion = false;
@@ -330,8 +337,14 @@ export default function Editor({
       suggestOnTriggerCharacters: settings.completionEnabled,
     };
     editor.current?.updateOptions(options);
-    diff.current?.updateOptions(options);
-  }, [id, settings.theme, settings.fontSize, settings.completionEnabled, original, proposal]);
+    diff.current?.updateOptions({ ...options, renderSideBySide });
+    if (diff.current) {
+      requestAnimationFrame(() => {
+        diff.current?.getOriginalEditor().setScrollLeft(0);
+        diff.current?.getModifiedEditor().setScrollLeft(0);
+      });
+    }
+  }, [id, settings.theme, settings.fontSize, settings.completionEnabled, original, proposal, renderSideBySide]);
 
   useEffect(() => {
     const model = models.get(id);

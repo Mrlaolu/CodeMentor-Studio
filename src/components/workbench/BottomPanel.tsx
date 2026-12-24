@@ -10,7 +10,7 @@ import type {
 } from '../../../shared/types';
 import SampleOutput from '../../SampleOutput';
 import type { SampleCasesController } from '../../useSampleCases';
-import { VERDICT_TEXT } from '../../utils/verdicts';
+import { VERDICT_TEXT, explainExitCode } from '../../utils/verdicts';
 import type { CompilerTab } from './workbenchTypes';
 
 interface BottomPanelProps {
@@ -76,6 +76,8 @@ export default function BottomPanel({
   const sampleStderr = sampleResult?.stderr ?? '';
   const currentSample = !busy && Boolean(sampleResult) && !outcome?.stale;
   const evidenceId = currentSample ? sampleResult?.runEvidenceId : undefined;
+  const sampleExitHint =
+    currentSample && sampleResult?.verdict === 'runtime-error' ? explainExitCode(sampleResult.exitCode) : undefined;
 
   return (
     <section
@@ -87,6 +89,7 @@ export default function BottomPanel({
       <div className="bottom-heading">
         <button
           type="button"
+          aria-pressed={open && tab === 'diagnostics'}
           className={open && tab === 'diagnostics' ? 'active' : ''}
           onClick={() => onSelectTab('diagnostics')}
         >
@@ -99,6 +102,7 @@ export default function BottomPanel({
         </button>
         <button
           type="button"
+          aria-pressed={open && tab === 'live'}
           className={open && tab === 'live' ? 'active' : ''}
           onClick={() => onSelectTab('live')}
         >
@@ -112,6 +116,7 @@ export default function BottomPanel({
         {runtimeFailure && (
           <button
             type="button"
+            aria-pressed={open && tab === 'runtime'}
             className={open && tab === 'runtime' ? 'active' : ''}
             onClick={() => onSelectTab('runtime')}
           >
@@ -120,6 +125,7 @@ export default function BottomPanel({
         )}
         <button
           type="button"
+          aria-pressed={open && tab === 'log'}
           className={open && tab === 'log' ? 'active' : ''}
           onClick={() => onSelectTab('log')}
         >
@@ -127,6 +133,7 @@ export default function BottomPanel({
         </button>
         <button
           type="button"
+          aria-pressed={open && tab === 'input'}
           className={open && tab === 'input' ? 'active' : ''}
           onClick={() => onSelectTab('input')}
         >
@@ -321,6 +328,20 @@ export default function BottomPanel({
           </div>
 
           {sample && <p className="sample-description">{sample.statement}</p>}
+
+          {sampleExitHint && (
+            <div className="sample-crash-hint" role="status">
+              <CircleAlert size={14} aria-hidden="true" />
+              <span>
+                {sampleExitHint.detail}；可按 F5 启动 GDB 定位崩溃行。
+              </span>
+              {runtimeFailure && (
+                <button type="button" className="secondary" onClick={() => onSelectTab('runtime')}>
+                  查看运行异常
+                </button>
+              )}
+            </div>
+          )}
 
           <label>
             样例输入

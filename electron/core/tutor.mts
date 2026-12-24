@@ -121,7 +121,7 @@ const MODE_INSTRUCTIONS = {
   diagnostics:
     '区分样例不符、编译诊断和运行异常。样例不符先对照预期与实际，没附样例时请学生勾选本地样例。其他情况只解释第一条相关诊断，或一个 GDB 信号和最近的工程栈帧。引导学生检查一个条件，不代改。无法确定根因时明确标为推测。',
   revision:
-    '针对用户目标，可调用 propose_edit 给出当前文件中的一处或多处修改。before 必须是当前源码中唯一且完全相同的连续文本。explanation 说明原因以及如何验证。若无法可靠生成修改，直接说明原因。',
+    '针对用户目标，可调用 propose_edit 给出当前文件中的一处或多处修改。before 必须是当前源码中唯一且完全相同的连续文本。explanation 写清修改原因及复测方法；正文只作简短补充或复测提示，不要重复复述 explanation 内容。若无法可靠生成修改，直接说明原因。',
 };
 
 const HINT_INSTRUCTIONS = {
@@ -335,14 +335,17 @@ function mergeAssistantUsage(previous: AssistantMessage | undefined, current: As
 }
 
 function formatProviderError(status: number | undefined, toolError: boolean, sandbox: boolean): string {
-  if (status === 401 || status === 403) return '模型服务拒绝认证，请检查 API Key 和模型权限。';
-  if (status === 429) return '模型服务达到请求上限或配额不足，请稍后重试。';
+  const codeTag = status ? `（HTTP ${status}）` : '';
+  if (status === 401 || status === 403) return `模型服务拒绝认证${codeTag}，请检查 API Key 和模型权限。`;
+  if (status === 404) return `模型接口或模型名称不存在${codeTag}，请检查 API 地址、协议类型与模型 ID。`;
+  if (status === 429) return `模型服务达到请求上限或配额不足${codeTag}，请稍后重试。`;
+  if (status && status >= 500) return `模型服务端异常${codeTag}，请稍后重试。`;
   if (toolError) {
     return sandbox
       ? '模型未完成沙盒结果解释，请查看执行记录。'
       : '模型未返回可定位的修改。请缩小修改范围，或换用支持工具调用的模型。';
   }
-  return '模型没有返回可用回复。请检查 API 地址、模型名称与流式接口支持。';
+  return `模型没有返回可用回复${codeTag}。请检查 API 地址、模型名称与流式接口支持。`;
 }
 
 function buildFallbackReply(
@@ -509,6 +512,17 @@ export class Tutor {
         if (checks.length >= MAX_SANDBOX_CHECKS || controller.signal.aborted) {
           throw new Error('本轮沙盒检查已结束。');
         }
+        emit({
+          id: request.id,
+          kind: 'status',
+          phase: 'sandbox',
+          text:
+            check.mode === 'debug'
+              ? '① C11 沙盒 GDB 调试实测中…'
+              : check.mode === 'compile'
+                ? '① C11 沙盒编译检查中…'
+                : '① C11 沙盒编译运行实测中…',
+        });
         // A generated test must not expose an entire solution via the expandable tool card.
         const visible = stage && check.code ? { ...check, code: undefined, hiddenTest: true } : check;
         checks.push(visible);
@@ -853,6 +867,14 @@ export class Tutor {
         if (sample) learning?.sent(sample);
 
         // Keep untrusted VM output in user data, never in a system instruction.
+        if (guard) {
+          emit({
+            id: request.id,
+            kind: 'status',
+            phase: 'generating',
+            text: checks.length || cached ? '② 结合实测证据生成教学引导…' : '① 正在生成教学引导…',
+          });
+        }
         const initialUserMessage = evidenceForModel
           ? JSON.stringify({ ...JSON.parse(conversation.prompt), sandboxEvidence: evidenceForModel })
           : conversation.prompt;
@@ -878,6 +900,12 @@ export class Tutor {
         );
         const runSemanticCheck = async () => {
           if (!semanticEligible || !stage || !reply.trim() || failed || controller.signal.aborted) return;
+          emit({
+            id: request.id,
+            kind: 'status',
+            phase: 'checking',
+            text: checks.length || cached ? '③ 防剧透与实证复核中…' : '② 防剧透与实证复核中…',
+          });
           if (personalization) personalization.flags.semanticChecked = true;
           const result = await this.executeGuardrail(
             {
@@ -913,6 +941,12 @@ export class Tutor {
 
         if (guard && violationReason && !failed && !controller.signal.aborted) {
           rewriting = true;
+          emit({
+            id: request.id,
+            kind: 'status',
+            phase: 'rewriting',
+            text: '正在调整教学引导以确保不剧透…',
+          });
           if (personalization) {
             personalization.flags.rewriteCount = 1;
             personalization.flags.rewriteReason = violationReason;

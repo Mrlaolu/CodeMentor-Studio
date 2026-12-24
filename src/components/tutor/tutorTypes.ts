@@ -35,6 +35,7 @@ export interface OjTutorDraft {
 export interface Turn extends TutorTurn {
   runEvidenceId?: string;
   state: 'streaming' | 'done' | 'error' | 'cancelled';
+  statusText?: string;
   error?: string;
   edit?: ProposedEdit;
 }

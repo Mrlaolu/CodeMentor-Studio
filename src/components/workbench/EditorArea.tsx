@@ -1,4 +1,4 @@
-import type { MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
   ChevronRight,
   CircleAlert,
@@ -41,6 +41,7 @@ interface EditorAreaProps {
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onReload: () => void;
+  onForceReload: () => void;
   onSaveAs: () => void;
   onRestoreSnapshot: (content: string) => void;
   onDismissSnapshot: () => void;
@@ -71,6 +72,7 @@ export default function EditorArea({
   onSelectTab,
   onCloseTab,
   onReload,
+  onForceReload,
   onSaveAs,
   onRestoreSnapshot,
   onDismissSnapshot,
@@ -84,8 +86,29 @@ export default function EditorArea({
   onNewFile,
   onOpenWorkspace,
 }: EditorAreaProps) {
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [paneWidth, setPaneWidth] = useState(800);
+  const [diffViewMode, setDiffViewMode] = useState<'auto' | 'side-by-side' | 'inline'>('auto');
+
+  useEffect(() => {
+    const el = paneRef.current;
+    if (!el) return;
+    const measure = () => setPaneWidth(el.clientWidth || 800);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setDiffViewMode('auto');
+  }, [activePreview, snapshot, activePath]);
+
+  const renderSideBySide =
+    diffViewMode === 'side-by-side' ? true : diffViewMode === 'inline' ? false : paneWidth >= 760;
+
   return (
-    <div className="editor-pane">
+    <div className="editor-pane" ref={paneRef}>
       {tabs.length > 0 && (
         <div className="tab-bar" role="tablist" aria-label="已打开文件">
           {tabs.map(tab => (
@@ -133,9 +156,12 @@ export default function EditorArea({
           {active.blocked && (
             <div className="conflict-banner">
               <CircleAlert size={14} />
-              保存被阻止：磁盘内容已改变。请另存修改，关闭此标签后重新打开。
+              保存被阻止：磁盘内容已改变。可另存当前修改，或直接载入磁盘最新版本。
               <button type="button" onClick={onSaveAs}>
                 另存为
+              </button>
+              <button type="button" onClick={onForceReload}>
+                重新载入磁盘版本
               </button>
             </div>
           )}
@@ -143,8 +169,18 @@ export default function EditorArea({
           {snapshot && (
             <div className="diff-banner">
               <History size={14} />
-              <span>左：{new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码</span>
+              <span>
+                {renderSideBySide
+                  ? `左：${new Date(snapshot.time).toLocaleString('zh-CN')}　右：当前代码`
+                  : `行内对比：${new Date(snapshot.time).toLocaleString('zh-CN')} 与当前代码`}
+              </span>
               <span className="spacer" />
+              <button
+                type="button"
+                onClick={() => setDiffViewMode(renderSideBySide ? 'inline' : 'side-by-side')}
+              >
+                {renderSideBySide ? '行内对比' : '并排对比'}
+              </button>
               <button type="button" onClick={() => onRestoreSnapshot(snapshot.content)}>
                 还原到编辑器
               </button>
@@ -157,8 +193,14 @@ export default function EditorArea({
           {activePreview && (
             <div className="diff-banner tutor-preview">
               <Diff size={15} />
-              <span>左侧为当前代码，右侧为修改建议</span>
+              <span>{renderSideBySide ? '左侧为当前代码，右侧为修改建议' : '行内对比当前代码与修改建议'}</span>
               <span className="spacer" />
+              <button
+                type="button"
+                onClick={() => setDiffViewMode(renderSideBySide ? 'inline' : 'side-by-side')}
+              >
+                {renderSideBySide ? '行内对比' : '并排对比'}
+              </button>
               <button type="button" onClick={onApplyPreview}>
                 应用到编辑器
               </button>
@@ -177,6 +219,7 @@ export default function EditorArea({
             liveDiagnostics={liveDiagnostics}
             original={snapshot?.content}
             proposal={proposedCode ?? undefined}
+            renderSideBySide={renderSideBySide}
             onChange={onChangeContent}
             onPosition={onPosition}
             handle={editorRef}

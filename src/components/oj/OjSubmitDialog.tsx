@@ -10,6 +10,7 @@ export interface SubmitDialogState extends OjSubmitForm {
 
 interface OjSubmitDialogProps {
   dialog: SubmitDialogState;
+  account: string | null;
   language: string;
   verification: string;
   sourceChanged: boolean;
@@ -22,6 +23,7 @@ interface OjSubmitDialogProps {
 
 export default function OjSubmitDialog({
   dialog,
+  account,
   language,
   verification,
   sourceChanged,
@@ -48,6 +50,11 @@ export default function OjSubmitDialog({
         <p title={dialog.source.path}>
           源文件 <code>{dialog.source.path}</code>
         </p>
+        {account && (
+          <p>
+            提交账号 <code>{account}</code>
+          </p>
+        )}
         <label>
           提交语言
           <select

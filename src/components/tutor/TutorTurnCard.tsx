@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Diff, Gauge, Pencil } from 'lucide-react';
+import { Diff, Gauge, LoaderCircle, Pencil, RotateCcw, Settings2 } from 'lucide-react';
 import type { SandboxCheck, Settings, TutorCodeAttachment, TutorStage, TutorUsage } from '../../../shared/types';
 import { codeLabel, type ProposedEdit, type Turn } from './tutorTypes';
 
@@ -16,7 +16,7 @@ const STAGE_LABEL: Record<TutorStage, string> = {
 const STAGE_TIP: Record<TutorStage, string> = {
   L1_HINT: '先预测一个变量或条件。想对照运行结果时，选择「验证猜想」。',
   L2_EVIDENCE: '对照样例、诊断或实测结果，找到第一处分歧。需要局部修改时输入 /修改 和目标。',
-  L3_PATCH: '只建议一处改动。预览并确认后再应用，记得用原样例复测。',
+  L3_PATCH: '预览并确认改动后再应用，记得用原样例复测。',
   CONSOLIDATE: '这次检查已经通过。试试另一个边界输入，确认自己理解了原因。',
 };
 
@@ -34,7 +34,26 @@ const INPUT_ORIGIN_LABEL: Record<NonNullable<SandboxCheck['inputOrigin']>, strin
   empty: '输入',
 };
 
+const SANDBOX_SECTION_LABELS: Record<string, string> = {
+  GCC: '编译信息',
+  RUN: '程序输出',
+  GDB: 'GDB 调试',
+  STDOUT: '标准输出',
+  STDERR: '标准错误',
+};
+
 const tokenFormat = new Intl.NumberFormat('zh-CN');
+
+function formatSandboxResult(raw: string): string {
+  return raw.replace(/^==([A-Z]+)==\s*$/gm, (_match, tag: string) => {
+    const label = SANDBOX_SECTION_LABELS[tag];
+    return label ? `【${label}】` : _match;
+  });
+}
+
+function normalizeForDedup(text: string): string {
+  return text.replace(/[`\s*_]/g, '').toLowerCase();
+}
 
 function CodeAttachment({ code, theme }: { code: TutorCodeAttachment; theme: Settings['theme'] }) {
   const [expanded, setExpanded] = useState(false);
@@ -127,7 +146,7 @@ function SandboxCheckCard({ check, state }: { check: SandboxCheck; state: Turn['
         <pre>使用本轮代码附件</pre>
       )}
       {check.stdin && <pre>{`${inputHeading}\n${check.stdin}`}</pre>}
-      {check.result && <pre>{check.result}</pre>}
+      {check.result && <pre>{formatSandboxResult(check.result)}</pre>}
     </details>
   );
 }
@@ -139,6 +158,8 @@ interface TutorTurnCardProps {
   archived: boolean;
   blocked: boolean;
   onEdit: (turn: Turn) => void;
+  onRetry?: (turn: Turn) => void;
+  onOpenConfig?: () => void;
   onAddInput: (value: string) => void;
   onPreview: (edit: ProposedEdit) => void;
 }
@@ -150,12 +171,21 @@ export default function TutorTurnCard({
   archived,
   blocked,
   onEdit,
+  onRetry,
+  onOpenConfig,
   onAddInput,
   onPreview,
 }: TutorTurnCardProps) {
   const parts = splitReplyParts(turn.reply, turn.checks);
+  const runningSandbox = Boolean(turn.checks?.some(check => !check.result));
   const waitingForText =
-    turn.state === 'streaming' && !turn.checks?.some(check => !check.result) && Boolean(turn.reply || !turn.thinking);
+    turn.state === 'streaming' && (Boolean(turn.statusText) || (!runningSandbox && Boolean(turn.reply || !turn.thinking)));
+
+  const editExplanation = turn.edit?.suggestion.explanation?.trim() || '模型提出一处局部修改。';
+  const isDuplicateExplanation =
+    Boolean(turn.edit) &&
+    Boolean(turn.reply.trim()) &&
+    normalizeForDedup(turn.reply).includes(normalizeForDedup(editExplanation));
 
   return (
     <div className="tutor-turn">
@@ -216,12 +246,31 @@ export default function TutorTurnCard({
       )}
 
       {waitingForText && (
-        <small role="status">{turn.stage ? '正在生成并检查提示…' : turn.reply ? '正在接收…' : '等待模型回复…'}</small>
+        <small role="status" className="tutor-progress-status">
+          <LoaderCircle size={12} className="spin" aria-hidden="true" />
+          {turn.statusText || (turn.stage ? '正在生成并检查提示…' : turn.reply ? '正在接收…' : '等待模型回复…')}
+        </small>
       )}
       {turn.state === 'cancelled' && <small>已停止生成</small>}
       {turn.error && (
         <div className="tutor-error" role="alert">
-          {turn.error}
+          <div>{turn.error}</div>
+          {!archived && (onRetry || onOpenConfig) && (
+            <div className="tutor-error-actions">
+              {onRetry && (
+                <button type="button" className="secondary" disabled={blocked} onClick={() => onRetry(turn)}>
+                  <RotateCcw size={12} />
+                  重试
+                </button>
+              )}
+              {onOpenConfig && (
+                <button type="button" className="secondary" disabled={blocked} onClick={onOpenConfig}>
+                  <Settings2 size={12} />
+                  修改配置
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -240,7 +289,15 @@ export default function TutorTurnCard({
 
       {turn.edit && (
         <div className="tutor-edit-card">
-          <p>{turn.edit.suggestion.explanation || '模型提出一处局部修改。'}</p>
+          {isDuplicateExplanation ? (
+            <p className="muted">已生成局部修改预览，点击核对具体差异后决定是否应用。</p>
+          ) : (
+            <div className="tutor-edit-explanation">
+              <Suspense fallback={<p>{editExplanation}</p>}>
+                <TutorReply text={editExplanation} theme={theme} />
+              </Suspense>
+            </div>
+          )}
           <button
             type="button"
             className="secondary"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bot, History, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Bot, History, LoaderCircle, Plus, Settings2, Trash2, X } from 'lucide-react';
 import { ojProblemKey } from '../shared/oj';
 import { maxTutorSource, tutorCode } from '../shared/tutor';
 import type {
@@ -37,10 +37,18 @@ export type { OjTutorDraft, ProposedEdit } from './components/tutor/tutorTypes';
 interface PendingRequest {
   id: string;
   file?: string;
+  title?: string;
   source?: string;
   scope: string;
   draft?: OjTutorDraft;
   restore?: { view: ConversationView; edit: EditState; question: string; selection?: TutorCodeAttachment };
+}
+
+interface ActivePendingSummary {
+  id: string;
+  scope: string;
+  file?: string;
+  title?: string;
 }
 
 interface TutorPanelProps {
@@ -61,6 +69,7 @@ interface TutorPanelProps {
   diagnosticLabel: string;
   hasCurrentRun: boolean;
   getSource: () => string | undefined;
+  onSwitchFile?: (file: string) => void;
   onClose: () => void;
   onAddInput: (value: string) => void;
   onPreview: (edit: ProposedEdit) => void;
@@ -82,6 +91,7 @@ export default function TutorPanel({
   diagnosticLabel,
   hasCurrentRun,
   getSource,
+  onSwitchFile,
   onClose,
   onPreview,
   onAddInput,
@@ -111,14 +121,16 @@ export default function TutorPanel({
   const [archived, setArchived] = useState<ArchivedView>();
   const [clearing, setClearing] = useState(false);
   const [editing, setEditing] = useState<EditState>();
-  const [running, setRunning] = useState(false);
+  const [activePending, setActivePending] = useState<ActivePendingSummary | null>(null);
 
   const refreshProblem = useRef<OjTutorDraft | undefined>(undefined);
   const resumeRevision = useRef(0);
   const pending = useRef<PendingRequest | null>(null);
+  const cancelWaiters = useRef<Array<() => void>>([]);
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const lastDraft = useRef<OjTutorDraft | undefined>(undefined);
+  const autoOpenedConfigFor = useRef<OjTutorDraft | undefined>(undefined);
   const handledSample = useRef<TutorPanelProps['sampleDraft']>(undefined);
   const lastCheckedReply = useRef<string | undefined>(undefined);
 
@@ -130,7 +142,13 @@ export default function TutorPanel({
   const ojContext = includeOj ? ojDraft?.context : undefined;
   const scope = ojContext ? ojProblemKey(ojContext.problem) : 'general';
   const view = archived ?? conversations[scope] ?? EMPTY_VIEW;
-  const blocked = running || clearing;
+  const runningElsewhere = Boolean(
+    activePending &&
+      (activePending.scope !== scope ||
+        (activePending.scope === 'general' && activePending.file && file && activePending.file !== file)),
+  );
+  const runningHere = Boolean(activePending && !runningElsewhere);
+  const blocked = runningHere || clearing;
   const last = view.turns.at(-1);
   const replaySample = availableSample && last?.runEvidenceId === availableSample ? availableSample : undefined;
   const verifyLabel = replaySample ? '用原样例验证' : verify.label;
@@ -200,6 +218,10 @@ export default function TutorPanel({
     if (!last || last.state !== 'done' || lastCheckedReply.current === last.id || archived || editing || !open) return;
     lastCheckedReply.current = last.id;
     if (last.mode !== 'chat' || skipLookup || (last.code && last.code.file !== file)) return;
+    // Do not false-trigger OJ problem lookup on 2-choice DIAGNOSE starter questions unless an OJ problem ID is requested.
+    if (last.posture === 'DIAGNOSE' && last.choices?.length === 2 && !/题号|题库编号|缺少.{0,6}题面/.test(last.reply)) {
+      return;
+    }
     if (MISSING_PROBLEM_REPLY_RE.test(last.reply)) {
       setLookup({
         ref: ojContext?.problem ?? (inferred ? { id: inferred } : undefined),
@@ -258,6 +280,13 @@ export default function TutorPanel({
     setConversations(previous => ({ ...previous, [key]: update(previous[key] ?? EMPTY_VIEW) }));
   }
 
+  const clearPendingState = () => {
+    pending.current = null;
+    setActivePending(null);
+    const waiters = cancelWaiters.current.splice(0);
+    for (const resolve of waiters) resolve();
+  };
+
   useEffect(() => {
     if (lastDraft.current === incoming && incoming) return;
     lastDraft.current = incoming;
@@ -271,17 +300,30 @@ export default function TutorPanel({
     resetDraftFields();
 
     if (incoming) {
-      composer.current?.focus();
+      if (open) {
+        if (config && !config.model) {
+          autoOpenedConfigFor.current = incoming;
+          setConfigOpen(true);
+        } else {
+          composer.current?.focus();
+        }
+      }
     } else {
       setConversations(previous => ({ general: previous.general ?? EMPTY_VIEW }));
       const active = pending.current;
       if (active && active.scope !== 'general') {
-        pending.current = null;
-        setRunning(false);
+        clearPendingState();
         void api.tutorCancel(active.id);
       }
     }
   }, [incoming, api, ojAccountRevision]);
+
+  useEffect(() => {
+    if (open && config && !config.model && ojDraft && autoOpenedConfigFor.current !== ojDraft) {
+      autoOpenedConfigFor.current = ojDraft;
+      setConfigOpen(true);
+    }
+  }, [open, config, ojDraft]);
 
   useEffect(() => {
     let live = true;
@@ -298,8 +340,7 @@ export default function TutorPanel({
   }, [api, open, config]);
 
   function endFailed(request: PendingRequest, message?: string, usage?: TutorUsage) {
-    pending.current = null;
-    setRunning(false);
+    clearPendingState();
     if (request.restore) {
       const { view: restoredView, edit, question: restoredQuestion, selection: restoredSelection } = request.restore;
       updateView(request.scope, () => restoredView);
@@ -314,7 +355,9 @@ export default function TutorPanel({
     updateView(request.scope, current => ({
       ...current,
       turns: current.turns.map(turn =>
-        turn.id === request.id ? { ...turn, state: message ? 'error' : 'cancelled', error: message, usage } : turn,
+        turn.id === request.id
+          ? { ...turn, state: message ? 'error' : 'cancelled', statusText: undefined, error: message, usage }
+          : turn,
       ),
     }));
   }
@@ -345,6 +388,14 @@ export default function TutorPanel({
         return;
       }
 
+      if (event.kind === 'status') {
+        updateView(request.scope, current => ({
+          ...current,
+          turns: current.turns.map(turn => (turn.id === event.id ? { ...turn, statusText: event.text } : turn)),
+        }));
+        return;
+      }
+
       if (event.kind === 'sandbox') {
         updateView(request.scope, current => ({
           ...current,
@@ -369,8 +420,7 @@ export default function TutorPanel({
         return;
       }
 
-      pending.current = null;
-      setRunning(false);
+      clearPendingState();
       const edit =
         event.suggestion && request.file && request.source !== undefined
           ? {
@@ -389,6 +439,7 @@ export default function TutorPanel({
                 ...turn,
                 id: event.turnId,
                 state: 'done',
+                statusText: undefined,
                 edit,
                 usage: event.usage,
                 choices: event.choices,
@@ -537,12 +588,24 @@ export default function TutorPanel({
   }
 
   async function send(prompt?: TutorPrompt, confirmed?: OjTutorDraft | null) {
-    if (pending.current || clearing || archived || (!prompt && incompleteCommand)) return;
+    if (runningHere || clearing || archived || (!prompt && incompleteCommand)) return;
     if (!config?.model) {
       openConfig();
       return;
     }
     setError('');
+
+    // If another file/scope is streaming in the background, cleanly cancel it before starting a request here.
+    if (pending.current) {
+      const staleId = pending.current.id;
+      const settled = new Promise<void>(resolve => {
+        cancelWaiters.current.push(resolve);
+        window.setTimeout(resolve, 400);
+      });
+      void api.tutorCancel(staleId);
+      await settled;
+      if (pending.current?.id === staleId) clearPendingState();
+    }
 
     const command = !prompt && !editing ? /^\/(报错|修改|概念)(?:\s|$)/.exec(question.trim()) : null;
     const mode =
@@ -573,12 +636,20 @@ export default function TutorPanel({
     if (mode === 'revision' && omitCode) return setError('生成修改建议需要附上当前代码。');
 
     // Confirm OJ problem binding before sending code or creating a turn.
+    // Pure syntax/respond quick chips (e.g. 不懂读入写法) bypass stale OJ lookup gates.
     if (confirmed === undefined && mode === 'chat' && !editing) {
       const named = mentionedProblem(draft);
       const bareId = /^\d{3,9}$/.test(draft) && (lookup || offerLookup) ? Number(draft) : undefined;
       const wanted = named || bareId;
       const asksAboutTask = /这道题|这题|本题|题面|题号|题库|校内\s*OJ|\bOJ\b/i.test(draft);
-      if (
+      const pureSyntaxRespond =
+        prompt?.guidance === 'respond' &&
+        !wanted &&
+        !/题号|题面|题库|校内\s*OJ|\bOJ\b|题目要求|题意/i.test(draft);
+
+      if (pureSyntaxRespond) {
+        if (lookup) setLookup(undefined);
+      } else if (
         (wanted && (!ojContext || wanted !== checkedId)) ||
         lookup ||
         (!ojContext && !ojDraft && !skipLookup && (inferred || asksAboutTask))
@@ -610,11 +681,17 @@ export default function TutorPanel({
 
     const id = crypto.randomUUID();
     const localSample = mode === 'concept' ? undefined : selectedSample ?? (prompt === verify ? replaySample : undefined);
+    const displayText =
+      prompt === verify
+        ? replaySample
+          ? '用原样例验证刚才的判断'
+          : (prompt.display ?? draft)
+        : (prompt?.display ?? draft);
     const label =
       (localSample ? '本地样例 · ' : '') +
       (mode === 'chat'
-        ? draft
-        : [mode === 'diagnostics' ? diagnosticLabel : MODE_LABEL[mode], draft].filter(Boolean).join(' · '));
+        ? displayText
+        : [mode === 'diagnostics' ? diagnosticLabel : MODE_LABEL[mode], displayText].filter(Boolean).join(' · '));
 
     const request: TutorRequest = {
       id,
@@ -640,15 +717,16 @@ export default function TutorPanel({
 
     const task: PendingRequest = {
       id,
-      file: request.file,
+      file: request.file ?? file,
+      title: ojDraft?.title,
       source,
       scope: targetScope,
       draft: lastDraft.current,
       restore: editing ? { view, edit: editing, question: draft, selection } : undefined,
     };
     pending.current = task;
+    setActivePending({ id, scope: targetScope, file: task.file, title: task.title });
     setCheckedSample(undefined);
-    setRunning(true);
 
     const previousTurns = editing ? view.turns.slice(0, editingIndex).filter(turn => turn.state === 'done') : targetView.turns;
     updateView(targetScope, () => ({
@@ -678,8 +756,7 @@ export default function TutorPanel({
     const expiredProblem =
       activeOj && !editing && (result.code === 'OJ_PROBLEM_EXPIRED' || /请重新打开 OJ 题面/.test(result.error));
     if (expiredProblem) {
-      pending.current = null;
-      setRunning(false);
+      clearPendingState();
       updateView(targetScope, current => ({ ...current, turns: current.turns.filter(turn => turn.id !== id) }));
       const original = prompt
         ? question
@@ -700,6 +777,17 @@ export default function TutorPanel({
       return;
     }
     endFailed(task, result.error);
+  }
+
+  function retryTurn(turn: Turn) {
+    if (blocked || archived) return;
+    if (turn.mode === 'chat') {
+      void send({ label: turn.label, question: turn.question, display: turn.label, guidance: 'explore' });
+      return;
+    }
+    const prefix = turn.mode === 'concept' ? '/概念 ' : turn.mode === 'diagnostics' ? '/报错 ' : turn.mode === 'revision' ? '/修改 ' : '';
+    setQuestion(`${prefix}${turn.question}`);
+    composer.current?.focus();
   }
 
   return (
@@ -825,6 +913,25 @@ export default function TutorPanel({
             </div>
           </div>
 
+          {runningElsewhere && activePending && (
+            <div className="tutor-bg-status" role="status">
+              <LoaderCircle size={13} className="spin" aria-hidden="true" />
+              <span>另一对话（{activePending.file || activePending.title || '其他会话'}）仍在后台生成</span>
+              {activePending.file && onSwitchFile && (
+                <button type="button" className="secondary" onClick={() => onSwitchFile(activePending.file!)}>
+                  返回查看
+                </button>
+              )}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void api.tutorCancel(activePending.id)}
+              >
+                停止
+              </button>
+            </div>
+          )}
+
           <div className="tutor-transcript" ref={transcript} aria-label="AI 对话">
             {!view.turns.length && !config?.model && (
               <div className="tutor-empty">
@@ -847,6 +954,8 @@ export default function TutorPanel({
                 archived={Boolean(archived)}
                 blocked={blocked}
                 onEdit={editTurn}
+                onRetry={retryTurn}
+                onOpenConfig={openConfig}
                 onAddInput={onAddInput}
                 onPreview={onPreview}
               />
@@ -869,7 +978,7 @@ export default function TutorPanel({
               file={file}
               ojAccountRevision={ojAccountRevision}
               blocked={blocked}
-              running={running}
+              running={runningHere}
               clearing={clearing}
               editing={editing}
               question={question}

@@ -79,7 +79,18 @@ export default function FileModal({
               aria-label="文件路径"
               value={modal.value}
               onChange={event => onValueChange(event.target.value)}
-              onFocus={event => event.target.select()}
+              onFocus={event => {
+                const text = event.target.value;
+                if (modal.type === 'folder') {
+                  event.target.select();
+                  return;
+                }
+                const slash = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+                const dot = text.lastIndexOf('.');
+                const start = slash + 1;
+                if (dot > start) event.target.setSelectionRange(start, dot);
+                else event.target.setSelectionRange(start, text.length);
+              }}
             />
           </label>
           <p className="muted small">父目录需已存在，例如 src/main.cpp。已有文件不会被覆盖。</p>

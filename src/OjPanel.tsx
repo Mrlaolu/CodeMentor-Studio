@@ -33,7 +33,7 @@ interface OjPanelProps {
   source?: { path: string; content: string };
   running: boolean;
   historyRequest: number;
-  onOpenSource: (problemId: number, kind: 'c' | 'cpp') => Promise<void>;
+  onOpenSource: (problemId: number, kind: 'c' | 'cpp', problem?: OjProblem) => Promise<void>;
   onSample: (input: string, output: string | undefined, problemId: number | null, index: number) => void;
   onVerdict: (row: OjSubmission | null) => void;
   onAsk: (draft: OjTutorDraft) => void;
@@ -80,7 +80,7 @@ export default function OjPanel({
   const [watch, setWatch] = useState<OjProblemRef>();
   const [watching, setWatching] = useState(false);
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState<{ text: string; zone: 'nav' | 'detail' }>();
+  const [error, setError] = useState<{ text: string; zone: 'login' | 'nav' | 'detail' }>();
 
   const workingRef = useRef(false);
   const openedRef = useRef(false);
@@ -101,7 +101,7 @@ export default function OjPanel({
     onVerdict(null);
   }
 
-  async function work(action: () => Promise<unknown>, zone: 'nav' | 'detail' = 'nav') {
+  async function work(action: () => Promise<unknown>, zone: 'login' | 'nav' | 'detail' = 'nav') {
     if (workingRef.current) return;
     workingRef.current = true;
     setWorking(true);
@@ -214,7 +214,7 @@ export default function OjPanel({
         await getContests();
         if (contest) setContest({ id: contest.id, data: unwrap(await api.contest(contest.id)) });
       }
-    });
+    }, 'login');
   }
 
   function logout() {
@@ -334,6 +334,7 @@ export default function OjPanel({
         activeProblem={problem}
         working={working}
         errorText={error?.zone === 'nav' ? error.text : undefined}
+        loginErrorText={error?.zone === 'login' ? error.text : undefined}
         onToggleLogin={() => setLoginOpen(open => !open)}
         onUsernameChange={setUsername}
         onLogin={login}
@@ -445,7 +446,7 @@ export default function OjPanel({
               watch={watch}
               onKindChange={setNewKind}
               onShowHistory={ref => void work(() => showHistory(ref), 'detail')}
-              onOpenSource={(id, kind) => void work(() => onOpenSource(id, kind), 'detail')}
+              onOpenSource={(id, kind) => void work(() => onOpenSource(id, kind, problem), 'detail')}
               onAsk={askAbout}
               onStartSubmit={startSubmit}
               onRefreshReceipt={() => {
@@ -496,6 +497,7 @@ export default function OjPanel({
       {dialog && (
         <OjSubmitDialog
           dialog={dialog}
+          account={account}
           language={language}
           verification={verification}
           sourceChanged={sourceChanged}

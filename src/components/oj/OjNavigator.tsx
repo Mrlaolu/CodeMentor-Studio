@@ -10,6 +10,7 @@ import {
   LogOut,
   RefreshCw,
   Search,
+  User,
 } from 'lucide-react';
 import {
   ojLabel,
@@ -39,6 +40,7 @@ interface OjNavigatorProps {
   activeProblem?: OjProblem;
   working: boolean;
   errorText?: string;
+  loginErrorText?: string;
   onToggleLogin: () => void;
   onUsernameChange: (value: string) => void;
   onLogin: (password: string) => void;
@@ -72,6 +74,7 @@ export default function OjNavigator({
   activeProblem,
   working,
   errorText,
+  loginErrorText,
   onToggleLogin,
   onUsernameChange,
   onLogin,
@@ -199,6 +202,13 @@ export default function OjNavigator({
         </div>
       </div>
 
+      {account && (
+        <div className="oj-account-bar" title={`当前已登录 OJ 账号：${account}`}>
+          <User size={13} aria-hidden="true" />
+          <span>已登录：{account}</span>
+        </div>
+      )}
+
       {!account && loginOpen && (
         <form className="oj-login" onSubmit={handleLoginSubmit}>
           <label>
@@ -225,6 +235,12 @@ export default function OjNavigator({
               required
             />
           </label>
+          {loginErrorText && (
+            <p className="oj-error" role="alert">
+              <CircleAlert size={14} />
+              {loginErrorText}
+            </p>
+          )}
           <button className="primary" disabled={working} type="submit">
             登录 OJ
           </button>
