@@ -94,11 +94,15 @@ test('local sample is opt-in, survives enabling guidance, and drives L2 replay',
     let body = '';
     for await (const data of req.setEncoding('utf8')) body += data;
     const {messages,tools} = JSON.parse(body);
-    const message = messages.at(-1).content;
-    prompts.push(JSON.parse(typeof message === 'string' ? message : message[0].text));
+    const last = messages.at(-1);
+    const isTool = last.role === 'tool';
+    if (!isTool) {
+      const message = last.content;
+      prompts.push(JSON.parse(typeof message === 'string' ? message : message[0].text));
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const content = '核对第' + prompts.length + '次观察，你猜输出是什么？' + (prompts.length===3?'\n[[测试输入:1\\n-7]]':'');
-    const patch = tools?.[0]?.function.name === 'propose_edit';
+    const content = isTool ? '已生成修改建议，请复测原样例。' : '核对第' + prompts.length + '次观察，你猜输出是什么？' + (prompts.length===3?'\n[[测试输入:1\\n-7]]':'');
+    const patch = !isTool && tools?.[0]?.function.name === 'propose_edit';
     const delta = patch ? {tool_calls:[{index:0,id:'sample-fix',type:'function',function:{
       name:'propose_edit',arguments:JSON.stringify({before:'printf("value=%d",n)',replacement:'printf("value=%d",n+1)',explanation:'检查相邻值。'}),
     }}]} : {content};

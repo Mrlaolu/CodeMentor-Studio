@@ -73,22 +73,26 @@ test('Pi tutor streams, uses IDE evidence and previews a confirmed edit through 
       })),
     };
     requests.push({ body, auth: req.headers.authorization, url: req.url });
-    const context = JSON.parse(body.messages.at(-1)!.content);
+    const last = body.messages.at(-1)!;
+    const context = last.role === 'user' ? JSON.parse(last.content) : null;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    if (body.tools?.some(tool => tool.function.name === 'propose_edit')) {
+    if (last.role === 'tool') {
+      chunk(res, { content: '已生成修改建议，请预览并复测。' });
+      finish(res);
+    } else if (body.tools?.some(tool => tool.function.name === 'propose_edit')) {
       chunk(res, { tool_calls: [{ index: 0, type: 'function', id: 'edit_1', function: {
         name: 'propose_edit',
         arguments: JSON.stringify({ before: 'return 0', replacement: 'return 0;', explanation: '返回语句末尾需要分号。' }),
       } }] });
       finish(res, 'tool_calls');
-    } else if (['流式测试', '取消测试'].includes(context.question)) {
+    } else if (context && ['流式测试', '取消测试'].includes(context.question)) {
       if (context.question === '流式测试') chunk(res, { reasoning: '核对输入' });
       else chunk(res, { content: '取消前的回复' });
       held.set(context.question, res);
       res.on('close', () => held.delete(context.question));
     } else {
-      const answer = context.latestRun?.runtimeFailure ? '来自 GDB 的崩溃' : context.latestRun ? '来自编译器的诊断' : '普通问答结果';
-      chunk(res, { content: context.selection ? '选区讲解结果' : answer });
+      const answer = context?.latestRun?.runtimeFailure ? '来自 GDB 的崩溃' : context?.latestRun ? '来自编译器的诊断' : '普通问答结果';
+      chunk(res, { content: context?.selection ? '选区讲解结果' : answer });
       finish(res);
     }
   });

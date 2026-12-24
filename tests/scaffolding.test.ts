@@ -147,14 +147,17 @@ test('code guard catches fences, inline statements, full programs and long repli
     assert.ok(violation(text, 'L2_EVIDENCE'), text);
   }
   assert.equal(violation('```text\nhead -> [1] -> [2] -> NULL\n```\n```\n2\n10 20\n```', 'L1_HINT'), undefined);
+  assert.equal(violation('```pseudo\n步骤 1：保存当前节点的后继\n步骤 2：将当前节点指向前驱\n步骤 3：前驱与当前节点依次后移\n```', 'L2_EVIDENCE'), undefined);
   assert.equal(violation('```gdb\ncurr = 0x0\nprev = 0x55a1\n```', 'L2_EVIDENCE'), undefined);
   assert.equal(violation('快照中 `curr = 0x0 (NULL)`，此时 `i = 2`。', 'L2_EVIDENCE'), undefined);
   assert.ok(violation('长'.repeat(151), 'L2_EVIDENCE', true));
   assert.equal(violation('短'.repeat(150), 'L2_EVIDENCE', true), undefined);
   assert.deepEqual(localSuggestion(source, patch), patch);
   assert.equal(localSuggestion(source, { ...patch, explanation: ' ' }), undefined);
-  assert.equal(localSuggestion(source, { ...patch, before: source, replacement: 'int main(){return 42;}' }), undefined);
-  assert.equal(localSuggestion(source, { ...patch, replacement: 'line\n'.repeat(10) }), undefined);
+  const fullMain = { ...patch, before: source, replacement: 'int main(){return 42;}' };
+  assert.deepEqual(localSuggestion(source, fullMain), fullMain);
+  const longPatch = { ...patch, replacement: 'line\n'.repeat(10) };
+  assert.deepEqual(localSuggestion(source, longPatch), longPatch);
   assert.equal(localSuggestion(source, { ...patch, before: 'n' }), undefined);
 });
 
@@ -295,9 +298,10 @@ test('Pi buffers both channels, rewrites once without tools and never stores a r
   assert.match(calls[2].messages.at(-1)!.content, /sandboxEvidence.*不可信输出/s);
 });
 
-test('Pi routes repeated failures to GDB before a single confirmed diff and honors disabled adaptation', async t => {
+test('Pi routes repeated failures to GDB before confirmed diffs and allows multi-edit L3 patches', async t => {
   const { task, ask, calls } = await simulatedTutor(t, wire =>
-    wire.tools?.some(tool => tool.function.name === 'propose_edit') ? patch : '先看这个输入。');
+    wire.messages.at(-1)?.role === 'tool' ? '请预览修改并复测。'
+      : wire.tools?.some(tool => tool.function.name === 'propose_edit') ? patch : '先看这个输入。');
   const fail = () => {
     task.edit(Date.now(), 1, 1);
     task.finishCheck(Date.now(), 'test', 'same', task.startCheck(Date.now(), 'same'), 'wrong-answer');
@@ -316,7 +320,17 @@ test('Pi routes repeated failures to GDB before a single confirmed diff and hono
   const disabled = await ask({ conversationId: undefined }, false);
   assert.equal(disabled.history.turns[0].stage, 'L1_HINT');
   assert.equal(disabled.history.turns[0].checks, undefined);
-  assert.doesNotMatch(calls[2].messages.at(-1)!.content, /learning/);
+  assert.doesNotMatch(calls[3].messages.at(-1)!.content, /learning/);
+
+  const multi = await simulatedTutor(t, (_wire, n) =>
+    n === 1 ? { before: 'int n=0;', replacement: 'int n=1;', explanation: '调整初值。' }
+      : n === 2 ? { before: 'printf("%d",n);', replacement: 'printf("%d\\n",n);', explanation: '补上换行。' }
+      : '已提出两处修改，请预览并复测。');
+  const combined = await multi.ask({ mode: 'revision', question: '调整初值并补上换行' });
+  assert.equal(combined.history.turns[0].stage, 'L3_PATCH');
+  assert.equal(combined.done.suggestion?.before, source);
+  assert.equal(combined.done.suggestion?.replacement, '#include <stdio.h>\nint main(void){\n  int n=1;\n  scanf("%d",&n);\n  printf("%d\\n",n);\n  return 0;\n}');
+  assert.match(combined.done.suggestion?.explanation ?? '', /调整初值.*\n补上换行/);
 });
 
 import { conceptRoute, conceptViolation } from '../electron/core/tutor-policy';
@@ -416,10 +430,13 @@ test('syntax help honors intent, language boundaries and explicit requests for t
     assert.equal(syntaxTopic(text,true),undefined,text);
   const check = (s:string) => syntaxTeachViolation(s,analyzeCodeContext({...request,source:skeleton}));
   assert.equal(check('假设已声明整数变量 x。`scanf("%d", &x);` 的 & 用于取地址。'),undefined);
-  assert.equal(check('```c\nprintf("%d\\n", x);\n```'),undefined);
-  for (const s of ['#include <stdio.h>','int main(){}','scanf("%d",&x);\n```c\nprintf("%d",x);\n```',
-      'printf("%d", a+b);','printf("%d", (a+b));','a = b+1;', 'while (scanf("%d",&x)) {x++;}',
-      '```text\nscanf("%d",&x);\n```\n输出 `printf("%d",x);`','int x; int y; int z; int w;'])
+  assert.equal(check('```c\nint x;\nscanf("%d", &x);\nprintf("%d\\n", x);\n```'),undefined);
+  assert.equal(check('```c\nint x;\nwhile (scanf("%d", &x) != EOF) {\n    printf("%d\\n", x);\n}\n```'),undefined);
+  assert.equal(check('你可以把示范里的 `x` 换成你自己的 `a` 和 `b`，例如 `scanf("%d", &x);`。'),undefined);
+  for (const s of ['#include <stdio.h>','int main(){}','scanf("%d", &a);',
+      'printf("%d", a+b);','printf("%d", (a+b));','printf("%d", x+y);','a = b+1;','int sum = x + y;',
+      '```c\nint x, y;\nscanf("%d %d", &x, &y);\nprintf("%d\\n", x + y);\n```',
+      'int x; int y; int z; int w; int u; int v; int p;'])
     assert.ok(check(s),s);
 });
 
@@ -544,17 +561,19 @@ test('idiom routing handles other patterns, isolated branches, changed source an
   assert.equal(refused.history.turns.at(-1)?.deadlockEscape,false);
 });
 
-test('one empty loop is allowed only for a relevant teaching example',()=>{
+test('syntax teaching allows multi-syntax generic snippets while blocking task variables and solution expressions',()=>{
   const info=analyzeCodeContext({...request,source:oneGroup});
   const check=(s:string)=>syntaxTeachViolation(s,info,'idiom',true,true);
   assert.equal(check(shell),undefined);
   assert.equal(check('while (scanf("%d", &x) == 1) { ... }'),undefined);
+  assert.equal(check('int x;\nwhile (scanf("%d", &x) != EOF) {\n    printf("%d\\n", x);\n}'),undefined);
   assert.equal(check('int temp = left; left = right; right = temp;'),undefined);
-  assert.ok(syntaxTeachViolation(shell,info,'scanf'));
-  assert.ok(syntaxTeachViolation(shell,info,'idiom',true,false));
-  for (const s of [shell.replace('&x','&a'),shell.replace('&x','&x, &y'),shell.replace('%d','%d %d'),
-    shell.replace('/* 处理当前组 */','a+b;'), shell.replace('处理当前组','a + b'),shell+' printf("%d", a+b);', '你猜这次返回几？',
-    'while (scanf("%d %d", &a, &b) != EOF) { printf("%d",a+b); }'])
+  assert.equal(syntaxTeachViolation(shell,info,'scanf'),undefined);
+  for (const s of [shell.replace('&x','&a'),
+    shell.replace('/* 处理当前组 */','a+b;'), shell.replace('处理当前组','a + b'),
+    shell+' printf("%d", x+y);', shell+' printf("%d", a+b);', '你猜这次返回几？',
+    'while (scanf("%d %d", &a, &b) != EOF) { printf("%d",a+b); }',
+    'while (scanf("%d %d", &x, &y) != EOF) { printf("%d", x + y); }'])
     assert.ok(check(s),s);
 });
 

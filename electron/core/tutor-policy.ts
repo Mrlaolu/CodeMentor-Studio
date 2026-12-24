@@ -1,6 +1,6 @@
 import { isCSource } from '../../shared/files';
 import type { LearningState } from '../../shared/learning';
-import { normalizeLines, uniqueEdit } from '../../shared/tutor';
+import { maxTutorSource, normalizeLines, uniqueEdit } from '../../shared/tutor';
 import type { SandboxCheck, TeacherPosture, TutorStage, TutorSuggestion } from '../../shared/types';
 import { stripCCommentsAndLiterals, type CodeInfo } from './code-readiness';
 import { scanMarkdownLines, tailAfterLastFence } from './markdown-fence';
@@ -10,9 +10,9 @@ const STAGE_RULES: Record<TutorStage, string> = {
   L1_HINT:
     '方向启发。只选一个观察点。读题时从一个具体输入、限制或输出含义切入，让学生用自己的话解释；读代码时让学生预测一个变量。不要列算法步骤、点破关键技巧、替学生算出结果或给修复语句。',
   L2_EVIDENCE:
-    '实证反例。选一条诊断、一个快照或一个小例子。已有预测时对比实际差异，让学生定位第一次分歧；还没预测时只演示第一步，留下一步给学生。最多两行伪代码，禁止给修复语句或完整程序。',
+    '实证反例。选一条诊断、一个快照或一个小例子。已有预测时对比实际差异，让学生定位第一次分歧；还没预测时只演示第一步，留下一步给学生。可用自然语言伪代码说明关键步骤，禁止给 C/C++ 修复语句或完整程序。',
   L3_PATCH:
-    '最小修改。仅尝试一次 propose_edit。before 在附件中必须唯一匹配，改动一处，前后各不超过 8 行。逐行解释原因及复测方法。禁止重写 main、改动无关代码或在正文给整题答案。无法可靠定位时说明缺什么。',
+    '修改建议。可调用 propose_edit 提出一处或多处修改。before 在当前源码中必须唯一匹配，逐项解释原因及复测方法。无法可靠定位时说明缺什么。',
   CONSOLIDATE:
     '巩固迁移。简短肯定这次具体检查，用一句话解释机制，再问一个边界用例或复杂度问题。不要再给修复代码。编译成功不证明样例通过，选中的 AC 仅属于那次提交。',
 };
@@ -81,7 +81,7 @@ export function teachingPrompt(
     '需要指认原代码时，可以用单个反引号原样引用本轮附件中已有的一整行短语句，最多一行。不要改写、拼接或引用完整程序。',
     `【行为策略】${style} 不推断学生动机，不评判能力。`,
     stage === 'L3_PATCH'
-      ? '修改建议只针对已定位的一处，说明学生可以如何自行复测。'
+      ? '说明修改原因，以及学生可以如何自行复测。'
       : '正文以一个可以短答的具体问题收尾。适合二选一时，另起最后一行写 [[选项:猜想甲|猜想乙]]。替换成两个与问题对应、互斥且同等可信的学生短答，每个不超过12字。例如问“下一轮下标会怎样？”可写 [[选项:增大|不变]]。不要标对错，不要写命令、代码、解法或整题输出；开放问题省略此行。正文不得依赖选项才能读懂。',
     stage === 'L2_EVIDENCE' || stage === 'CONSOLIDATE'
       ? '可在回复末尾附一组最小边界输入，格式为 [[测试输入:1\\n-7]]，按题意替换内容，换行用 \\n 转义，限 512 字节。不要提供预期输出，请学生先预测。'
@@ -151,7 +151,6 @@ export function violation(text: string, stage: TutorStage, quick = false, source
     return '删除 C/C++ 修复语句，包括行内语句。只用文字、输入样例或指针示意图引导。';
   }
 
-  let codeLines = 0;
   const scanned = scanMarkdownLines(inspected);
   const blocks: { lang: string; content: string[] }[] = [];
   let current: { lang: string; content: string[] } | undefined;
@@ -173,9 +172,8 @@ export function violation(text: string, stage: TutorStage, quick = false, source
     const content = block.content.join('\n').trim();
     if (!content || ALLOWED_PLAIN_FENCE_RE.test(block.lang)) continue;
     if (!block.lang && (/(?:->|→)/.test(content) || /^[\s\d.,+-]+$/.test(content))) continue;
-    codeLines += content.split('\n').filter(line => line.trim()).length;
-    if (CODE_FENCE_LANG_RE.test(block.lang) || stage !== 'L2_EVIDENCE' || codeLines > 2) {
-      return '删除代码块。可保留输入样例和 ASCII 指针图，用一句话提出下一步验证问题。';
+    if (CODE_FENCE_LANG_RE.test(block.lang) || stage !== 'L2_EVIDENCE') {
+      return '删除代码块。可保留输入样例、自然语言伪代码和 ASCII 指针图，用一句话提出下一步验证问题。';
     }
   }
 }
@@ -202,18 +200,18 @@ export function starterPrompt(
         ]
       : topic === 'idiom'
         ? [
-            '【编程惯用法教学】从学生本轮问题、上一问、已写代码和题面中找出最需要讲清的一个可复用机制。直接讲清它解决什么问题、怎样工作，再邀请学生动手。不要继续提问、测验或给选项。',
-            '先解释机制。可以给一个最多三行的独立 C11 微型示例，只用学生未声明的占位变量。只展示局部写法，不填入本题变量、计算、输出、答案或完整程序。不要在循环中执行本题操作。',
+            '【编程惯用法教学】从学生本轮问题、上一问、已写代码和题面中找出需要讲清的可复用机制与关联语法。直接讲清它解决什么问题、怎样工作，再邀请学生动手。不要继续提问、测验或给选项。',
+            '先解释机制。可以给一个最多 6 行的独立 C11 通用示例（可组合展示相关读写或循环写法），必须使用学生未声明的新占位变量。严禁代入本题变量、本题计算逻辑、解题答案或完整程序。',
             inputLoop
-              ? '直接解释 EOF 和 scanf 返回值，示范 while (scanf("%d", &x) != EOF) { /* 处理当前组 */ }。假设输入合法且 x 是未用过的整数占位名，否则换名。不要照抄多参数读入。'
+              ? '直接解释 EOF 和 scanf 返回值，可用无关占位变量示范 while (scanf("%d", &x) != EOF) { ... } 写法。不要照抄本题变量或写出本题计算逻辑。'
               : '按题面区分固定次数与特殊结束值，不要自行假定读到 EOF。遇到编译诊断先解释诊断。',
             direct &&
               '学生明确没听懂。换一种更直白的说法，点出上一步和下一步之间缺的知识，不要再让学生猜。上轮已经示范过时换用具体数值或小图说明。',
           ]
         : [
-            '【基础语法示范】直接回答学生点明的一个 C11 语法问题。可结合已有诊断解释。学生主动问返回值时直接说明含义，否则不考返回值或 EOF。',
-            '允许一个最多 3 行的通用示范。用附件中没有的新变量名，说明变量类型。只示范所问的一个操作，不同时给出输入和输出，不计算本题答案，不补齐最后一行，不写完整程序。',
-            '若题面要求多组输入，教初次读入时先练一组，再扩展多组循环。结尾邀请学生用自己的变量试写，不强制提问或添加选项。',
+            '【基础语法示范】直接回答学生关于 C11 基础语法的疑问，可一次串联讲清相关的多个基础语法点（如输入与输出、循环与读写配合）。可结合已有诊断解释。学生主动问返回值时直接说明含义，否则不考返回值或 EOF。',
+            '允许一个最多 6 行的通用 C11 示范。必须使用附件中没有的新占位变量并说明类型，严禁代入本题变量名、严禁计算本题答案、严禁补齐本题最后一行，严禁写完整程序。',
+            '结尾邀请学生用自己的变量和题目逻辑试写，不强制提问或添加选项。',
           ];
 
   return [common, base, ...focus, direct && '直接解释，不再反问。'].filter(Boolean).join('\n');
@@ -289,7 +287,7 @@ export function syntaxTeachViolation(
   info?: Pick<CodeInfo, 'declaredVars'>,
   topic?: SyntaxTopic,
   direct = false,
-  inputLoop = false,
+  _inputLoop = false,
 ): string | undefined {
   const idiom = topic === 'idiom';
   if ((idiom || direct) && /[？?]\s*$|你(?:猜|觉得|认为)|请(?:你)?猜/.test(text.trim())) {
@@ -304,8 +302,10 @@ export function syntaxTeachViolation(
   let blocks = 0;
   let codeLines = 0;
   let statements = 0;
+  const rawCodeSnippets: string[] = [];
   const snippets: string[] = [];
   const scanned = scanMarkdownLines(text);
+  const codeLikeRe = /\b(?:puts|putchar|getchar|fgets|fscanf|fprintf)\s*\(|[=;]|&\s*[a-z_]\w*/i;
 
   for (const row of scanned.lines) {
     if (row.isFenceMarker) {
@@ -313,70 +313,60 @@ export function syntaxTeachViolation(
       continue;
     }
     if (!row.line.trim()) continue;
-    const stripped = row.line.replaceAll('`', '');
-    if (row.inFence) codeLines++;
-    if (
-      row.inFence ||
-      C_STATEMENT_RE.test(stripped) ||
-      /\b(?:puts|putchar|getchar|fgets|fscanf|fprintf)\s*\(/.test(stripped) ||
-      /[=;]/.test(stripped)
-    ) {
-      const code = stripCCommentsAndLiterals(stripped);
+    if (row.inFence) {
+      codeLines++;
+      rawCodeSnippets.push(row.line);
+      const code = stripCCommentsAndLiterals(row.line);
       snippets.push(code);
       statements += Math.max(1, (code.match(/;/g) ?? []).length);
+      continue;
     }
-  }
-
-  if (scanned.unclosedFence || blocks > 1 || codeLines > 3 || statements > 3) {
-    return '只示范一个基础语法点，最多一个代码块、三行和三条语句。';
-  }
-
-  const body = snippets.join(' ');
-  const hasInput = /\b(?:scanf|fscanf|fgets|getchar|gets)\s*\(/.test(body);
-  const hasOutput = /\b(?:printf|fprintf|puts|putchar)\s*\(/.test(body);
-  if (hasInput && hasOutput) return '不要同时示范输入和输出。';
-
-  if (hasInput && /\b(?:while|for|do)\b/.test(body)) {
-    // Preserve the format string here; the common lexical scan intentionally masks it.
-    const shellRe =
-      /\bwhile\s*\(\s*scanf\s*\(\s*"%d"\s*,\s*&\s*([a-zA-Z_]\w*)\s*\)\s*(?:!=\s*EOF|==\s*1)\s*\)\s*\{\s*(?:\/\*[^*]*\*\/|\.{3})?\s*\}/;
-    const match = shellRe.exec(plain);
-    if (
-      !idiom ||
-      !inputLoop ||
-      !match ||
-      info?.declaredVars.includes(match[1]) ||
-      /\/\*[^*]*(?:[+%=;]|printf|scanf|[a-zA-Z_]\w*\s*[-/]\s*\w)/.test(match[0]) ||
-      /[;{}=]|(?:scanf|fgets|getchar|while|for|if)\s*\(/.test(plain.replace(shellRe, ''))
-    ) {
-      return '只允许单个无关整数的空循环框架，不要出现本题变量、额外读入、计算或处理语句。';
-    }
-  }
-
-  if (idiom && info) {
-    const ids = new Set(info.declaredVars);
-    const inlineSnippets = Array.from(text.matchAll(/`([^`\r\n]+)`/g), m => stripCCommentsAndLiterals(m[1]));
-    for (const row of [...snippets, ...inlineSnippets]) {
-      if ((row.match(/[a-zA-Z_]\w*/g) ?? []).some(name => ids.has(name))) {
-        return '示范请使用学生未声明的占位变量。';
+    const stripped = row.line.replaceAll('`', '');
+    if (C_STATEMENT_RE.test(stripped) || codeLikeRe.test(stripped)) {
+      const inlineMatches = Array.from(row.line.matchAll(/`([^`\r\n]+)`/g), m => m[1]).filter(
+        part => C_STATEMENT_RE.test(part) || codeLikeRe.test(part),
+      );
+      const pieces = inlineMatches.length ? inlineMatches : [stripped];
+      for (const piece of pieces) {
+        rawCodeSnippets.push(piece);
+        const code = stripCCommentsAndLiterals(piece);
+        snippets.push(code);
+        statements += Math.max(1, (code.match(/;/g) ?? []).length);
       }
     }
   }
 
-  const genericReason = '只示范一个无关变量，不要计算本题答案或补齐最后一行。';
-  for (const match of body.matchAll(/\b(?:printf|fprintf|puts|putchar)\s*\(([^;]*)|(?:^|[^=!<>])=(?!=)([^;]*)/g)) {
-    const expr = match[1] ?? match[2];
-    if (/[+*/%<>!-]|==|&&|\|\|/.test(expr)) return genericReason;
-    if (info && (expr.match(/[a-z_]\w*/gi) ?? []).some(name => info.declaredVars.includes(name))) {
-      return genericReason;
+  if (scanned.unclosedFence || blocks > 1 || codeLines > 6 || statements > 6) {
+    return '请使用不超过一个代码块、最多 6 行和 6 条语句的通用语法示例。';
+  }
+
+  const rawJoined = rawCodeSnippets.join('\n');
+  for (const comment of rawJoined.matchAll(/\/\*([\s\S]*?)\*\/|\/\/([^\n]*)/g)) {
+    const commentText = comment[1] ?? comment[2] ?? '';
+    if (/(?:[+%=;]|printf|scanf|[a-zA-Z_]\w*\s*[-/*]\s*\w)/.test(commentText)) {
+      return '注释中不要写入本题计算或解答语句。';
     }
   }
-  if (
-    hasInput &&
-    info &&
-    (body.match(/&\s*[a-z_]\w*/gi) ?? []).some(ref => info.declaredVars.includes(ref.slice(1).trim()))
-  ) {
-    return genericReason;
+
+  const ids = new Set(info?.declaredVars ?? []);
+  if (ids.size) {
+    for (const code of snippets) {
+      if ((code.match(/\b[a-zA-Z_]\w*\b/g) ?? []).some(name => ids.has(name))) {
+        return '示范请使用当前代码中未声明的新占位变量，不要代入本题变量。';
+      }
+    }
+  }
+
+  const body = snippets.join('\n');
+  const logicReason = '通用语法示范只展示基础用法，不要代入本题计算逻辑或补齐答案。';
+  for (const match of body.matchAll(/\b(?:printf|fprintf|puts|putchar)\s*\(([^;]*)/g)) {
+    const expr = match[1];
+    if (/[+*/%<>!-]|==|&&|\|\|/.test(expr)) return logicReason;
+  }
+  for (const match of body.matchAll(/(?:^|[^=!<>])=(?!=)([^;,)\n]*)/g)) {
+    const expr = match[1].trim();
+    if (!expr || /^-?\s*\d+(?:\.\d+)?$/.test(expr)) continue;
+    if (/[+*/%<>!-]|==|&&|\|\|/.test(expr)) return logicReason;
   }
 }
 
@@ -387,14 +377,9 @@ export function localSuggestion(source: string, data: Partial<TutorSuggestion>):
     typeof replacement !== 'string' ||
     typeof explanation !== 'string' ||
     !explanation.trim() ||
-    explanation.length > 1500 ||
+    explanation.length > 3000 ||
     COMPLETE_PROGRAM_RE.test(explanation) ||
-    [before, replacement].some(
-      value =>
-        value.length > 1000 ||
-        normalizeLines(value).split('\n').length > 8 ||
-        /\bmain\s*\([^)]*\)\s*\{[\s\S]*\}/.test(value),
-    ) ||
+    [before, replacement].some(value => value.length > maxTutorSource) ||
     uniqueEdit(source, before, replacement) === undefined
   ) {
     return;

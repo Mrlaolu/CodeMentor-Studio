@@ -7,7 +7,7 @@ import { isCodeFile, isCppOrHeader } from '../../shared/files.js';
 import { learningStates, type LearningSample } from '../../shared/learning.js';
 import type { OjTutorContext } from '../../shared/oj.js';
 import type { LearnerLevel } from '../../shared/profile.js';
-import { maxTutorSource, normalizeLines } from '../../shared/tutor.js';
+import { maxTutorSource, normalizeLines, uniqueEdit } from '../../shared/tutor.js';
 import type {
   Diagnostic,
   RunEvent,
@@ -84,6 +84,7 @@ export interface TutorPersonalization {
 }
 
 const MAX_SANDBOX_CHECKS = 2;
+const MAX_PATCH_ROUNDS = 12;
 
 const OJ_LANGUAGE_RULE =
   '校内 OJ 只用 C 语言（ISO C11）辅导。示例、题解和修改建议（含 propose_edit 的 replacement）必须使用标准 C11，禁止使用 C++ 语法、STL 或 g++。' +
@@ -99,7 +100,7 @@ const MODE_INSTRUCTIONS = {
   diagnostics:
     '区分样例不符、编译诊断和运行异常。样例不符先对照预期与实际，没附样例时请学生勾选本地样例。其他情况只解释第一条相关诊断，或一个 GDB 信号和最近的工程栈帧。引导学生检查一个条件，不代改。无法确定根因时明确标为推测。',
   revision:
-    '针对用户目标，仅尝试一次调用 propose_edit，给出当前文件中的一处局部修改。before 必须是源码中唯一且完全相同的连续文本。explanation 说明原因以及如何验证。若无法可靠生成修改，直接说明原因。',
+    '针对用户目标，可调用 propose_edit 给出当前文件中的一处或多处修改。before 必须是当前源码中唯一且完全相同的连续文本。explanation 说明原因以及如何验证。若无法可靠生成修改，直接说明原因。',
 };
 
 const HINT_INSTRUCTIONS = {
@@ -555,11 +556,14 @@ export class Tutor {
 
       let reply = '';
       let suggestion: TutorSuggestion | undefined;
+      let draftSource = request.source;
+      const patchEdits: TutorSuggestion[] = [];
       let toolRejected = false;
       let readProblem = false;
       let rewriting = false;
       const tools: AgentTool[] = [];
       const confirmedProblem = context.oj?.problem;
+      const hasPatchTool = stage === 'L3_PATCH' && Boolean(request.source);
 
       if (confirmedProblem && stage && stage !== 'L3_PATCH') {
         tools.push({
@@ -625,11 +629,11 @@ export class Tutor {
         });
       }
 
-      if (stage === 'L3_PATCH' && request.source) {
+      if (hasPatchTool) {
         tools.push({
           name: 'propose_edit',
-          label: '提出局部修改',
-          description: '返回当前文件中一处修改供学生审阅，不会写入文件。',
+          label: '提出修改建议',
+          description: '返回当前文件中的一处修改供学生审阅，不会直接写入文件。可在同一轮连续调用以组合多处修改。',
           parameters: {
             type: 'object',
             additionalProperties: false,
@@ -638,14 +642,35 @@ export class Tutor {
           },
           execute: async (_id, args) => {
             const data = args as Partial<TutorSuggestion>;
-            if (!suggestion && !toolRejected && !controller.signal.aborted && data) {
-              suggestion = localSuggestion(request.source!, data);
+            const accepted = !controller.signal.aborted && draftSource !== undefined && data
+              ? localSuggestion(draftSource, data)
+              : undefined;
+            const nextSource = accepted && draftSource !== undefined
+              ? uniqueEdit(draftSource, accepted.before, accepted.replacement)
+              : undefined;
+            if (accepted && nextSource !== undefined) {
+              draftSource = nextSource;
+              patchEdits.push(accepted);
+              toolRejected = false;
+              suggestion =
+                patchEdits.length === 1
+                  ? patchEdits[0]
+                  : draftSource === request.source
+                    ? undefined
+                    : {
+                        before: request.source!,
+                        replacement: draftSource,
+                        explanation: patchEdits.map(item => item.explanation).join('\n'),
+                      };
+              return {
+                content: [{ type: 'text', text: '修改建议已记录，等待学生预览。可继续调用 propose_edit 修改其他位置，或直接说明修改原因与复测方法。' }],
+                details: undefined,
+              };
             }
             if (!suggestion) toolRejected = true;
             return {
-              content: [{ type: 'text', text: suggestion ? '修改建议已生成，等待学生预览。' : '修改无法唯一匹配源码。' }],
+              content: [{ type: 'text', text: '修改无法唯一匹配当前源码，请核对 before 后重试或向学生说明原因。' }],
               details: undefined,
-              terminate: true,
             };
           },
         });
@@ -659,8 +684,8 @@ export class Tutor {
         sessionId: model.api === 'openai-responses' ? conversation.cacheKey : undefined,
         toolExecution: 'sequential',
         finishTurn: turn => {
-          const maxToolRounds = (sandbox ? MAX_SANDBOX_CHECKS : 0) + Number(readProblem);
-          if (!rewriting && (sandbox || readProblem) && !suggestion && turn.toolResults.length && ++toolRounds <= maxToolRounds) {
+          const maxToolRounds = (hasPatchTool ? MAX_PATCH_ROUNDS : 0) + (sandbox ? MAX_SANDBOX_CHECKS : 0) + Number(readProblem);
+          if (!rewriting && (hasPatchTool || sandbox || readProblem) && turn.toolResults.length && ++toolRounds <= maxToolRounds) {
             return;
           }
           return { action: 'end' };
@@ -677,7 +702,13 @@ export class Tutor {
             },
             fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
           };
-          if (rewriting || readProblem || (sandbox && (checks.length >= MAX_SANDBOX_CHECKS || toolRounds >= MAX_SANDBOX_CHECKS))) {
+          const patchExhausted = hasPatchTool && toolRounds >= MAX_PATCH_ROUNDS;
+          if (
+            rewriting ||
+            readProblem ||
+            patchExhausted ||
+            (sandbox && (checks.length >= MAX_SANDBOX_CHECKS || toolRounds >= MAX_SANDBOX_CHECKS))
+          ) {
             agentContext = {
               ...agentContext,
               messages: agentContext.messages.map(message =>
@@ -689,7 +720,9 @@ export class Tutor {
                         : message.toolsAdded?.filter(tool =>
                             tool.name === 'oj_read_problem'
                               ? !readProblem
-                              : checks.length < MAX_SANDBOX_CHECKS && toolRounds < MAX_SANDBOX_CHECKS + Number(readProblem),
+                              : tool.name === 'propose_edit'
+                                ? !patchExhausted
+                                : checks.length < MAX_SANDBOX_CHECKS && toolRounds < MAX_SANDBOX_CHECKS + Number(readProblem),
                           ),
                     }
                   : message,
